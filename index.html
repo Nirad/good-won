@@ -260,6 +260,9 @@ const pct=v=>nf.format(v)+" %";
 const parseDate=s=>{if(!s)return null;const d=new Date(String(s).replace(" ","T"));return isNaN(d)?null:d};
 const hm=d=>d?d.getHours()+" h "+String(d.getMinutes()).padStart(2,"0"):"—";
 const hms=d=>d?hm(d)+" min "+String(d.getSeconds()).padStart(2,"0")+" s":"—";
+/* Plages publiques AWS us-east-1 (référence seulement) : source AWS ip-ranges.json publiée le 2026-12-11 — 1 130 plages regroupées en 525 par agrégation exacte (même couverture), encodées sans perte (delta base36 des adresses réseau triées + longueur de préfixe) pour tenir dans la limite d'argument du déploiement. Ce n'est PAS le contenu de la liste blanche VoIP.ms, que l'API ne peut pas relire. */
+const AWS_USE1="gxn9c.23,e8.24,d3xmo.24,e8.23,9hc.23,e8.24,16o.24,16o.23,1z4.24,5q8.24,74.24,uf4.24,lc.24,268.21,35s.23,188w.23,e8.24,1ds.24,74.24,ed.32,1.32,x.32,1.32,7s.27,fk.29,1bio.19,13klc.22,bp4w.17,1i2v4.12,4zsow.12,mh34.12,dkwsg.24,9hc.19,4nbwg.20,25wl4w.16,2t4w.16,3csu8.13,19iio.24,zk.24,1kw.24,1kw.24,fbj0g.23,3y8.22,zk.24,74.23,16o.23,1vf9c.23,5fy8.19,9hc.20,35s.20,35s.22,1kw.21,4qo.20,35s.19,6bk.19,6bk.20,35s.22,sg.24,e8.23,lc.24,zk.24,fhts.24,o3k.22,ajgg.24,rcao.21,b28.20,3y8.22,4qo.22,2kg.24,74.23,e8.22,2dc.22,1kw.24,sg.23,3y8.21,o3k.23,2rk.22,35s.20,br40.24,sg.24,3cw.24,lc.24,e8.24,1kw.24,1kw.23,1vk.25,3k.24,3cw.24,sg.24,1kw.24,1z4.24,lc.23,268.31,268.24,1ds.24,zk.24,lc.24,e8.24,74.24,1s0.24,zk.24,16o.24,74.29,2yo.24,1kw.23,1s0.24,lc.25,74.24,74.24,e8.24,16o.24,e8.29,8.30,4.31,dw.24,e8.23,4cg.24,lc.24,lc.24,16o.30,4.32,onb0.23,e8.24,lc.24,3cw.24,sg.24,3bbe.31,sfzq.19,6bk.20,35s.21,1kw.22,740.22,sg.19,6bk.18,1kjcw.16,4wzk0.16,18y68.22,cycjk.19,19ts.21,22ku8.17,23uo.18,94ow.21,1ekg.18,46ark.14,5m9s.13,xpmo.14,15o6io.14,85f5s.22,5cohs.20,228sg0.22,35s.24,8uyv4.12,jz6rk.12,18y68.12,2l91c.24,74.24,moe8.24,e8.24,e8.24,50qo.21,6bk.18,17nk.24,74.24,e8.24,mo74.22,1kw.22,36rk0.16,l2io.13,1dqy2o.24,sg.24,e8.23,e8.24,2tfy8.18,129mgw.11,3t5a8.24,lc.23,sg.24,16o.24,lc.24,zk.23,e8.24,aozy8.22,12k2kg.15,47pc.16,j8hz4.13,s3cw.14,xpmo.15,3if4.19,740.23,sg.22,g74.23,e8.22,9urk.15,mh34.15,2t4w.15,jny8.15,5m9s.15,47wg.24,e8.24,74.24,3y8.21,22o.25,hs.24,lc.24,1z4.23,1s0.24,74.23,sg.23,17s.29,rc.24,e8.24,1pc.29,w.29,dc.29,w.29,4g.27,8w.29,w.29,dc.29,w.29,4g.28,g.30,13k.24,4gg.30,r6.31,12.32,3b.32,hn.31,2i.30,1q.31,1e.31,1i.31,2.31,12.31,2.30,4.31,4.31,8.30,4.31,g.31,g.30,4.31,3s4.24,hkw.24,e8.24,zk.24,16o.24,zk.24,e8.22,dfk.24,b28.22,1kw.22,3yh.32,2.32,1.32,w.32,7v8.22,1s0.25,4jk.20,35s.21,1kw.28,sg.22,8w0.24,1ds.22,2rk.23,934.23,jr4.22,7b4.24,21c.28,xdww.22,1z4.23,16o.22,2dc.20,yxvk.24,74.25,3k.26,3k.26,74.26,11c.26,1s.26,25k74.13,mh34.15,ciz28.23,16o.24,c8w.24,1v5s.24,22xvk.13,b8jk.14,6bk0.17,re2o.18,18y68.14,b8jk.16,5m9s.14,5m9s.13,gutc.14,xpmo.15,2t4w.16,8feo.15,5m9s.14,i9ds.16,47pc.14,9tz4.16,47pc.15,2t4w.15,47pc.28,1kw.21,1kw.20,g74.24,134.26,3k.23,sg.22,sg.24,1v5s.24,16o.24,16o.22,1kw.22,2dc.23,sg.22,1jb4.15,2i2m80.24,obnk.21,2ahvk.24,sg.24,4pxc0.20,44jk.24,2etq8.24,e8.23,e8.23,b9c.24,bj3eo.24,ggrnk.18,qlmo.20,3ykn4.20,bkl9s.28,og.28,w.28,w.28,k0.28,w.28,1s.28,w.28,g.28,w.28,4w.29,o.29,o.27,40.28,1s.28,28.28,1c.28,evlyo.22,brcow.19,r1fk.20,4e0w.19,44tts.24,e8.24,o7h1c.18,sg00.18,y29s.18,pa8.18,23uo0.17,er7cw.22,5b1reo.22,sg.21,6bk.21,1kw.22,5j4.22,sg.22,sg.23,sg.21,1kw.22,5c0.24,45c.21,n2q68.12,9w2yo.23,4jk.24,740.24,sg.24,cg0.24,12bk.22,5gxs.24,74.23,zk.24,sg.24,2kg.22,xds.24,zk.24,sg.24,2ljwg.21,2dc0.23,16o.23,505q8.13,xpmo.12,182ha8.24,lc.24,74.24,e8.24,3yxog.32,3.32,8.32,1.32,3.32,1.30,4.32,3.32,1.30,4.31,l.32,1.31,2.32,3.32,1.31,4.32,3.32,1.29,8.32,ksdko.14,3yml1c.23,42yups.22,5j4.23,iyo.22,sg.23,sg.22,4qo.22,sg.23,sg.21,gzk.23,vev40.23,e8.22,sg.21,1z4.24,ryj28.24,2ge03k.24,2nw.30,1pg.29,w.29,68.29,1cw.23,e8.24,6bk.24,hg.31,i4.24,e8.24,lc.24,lc.24,1kw.24,2dc.24,74.24,lc.24,1ds.24,5c0.24,74.24,zk.24,c8w.24,74.24,zk.24,74.24,sg.24,e8.24,sg.23,e8.24,e8.23,1z4.23,y03k.24,1z4.24,64em8.24,35s.24,13vda8.20,6bk.19,6bk.19,6bk.20,fsw.20,35s.18,1p5gjk.18,pa8.18,dce8.19,9hc.20,35s.19,9hc.21,1kw.22,1ds.24,6br4.18,c8ydc.22,1lczr4.24,10hv5s.24,9hw5c.24,74.22,4cg.24,268.24,74.23,lc.24,bqwow.16,g7gn4.21,4qo.22,w0.25,74.25,29glmo.18,cn4.17,pa8.16,4n5kw.11,224f0g.24,4fda8.24,1jey9s.22,sg.23,e8.24,dd3wg.22,1cdiww.24,5tc00.18,akuf4.24,2yo.21,1kw.24,2zy0w.24,dudxc.19,6nsw0.23,xhq8.20,7tmv4.21,22x7uo.21,1kw.22,16o.23,m874.24,64g.22,35s.22,2dc.22,1r9q8.24,6io.21";
+function awsUse1List(){let prev=0;return AWS_USE1.split(",").map(tok=>{const p=tok.split(".");const a=prev+parseInt(p[0],36);prev=a;return((a>>>24)&255)+"."+((a>>>16)&255)+"."+((a>>>8)&255)+"."+(a&255)+"/"+p[1]})}
 const dayLabel=d=>d?new Intl.DateTimeFormat("fr-CA",{weekday:"long",day:"numeric",month:"long"}).format(d):"";
 const fmtNum=n=>{let d=String(n||"").replace(/\D/g,"");if(d.length===11&&d[0]==="1")d=d.slice(1);return d.length===10?d.slice(0,3)+"-"+d.slice(3,6)+"-"+d.slice(6):String(n||"")};
 const maskNum=n=>{if(!state.mask)return fmtNum(n);const d=String(n||"").replace(/\D/g,"");return d.length>=4?"•••-•••-"+d.slice(-4):"•••"};
@@ -286,7 +289,7 @@ let state={data:null,view:"apercu",period:"tout",chart:"solde",selected:null,loa
 thresholds:Object.assign({balance:5,age:10,rate:20},lsJSON(LS_THRESH,{})),notes:lsJSON(LS_NOTES,{}),audit:lsJSON(LS_AUDIT,[]),
 adminFilter:{q:"",status:"tout",direction:"tout"},callFilter:{q:"",status:"tout",direction:"tout"},selectedCall:null,compareA:0,compareB:null,imported:false,liveBackup:null,importMsg:"",importFileName:"",
 pinHash:lsGet(LS_PIN)||"",localPhotos:lsJSON(LS_PHOTOS,[]),pinUnlocked:false,pinMsg:"",storageEst:null,storageAsked:false,adminSection:"vue-ensemble",
-voipms:{status:null,cdr:null,msg:"",error:"",missing:[],busy:false,egressIp:"",smsHist:null,voicemails:null,vmMessages:null,recordings:null,transactions:null,directory:null,ipStatus:null}};
+voipms:{status:null,cdr:null,msg:"",error:"",missing:[],busy:false,egressIp:"",smsHist:null,voicemails:null,vmMessages:null,recordings:null,transactions:null,directory:null,ipStatus:null,ipCheckedAt:0}};
 function audit(action,detail){state.audit.unshift({at:new Date().toISOString(),action:action,detail:detail||""});state.audit=state.audit.slice(0,100);lsSet(LS_AUDIT,JSON.stringify(state.audit))}
 function recordPhoto(d){if(!d||!parseDate(d.measuredAt))return;const c=d.cdr||{};const rec={measuredAt:d.measuredAt,balance:Number(d.balance)||0,calls:c.total||0,answered:c.answered||0,registered:!!(d.account||{}).registered,minutes:c.minutes,cost:c.cost};const list=Array.isArray(state.localPhotos)?state.localPhotos:[];const i=list.findIndex(x=>x.measuredAt===rec.measuredAt);if(i>=0)list[i]=rec;else list.push(rec);list.sort((x,y)=>parseDate(x.measuredAt)-parseDate(y.measuredAt));state.localPhotos=list.slice(-200);lsSet(LS_PHOTOS,JSON.stringify(state.localPhotos))}
 /* Speed: last good snapshot cached local */
@@ -532,6 +535,19 @@ async function voipmsCall(action,params){
     return payload.result;
   }catch(e){state.voipms.busy=false;state.voipms.error="Réseau : "+String(e&&e.message||e);render();return null}
 }
+/* Auto-vérification de la liste blanche : quand la section s'ouvre et qu'un
+   mot de passe admin est déjà en session, on lance ip_status sans attendre
+   le clic. Une seule tentative automatique par session de page; le bouton
+   reste là pour revérifier. */
+let ipAutoTried=false;
+function maybeAutoIpStatus(){
+  if(state.view!=="admin"||state.adminSection!=="whitelist")return;
+  if(ipAutoTried||state.voipms.busy||state.voipms.ipStatus)return;
+  let pwd="";try{pwd=ssGet("goodone.adminPassword")||""}catch(e){}
+  if(!pwd)return;
+  ipAutoTried=true;
+  voipmsCall("ip_status",{}).then(r=>{if(r){state.voipms.ipStatus=r;state.voipms.ipCheckedAt=Date.now();state.voipms.msg="État de la liste blanche vérifié automatiquement."}render()});
+}
 /* 7c. Admin « Tableau » : persistance se */
 let tableauTimer=null,tableauPulled=false,tableauApplying=false;
 function scheduleTableauPush(){
@@ -730,13 +746,24 @@ h+='<section class="card admin-section"><h2>Liste blanche IP — API VoIP.ms</h2
 +'<p class="muted" style="font-size:13.5px;line-height:1.55;margin:0">L\'API VoIP.ms ne permet ni de lire ni de modifier sa propre liste d\'IP autorisées — elle se gère seulement dans le portail VoIP.ms. Ici, on vérifie l\'IP de sortie actuelle de la fonction Vercel (via getIP, la seule méthode qui contourne la liste) et si cette IP est présentement autorisée (un appel normal, getBalance, doit passer). Mot de passe admin requis, comme les autres actions VoIP.ms.</p>'
 +(state.voipms.msg?'<div class="adminmsg" aria-live="polite">'+esc(state.voipms.msg)+'</div>':"")
 +(state.voipms.error&&state.voipms.error!=="ip_not_enabled"&&state.voipms.error!=="not_configured"?'<div class="alertbad">'+esc(state.voipms.error)+'</div>':"")
-+'<button class="btn" data-admin="voipms-ip-status"'+(state.voipms.busy?" disabled":"")+'>Vérifier l\'IP de sortie</button>';
++'<button class="btn" data-admin="voipms-ip-status"'+(state.voipms.busy?" disabled":"")+'>'+(state.voipms.ipStatus?"Revérifier l'IP de sortie":"Vérifier l'IP de sortie")+'</button>';
 const ips=state.voipms.ipStatus;
+if(state.voipms.busy)h+='<p class="muted" style="font-size:13px;margin:.6rem 0 0">Vérification en cours…</p>';
+if(!ips&&!state.voipms.busy){let hasPwd=false;try{hasPwd=!!ssGet("goodone.adminPassword")}catch(e){}
+h+=hasPwd?'<p class="muted" style="font-size:13px;margin:.6rem 0 0">La vérification démarre automatiquement quand la section s\'ouvre; le bouton ci-dessus la relance à la demande.</p>':'<p class="muted" style="font-size:13px;margin:.6rem 0 0">Entre ton mot de passe admin (section « Compte VoIP.ms ») : la vérification partira automatiquement.</p>';}
 if(ips){
 h+='<div style="margin-top:.8rem">'+kv("IP de sortie Vercel (vue par VoIP.ms)",ips.egressIp?'<span class="mono">'+esc(ips.egressIp)+'</span>':"—")
-+kv("État dans la liste blanche",ips.allowed===true?'<span style="color:var(--ok);font-weight:700">Autorisée — les appels API passent</span>':ips.allowed===false?'<span style="color:var(--rose);font-weight:700">Non autorisée (ip_not_enabled)</span>':"Indéterminé"+(ips.balanceError?" ("+esc(ips.balanceError)+")":""))+"</div>"
++kv("État dans la liste blanche",ips.allowed===true?'<span style="color:var(--ok);font-weight:700">Autorisée — les appels API passent</span>':ips.allowed===false?'<span style="color:var(--rose);font-weight:700">Non autorisée (ip_not_enabled)</span>':"Indéterminé"+(ips.balanceError?" ("+esc(ips.balanceError)+")":""))
++(state.voipms.ipCheckedAt?kv("Test effectué à",esc(hms(new Date(state.voipms.ipCheckedAt)))):"")
++kv("Dernier appel API réussi",esc(hm(parseDate(d.measuredAt)))+(age!=null?" — photo mesurée il y a "+(age<1?"moins d'1":nf.format(Math.round(age)))+" min":""))+"</div>"
 +(ips.egressIp?'<button class="btn secondary" data-admin="ip-copy" data-ip="'+esc(ips.egressIp)+'">Copier l\'IP</button>':"");
 }
+h+='<h2 style="font-size:15px;margin-top:1.1rem">Couverture en place</h2>'
++'<p class="muted" style="font-size:13.5px;line-height:1.55;margin:0">Le 2026-12-10, la liste collée dans le portail VoIP.ms couvrait les plages <b>AWS us-east-1</b> en format wildcard (<b>62 entrées</b>), plus la plage de synchro locale de la VM. C\'est ce qui laisse passer les appels API de la fonction Vercel même quand son IP de sortie change : elle reste à l\'intérieur de ces plages.</p>'
++'<p style="font-size:13.5px;line-height:1.55;margin:.6rem 0 0"><b>Attention — référence seulement :</b> le contenu exact de la liste dans le portail ne peut pas être relu par l\'API. La liste ci-dessous est la liste <b>publique</b> d\'AWS, pas le contenu de ton compte VoIP.ms.</p>'
++'<details style="margin-top:.6rem"><summary style="cursor:pointer;font-size:13.5px;font-weight:600">Plages publiques AWS us-east-1 (référence) — 525 plages</summary>'
++'<div class="mono" style="font-size:12px;line-height:1.6;max-height:220px;overflow:auto;word-break:break-all;margin-top:.5rem">'+awsUse1List().join(", ")+'</div>'
++'<p class="muted" style="font-size:12px;line-height:1.5;margin:.5rem 0 0">Source : AWS ip-ranges.json, publiée le 2026-12-11 — 1 130 plages us-east-1 regroupées en 525 par agrégation exacte (même couverture). Référence seulement.</p></details>';
 h+='<p class="muted" style="font-size:13px;line-height:1.55;margin:.8rem 0 0">Pour autoriser une IP : portail VoIP.ms → <b>Main Menu → SOAP &amp; REST/JSON API → Enable IP Addresses</b>, colle l\'IP vérifiée ci-dessus, puis sauvegarde. Attention : l\'IP de sortie de Vercel tourne dans de grandes plages AWS — une IP seule peut cesser de fonctionner; la liste en place couvre des plages us-east-1 en format wildcard/CSV.</p>';
 h+="</section>";
 flush("alertes");
@@ -891,7 +918,7 @@ const importBanner=refreshBanner+(state.imported?'<div class="importbanner"><b>A
 const status=headerStatus();const online=status==="En ligne";
 hdr.innerHTML='<span class="dot '+(online?"on":"off")+'" id="online-dot"></span><span class="online" id="online-label">'+status+'</span><span class="age" id="age">'+esc(headerAgeText())+'</span><button class="refresh'+(state.loading?" spin":"")+'" data-refresh aria-label="Rafraîchir">'+icon("refresh")+"</button>";
 nav.innerHTML='<div class="navgrid">'+TABS.map(t=>{const active=state.view===t[0]||(state.view==="detail"&&t[0]==="numeros");return '<button data-view="'+t[0]+'"'+(t[3]?' data-route="'+t[3]+'"':"")+' class="'+(active?"active":"")+'"'+(active?' aria-current="page"':"")+'><span class="ic">'+icon(t[2])+"</span>"+t[1]+"</button>"}).join("")+"</div>";
-if(state.view==="admin"){app.innerHTML=importBanner+viewAdmin();scrollAdminChip();tick();restoreFocus();
+if(state.view==="admin"){app.innerHTML=importBanner+viewAdmin();scrollAdminChip();tick();restoreFocus();maybeAutoIpStatus();
 if(!state.storageAsked&&typeof navigator!=="undefined"&&navigator.storage&&navigator.storage.estimate){state.storageAsked=true;navigator.storage.estimate().then(est=>{state.storageEst=est;if(state.view==="admin")render()}).catch(()=>{})}
 return}
 if(state.error&&!d){app.innerHTML='<div class="center" role="alert">data.json injoignable.<br>'+(state.lastError?esc(state.lastError)+"<br>":"")+'<button class="retry" data-refresh>Réessayer</button></div>';return}
@@ -952,7 +979,7 @@ else if(act==="photo-delete"){const at=adm.dataset.photoAt;state.localPhotos=(st
 else if(act==="photos-clear"){if(typeof confirm!=="undefined"&&!confirm("Supprimer toutes les photos locales de ce navigateur ?"))return;state.localPhotos=[];lsSet(LS_PHOTOS,"[]");state.adminMsg="Photos locales supprimées.";audit("Photos locales supprimées","");render()}
 else if(act==="audit-clear"){state.audit=[];lsSet(LS_AUDIT,"[]");state.adminMsg="Journal d'audit effacé.";render()}
 else if(act==="import-live"){state.imported=false;state.importMsg="";if(state.liveBackup){state.data=state.liveBackup;state.liveBackup=null;render()}audit("Retour à la dernière photo","");load(true)}
-else if(act==="voipms-disconnect"){ssDel("goodone.adminPassword");state.voipms={status:null,cdr:null,msg:"Mot de passe oublié pour cette session.",error:"",missing:[],busy:false,egressIp:"",smsHist:null,voicemails:null,vmMessages:null,recordings:null,transactions:null,directory:null,ipStatus:null};audit("VoIP.ms admin","déconnexion session");render()}
+else if(act==="voipms-disconnect"){ssDel("goodone.adminPassword");ipAutoTried=false;state.voipms={status:null,cdr:null,msg:"Mot de passe oublié pour cette session.",error:"",missing:[],busy:false,egressIp:"",smsHist:null,voicemails:null,vmMessages:null,recordings:null,transactions:null,directory:null,ipStatus:null,ipCheckedAt:0};audit("VoIP.ms admin","déconnexion session");render()}
 else if(act==="voipms-connect"){voipmsCall("status",{}).then(r=>{if(r){state.voipms.status=r;state.voipms.msg="Compte VoIP.ms chargé."}render()})}
 else if(act==="voipms-cdr"){voipmsCall("cdr",{}).then(r=>{if(r){state.voipms.cdr=r;state.voipms.msg="CDR du jour chargé."}render()})}
 else if(act==="voipms-sms-toggle"){const did=adm.dataset.did,enable=adm.dataset.enable==="1";
@@ -979,7 +1006,7 @@ voipmsCall("voicemail_delete_all",{mailbox:mb,confirm:mb}).then(r=>{if(r){state.
 else if(act==="voipms-recordings"){voipmsCall("recordings",{}).then(r=>{if(r){state.voipms.recordings=r;state.voipms.msg="Enregistrements chargés."}render()})}
 else if(act==="voipms-transactions"){voipmsCall("transactions",{}).then(r=>{if(r){state.voipms.transactions=r;state.voipms.msg="Transactions chargées."}render()})}
 else if(act==="voipms-directory"){voipmsCall("directory",{}).then(r=>{if(r){state.voipms.directory=r;state.voipms.msg="Configuration chargée."}render()})}
-else if(act==="voipms-ip-status"){voipmsCall("ip_status",{}).then(r=>{if(r){state.voipms.ipStatus=r;state.voipms.msg="État de la liste blanche vérifié."}render()})}
+else if(act==="voipms-ip-status"){voipmsCall("ip_status",{}).then(r=>{if(r){state.voipms.ipStatus=r;state.voipms.ipCheckedAt=Date.now();state.voipms.msg="État de la liste blanche vérifié."}render()})}
 else if(act==="ip-copy"){const ip=adm.dataset.ip||"";const copied=()=>{state.voipms.msg="IP copiée : "+ip;render()};const failed=()=>{state.voipms.msg="Copie impossible ici — copie l'IP à la main.";render()};if(typeof navigator!=="undefined"&&navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(ip).then(copied).catch(failed);else failed()}
 else if(act.startsWith("pin-"))handlePin(act);
 else if(act==="reset"){clearAdminSettings();state.adminMsg="Réglages réinitialisés.";audit("Réinitialisation des réglages","");render()}
