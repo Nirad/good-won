@@ -295,6 +295,9 @@ const smsCount=(d.dids||[]).filter(x=>x.smsEnabled).length;
 const sections={};ADMIN_SECTIONS.forEach(([id])=>sections[id]="");let sec="voipms";const flush=next=>{sections[sec]=h;h="";sec=next};
 h+=voipmsSection();flush("vue-ensemble");
 h+=''+SEC+'Vue d\'ensemble admin</h2><p '+M13+';line-height:1.55;margin:0 0 .7rem">'+esc(accountHealthLine())+'</p>'
++'<div class="frow" style="flex-wrap:wrap;gap:.5rem;margin:0 0 .9rem" aria-label="Actions rapides">'
++[["voipms","SMS"],["voipms","Transactions"],["whitelist","Liste blanche"],["audit","Journal"]].map(([id,label])=>'<a class="adminchip" href="#/admin/'+id+'">'+label+"</a>").join("")
++"</div>"
 +'<div class="kpis">'
 +ST("Solde",money(d.balance),"mesure "+esc(hmOf(d.measuredAt)))
 +ST("Appels",esc(c.total),esc(c.inbound)+" entrant · "+esc(c.outbound)+" sortants")

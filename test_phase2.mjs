@@ -451,6 +451,20 @@ test("Numéros : aucune correspondance = message honnête, pas de liste vide mue
   assert.ok(!out.includes("CARTE:"), "aucune carte ne doit s'afficher");
 });
 
+/* ============ Item 8 : actions rapides du hub Admin ============ */
+test("actions rapides : rangée sous la ligne Santé du compte, ancres internes seulement", () => {
+  const hub = sliceMod("function viewAdminImpl()", "function scrollAdminChip()");
+  const iHealth = hub.indexOf("accountHealthLine()");
+  const iQuick = hub.indexOf('aria-label="Actions rapides"');
+  const iKpis = hub.indexOf('<div class="kpis">');
+  assert.ok(iHealth > 0 && iQuick > iHealth && iKpis > iQuick,
+    "la rangée doit suivre la ligne Santé du compte, avant les KPI");
+  const row = hub.slice(iQuick, iKpis);
+  for (const [href, label] of [["#/admin/voipms", "SMS"], ["#/admin/voipms", "Transactions"], ["#/admin/whitelist", "Liste blanche"], ["#/admin/audit", "Journal"]])
+    assert.ok(row.includes('href="' + href + '"') && row.includes(">" + label + "<"), "bouton absent : " + label);
+  assert.ok(!row.includes("voipmsCall") && !row.includes("fetch("), "aucun appel serveur dans la rangée");
+});
+
 test("CSV admin : l'export transactions envoie format=csv et télécharge l'enveloppe", async () => {
   const state = { voipms: { msg: "" }, data: null, audit: [] };
   const { fn, calls, downloads } = makeHandler(state, { did: "", q: "", days: 90, page: 1, size: 20 }, {
