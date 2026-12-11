@@ -1824,3 +1824,157 @@ class TestPublicSmsMeta(AdminTestCase):
         code, payload = self.post("public_sms_meta", {}, password="")
         self.assertEqual(code, 502)
         self.assertEqual(payload["error"], "ip_not_enabled")
+
+
+class TestSmsCsvExport(AdminTestCase):
+    """Action sms avec format=csv (Phase 2) : export complet filtré,
+    même enveloppe que l'export des appels, derrière le mot de passe."""
+
+    ROWS = TestSmsFiltered.ROWS
+
+    def setUp(self):
+        super().setUp()
+        self.responses["getSMS"] = {"status": "success",
+                                    "sms": list(self.ROWS)}
+
+    def result(self, params=None):
+        base = {"did": DID, "format": "csv"}
+        base.update(params or {})
+        code, payload = self.post("sms", base)
+        self.assertEqual(code, 200, payload)
+        return payload["result"]
+
+    def test_csv_headers_and_rows(self):
+        res = self.result()
+        self.assertEqual(res["total"], 3)
+        self.assertEqual(res["count"], 3)
+        self.assertFalse(res["truncated"])
+        import csv as csv_mod
+        import io as io_mod
+        parsed = list(csv_mod.reader(io_mod.StringIO(res["csv"])))
+        self.assertEqual(parsed[0],
+                         ["date", "direction", "did", "contact", "message"])
+        self.assertEqual(len(parsed), 4)  # en-tête + 3 SMS
+        # Tri récent d'abord; type 0 = entrant, type 1 = sortant.
+        self.assertEqual(parsed[1][0], "2026-12-10 19:10:59")
+        self.assertEqual(parsed[1][1], "entrant")
+        self.assertEqual(parsed[1][4], "Code 482910")
+        self.assertEqual(parsed[2][1], "sortant")
+        self.assertEqual(parsed[2][3], "4385550100")
+
+    def test_csv_respects_query_and_days(self):
+        res = self.result({"query": "CODE"})
+        self.assertEqual(res["total"], 2)
+        self.assertEqual(res["csv"].count("\n"), 3)  # en-tête + 2
+        sent = [q for m, q in self.calls if m == "getSMS"]
+        self.assertEqual(sent[0]["did"], DID)
+        res = self.result({"days": 7})
+        self.assertEqual(res["total"], 3)
+        sent = [q for m, q in self.calls if m == "getSMS"][-1]
+        from datetime import timedelta
+        now = admin.toronto_now()
+        self.assertEqual(sent["from"],
+                         (now - timedelta(days=7)).strftime("%Y-%m-%d"))
+
+    def test_csv_cap_signaled(self):
+        many = [dict(self.ROWS[0], id=str(i),
+                     date="2026-12-10 10:%02d:00" % (i % 60),
+                     message="message %d" % i)
+                for i in range(admin.SMS_EXPORT_MAX_ROWS + 5)]
+        self.responses["getSMS"] = {"status": "success", "sms": many}
+        res = self.result()
+        self.assertEqual(res["total"], admin.SMS_EXPORT_MAX_ROWS + 5)
+        self.assertEqual(res["count"], admin.SMS_EXPORT_MAX_ROWS)
+        self.assertTrue(res["truncated"])
+        self.assertEqual(res["csv"].count("\n"),
+                         admin.SMS_EXPORT_MAX_ROWS + 1)
+
+    def test_csv_requires_auth(self):
+        code, _ = self.post("sms", {"did": DID, "format": "csv"},
+                            password="")
+        self.assertEqual(code, 401)
+        self.assertEqual(self.calls, [])
+
+    def test_bad_format_400_no_api_call(self):
+        code, payload = self.post("sms", {"did": DID, "format": "xml"})
+        self.assertEqual(code, 400)
+        self.assertEqual(payload["error"], "invalid_params")
+        self.assertEqual(self.calls, [])
+
+    def test_json_default_unchanged(self):
+        code, payload = self.post("sms", {"did": DID})
+        self.assertEqual(code, 200, payload)
+        self.assertIn("sms", payload["result"])
+        self.assertNotIn("csv", payload["result"])
+
+
+class TestTransactionsCsvExport(AdminTestCase):
+    """Action transactions avec format=csv (Phase 2) : export complet
+    de la fenêtre (90 jours par défaut), plafond 5000 signalé."""
+
+    def setUp(self):
+        super().setUp()
+        self.responses["getTransactionHistory"] = {
+            "status": "success", "transactions": [
+                {"date": "2026-11-01 00:00:00",
+                 "description": "Monthly Fee", "ammount": "-1.10"},
+                {"date": "2026-12-10 14:13:43",
+                 "description": "DID order", "ammount": "-0.85"}]}
+
+    def result(self, params=None):
+        base = {"format": "csv"}
+        base.update(params or {})
+        code, payload = self.post("transactions", base)
+        self.assertEqual(code, 200, payload)
+        return payload["result"]
+
+    def test_csv_headers_rows_and_window(self):
+        res = self.result()
+        self.assertEqual(res["total"], 2)
+        self.assertEqual(res["count"], 2)
+        self.assertFalse(res["truncated"])
+        lines = res["csv"].splitlines()
+        self.assertEqual(lines[0], "date,description,ammount")
+        self.assertEqual(len(lines), 3)
+        # Tri récent d'abord.
+        self.assertTrue(lines[1].startswith("2026-12-10 14:13:43"))
+        self.assertIn("-0.85", lines[1])
+        sent = [q for m, q in self.calls
+                if m == "getTransactionHistory"]
+        from datetime import timedelta
+        now = admin.toronto_now()
+        self.assertEqual(sent[0]["date_to"], now.strftime("%Y-%m-%d"))
+        self.assertEqual(sent[0]["date_from"],
+                         (now - timedelta(days=90)).strftime("%Y-%m-%d"))
+
+    def test_csv_cap_signaled(self):
+        many = [{"date": "2026-12-10 10:%02d:00" % (i % 60),
+                 "description": "Frais %d" % i, "ammount": "-0.01"}
+                for i in range(admin.TRANSACTIONS_EXPORT_MAX_ROWS + 3)]
+        self.responses["getTransactionHistory"] = {
+            "status": "success", "transactions": many}
+        res = self.result()
+        self.assertEqual(res["total"],
+                         admin.TRANSACTIONS_EXPORT_MAX_ROWS + 3)
+        self.assertEqual(res["count"], admin.TRANSACTIONS_EXPORT_MAX_ROWS)
+        self.assertTrue(res["truncated"])
+        self.assertEqual(res["csv"].count("\n"),
+                         admin.TRANSACTIONS_EXPORT_MAX_ROWS + 1)
+
+    def test_csv_requires_auth(self):
+        code, _ = self.post("transactions", {"format": "csv"},
+                            password="")
+        self.assertEqual(code, 401)
+        self.assertEqual(self.calls, [])
+
+    def test_bad_format_400_no_api_call(self):
+        code, payload = self.post("transactions", {"format": "xml"})
+        self.assertEqual(code, 400)
+        self.assertEqual(payload["error"], "invalid_params")
+        self.assertEqual(self.calls, [])
+
+    def test_json_default_unchanged(self):
+        code, payload = self.post("transactions", {"days": 90})
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["result"]["count"], 2)
+        self.assertNotIn("csv", payload["result"])

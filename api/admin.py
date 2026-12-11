@@ -1139,19 +1139,16 @@ SMS_MAX_DAYS = 90
 SMS_MAX_ROWS = 2000
 
 
-def do_sms(params):
-    # Historique SMS filtré et paginé côté serveur (lecture seule),
-    # même patron que l'action « calls » : période bornée à 90 jours,
-    # recherche texte insensible à la casse (message, contact, numéro),
-    # pagination bornée. Les lignes retournées gardent la forme brute
-    # de getSMS, comme sms_history.
-    days = _parse_int_param(
-        params.get("days"), "days", 1, SMS_MAX_DAYS, SMS_MAX_DAYS)
-    # Pagination validée avant la résolution des DID (aucun appel API
-    # quand un paramètre est invalide).
-    page = _parse_int_param(params.get("page"), "page", 1, None, 1)
-    page_size = _parse_int_param(
-        params.get("pageSize"), "pageSize", 1, 100, 20)
+def _sms_direction(row):
+    # Champ « type » de getSMS : « 1 » = envoyé (sortant), tout le
+    # reste (« 0 ») = reçu (entrant). Même convention que
+    # public_sms_meta.
+    return "sortant" if str(row.get("type", "")) == "1" else "entrant"
+
+
+def _filtered_sms(params, days):
+    # Lignes SMS filtrées (recherche) et triées, partagé par la vue
+    # JSON paginée (do_sms) et l'export CSV complet (format="csv").
     date_from, date_to = date_range(days, default=SMS_MAX_DAYS,
                                     maximum=SMS_MAX_DAYS)
     did = str(params.get("did", "")).strip()
@@ -1184,7 +1181,48 @@ def do_sms(params):
             )
         ]
     merged.sort(key=lambda r: str(r.get("date", "")), reverse=True)
+    return merged, date_from, date_to
+
+
+SMS_EXPORT_MAX_ROWS = 5000
+SMS_CSV_FIELDS = ("date", "direction", "did", "contact", "message")
+
+
+def do_sms(params):
+    # Historique SMS filtré et paginé côté serveur (lecture seule),
+    # même patron que l'action « calls » : période bornée à 90 jours,
+    # recherche texte insensible à la casse (message, contact, numéro),
+    # pagination bornée. Les lignes retournées gardent la forme brute
+    # de getSMS, comme sms_history. format="csv" : export complet des
+    # lignes filtrées (mêmes filtres/recherche), plafonné à 5000 et
+    # signalé, même enveloppe que l'export CSV des appels.
+    fmt = str(params.get("format", "json") or "json").strip().lower()
+    if fmt not in ("json", "csv"):
+        raise BadParams("format doit valoir json ou csv")
+    days = _parse_int_param(
+        params.get("days"), "days", 1, SMS_MAX_DAYS, SMS_MAX_DAYS)
+    # Pagination validée avant la résolution des DID (aucun appel API
+    # quand un paramètre est invalide).
+    page = _parse_int_param(params.get("page"), "page", 1, None, 1)
+    page_size = _parse_int_param(
+        params.get("pageSize"), "pageSize", 1, 100, 20)
+    merged, date_from, date_to = _filtered_sms(params, days)
     total = len(merged)
+    if fmt == "csv":
+        truncated = total > SMS_EXPORT_MAX_ROWS
+        buf = io.StringIO()
+        writer = csv.writer(buf, lineterminator="\n")
+        writer.writerow(SMS_CSV_FIELDS)
+        for row in merged[:SMS_EXPORT_MAX_ROWS]:
+            writer.writerow([
+                str(row.get("date", "")), _sms_direction(row),
+                str(row.get("did", "")), str(row.get("contact", "")),
+                str(row.get("message", "")),
+            ])
+        return {"csv": buf.getvalue(),
+                "count": min(total, SMS_EXPORT_MAX_ROWS),
+                "total": total, "truncated": truncated,
+                "from": date_from, "to": date_to}
     truncated = total > SMS_MAX_ROWS
     merged = merged[:SMS_MAX_ROWS]
     total_pages = (total + page_size - 1) // page_size if total else 0
@@ -1359,12 +1397,39 @@ def do_recordings(params):
             "from": date_from, "to": date_to}
 
 
+TRANSACTIONS_EXPORT_MAX_ROWS = 5000
+TRANSACTIONS_CSV_FIELDS = ("date", "description", "ammount")
+
+
 def do_transactions(params):
+    # Historique des transactions (lecture seule), 90 jours par
+    # défaut. format="csv" : export complet de la fenêtre, plafonné
+    # à 5000 lignes et signalé, même enveloppe que les exports CSV
+    # des appels et des SMS. Le champ montant garde l'orthographe
+    # « ammount » de l'API VoIP.ms.
+    fmt = str(params.get("format", "json") or "json").strip().lower()
+    if fmt not in ("json", "csv"):
+        raise BadParams("format doit valoir json ou csv")
     date_from, date_to = date_range(params.get("days"), default=90)
     resp = call_list("getTransactionHistory", "transactions", (),
                      date_from=date_from, date_to=date_to)
     rows = _rows(resp.get("transactions", []))
     rows.sort(key=lambda r: str(r.get("date", "")), reverse=True)
+    if fmt == "csv":
+        total = len(rows)
+        truncated = total > TRANSACTIONS_EXPORT_MAX_ROWS
+        buf = io.StringIO()
+        writer = csv.writer(buf, lineterminator="\n")
+        writer.writerow(TRANSACTIONS_CSV_FIELDS)
+        for row in rows[:TRANSACTIONS_EXPORT_MAX_ROWS]:
+            writer.writerow([
+                row.get(field) if row.get(field) is not None else ""
+                for field in TRANSACTIONS_CSV_FIELDS
+            ])
+        return {"csv": buf.getvalue(),
+                "count": min(total, TRANSACTIONS_EXPORT_MAX_ROWS),
+                "total": total, "truncated": truncated,
+                "from": date_from, "to": date_to}
     return {"transactions": rows[:200], "count": len(rows),
             "from": date_from, "to": date_to}
 
