@@ -156,7 +156,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent
 # gh-pages. Tout nouveau fichier « pages » exige d'abord une mise à
 # jour du cron, à demander à Jean-Martin — ce test est le garde-fou
 # qui force la question.
-PAGES_SYNCED = ["index.html", "admin.js", "data.json"]
+PAGES_SYNCED = ["index.html", "admin.js", "phone.js", "data.json"]
 
 # Fichiers racine qui ne sont PAS servis (outillage, exemples) et que
 # le balayage doit ignorer.
