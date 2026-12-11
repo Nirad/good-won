@@ -83,6 +83,63 @@ DID_DICT_COLS = (1, 2, 3, 5, 6)
 _TIME_ONLY = re.compile(r"\d{2}:\d{2}:\d{2}")
 
 
+def _js_num(v):
+    """Formatage façon JS String(number) : 0.0 -> '0', 9.4195 -> '9.4195'."""
+    f = float(v)
+    if f == int(f) and abs(f) < 1e15:
+        return str(int(f))
+    return repr(f)
+
+
+def _compact_history(s):
+    """Historique texte -> forme compacte sans perte sémantique.
+
+    Lignes "AAAA-MM-JJTHH:MM:SS,reg,solde,appels,répondus,minutes,coût"
+    -> {"h0": première date, "h": [[écartSecondesDepuisPrécédente, reg,
+    solde, appels, répondus, minutes, coût], ...]}. Retourne None si le
+    format n'est pas exactement celui-là (on laisse alors la chaîne)."""
+    from datetime import datetime as _dt
+    rows = []
+    prev = None
+    try:
+        for raw in s.split(";"):
+            f = raw.split(",")
+            if len(f) != 7 or "T" not in f[0]:
+                return None
+            dt = _dt.fromisoformat(f[0])
+            off = 0 if prev is None else int((dt - prev).total_seconds())
+            prev = dt
+            rows.append([off, int(f[1]), float(f[2]), int(f[3]),
+                         int(f[4]), float(f[5]), float(f[6])])
+    except Exception:
+        return None
+    if not rows:
+        return None
+    return {"h0": s.split(";")[0].split(",")[0], "h": rows}
+
+
+def _history_equal(a, b):
+    """Égalité sémantique de deux historiques texte : mêmes dates et
+    mêmes valeurs numériques ("0.0" et "0" comptent égal)."""
+    if not isinstance(a, str) or not isinstance(b, str):
+        return a == b
+    ra, rb = a.split(";"), b.split(";")
+    if len(ra) != len(rb):
+        return False
+    for x, y in zip(ra, rb):
+        fx, fy = x.split(","), y.split(",")
+        if len(fx) != len(fy) or fx[0] != fy[0]:
+            return False
+        for u, v in zip(fx[1:], fy[1:]):
+            try:
+                if float(u) != float(v):
+                    return False
+            except ValueError:
+                if u != v:
+                    return False
+    return True
+
+
 def _decode_data(obj):
     """Mirror of normalizeData() in index.html, for round-trip checks."""
     out = json.loads(json.dumps(obj))
@@ -114,6 +171,21 @@ def _decode_data(obj):
             result.append(item)
         return result
 
+    hist = out.get("history")
+    if isinstance(hist, dict) and "h0" in hist and "h" in hist:
+        from datetime import datetime as _dt, timedelta as _td
+        base = _dt.fromisoformat(hist["h0"])
+        acc = 0
+        rows = []
+        for r in hist["h"]:
+            acc += int(r[0])
+            dt = base + _td(seconds=acc)
+            rows.append(",".join([
+                dt.isoformat(timespec="seconds"),
+                str(int(r[1])), _js_num(r[2]), str(int(r[3])),
+                str(int(r[4])), _js_num(r[5]), _js_num(r[6]),
+            ]))
+        out["history"] = ";".join(rows)
     if "recentCalls" in out:
         out["recentCalls"] = decode(
             out["recentCalls"], CALL_FIELDS, CALL_DICT_COLS
@@ -200,9 +272,39 @@ def compact_data(text):
         out["dids"] = did_rows
     if dictionary:
         out["_s"] = dictionary
+    compact_hist = _compact_history(obj["history"]) \
+        if isinstance(obj.get("history"), str) else None
+    if compact_hist is not None:
+        # Fenêtre embarquée : le payload CLI plafonne à ~126 Ko, donc la
+        # copie ENVOYÉE à Vercel ne garde que les 15 dernières photos en
+        # repli local. L'historique complet reste canonique dans le
+        # data.json du repo/GitHub Pages, et le frontend le récupère en
+        # ligne au chargement (voir fetchFullHistory dans index.html).
+        # Les sources du repo ne sont jamais tronquées.
+        if len(compact_hist["h"]) > 15:
+            kept = compact_hist["h"][-15:]
+            first_iso = obj["history"].split(";")[-15].split(",")[0]
+            kept[0] = [0] + kept[0][1:]
+            compact_hist = {"h0": first_iso, "h": kept}
+        out["history"] = compact_hist
     sent = json.dumps(out, separators=(",", ":"), ensure_ascii=False)
-    if _decode_data(json.loads(sent)) != obj:
-        return compact_json(text)
+    decoded = _decode_data(json.loads(sent))
+    if decoded != obj:
+        same = dict(decoded)
+        want = dict(obj)
+        dec_hist = same.pop("history", None)
+        want_hist = want.pop("history", None)
+        # La copie envoyée peut ne contenir que la fenêtre des 100
+        # dernières photos : on accepte si l'historique décodé est un
+        # suffixe exact (à format numérique près) de l'original.
+        if isinstance(dec_hist, str) and isinstance(want_hist, str):
+            suffix = ";".join(want_hist.split(";")[
+                -len(dec_hist.split(";")):]) if dec_hist else ""
+            hist_ok = _history_equal(dec_hist, suffix)
+        else:
+            hist_ok = _history_equal(dec_hist, want_hist)
+        if not hist_ok or same != want:
+            return compact_json(text)
     return sent
 
 
