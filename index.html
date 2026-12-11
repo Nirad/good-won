@@ -698,6 +698,57 @@ return h}
 /* --- Views — Santé --- */
 function uptime(){const E=parseDate(state.data.measuredAt);if(!E)return null;const ps=photos().filter(p=>p.registered!=null).map(p=>[parseDate(p.measuredAt),p.registered]).filter(r=>r[0]&&r[0]<=E);if(ps.length<2)return null;const W=h=>{const w=E-h*36e5;let u=0,c=0,d=0,f=0;ps.forEach((r,i)=>{const a=Math.max(r[0],w),b=Math.min(i+1<ps.length?ps[i+1][0]:E,E);if(i&&ps[i-1][1]&&!r[1]&&r[0]>w)f++;if(b>a){c+=b-a;r[1]?u+=b-a:d+=b-a}});return c<h*18e5?null:{p:u/c*100,d:d,f:f}};let l=null;ps.forEach((r,i)=>{if(i&&ps[i-1][1]&&!r[1]){let d=null;for(let j=i+1;j<ps.length;j++)if(ps[j][1]){d=ps[j][0]-r[0];break}l={t:r[0],d:d}}});return{w24:W(24),w7:W(168),l:l}}
 const fmtDur=ms=>{const m=Math.max(1,Math.round(ms/6e4));return m<60?m+" min":(m/60|0)+" h "+("0"+m%60).slice(-2)};
+/* --- Phase 3 (B) : Santé qualité × coût ---
+   L'action publique « public_health_qc » croise, par destination
+   sur 30 jours, taux d'échec ET coût. Contrat réel : {periodDays,
+   from,to,count,destinations:[{destination,calls,answered,failed,
+   failureRatePct,minutes,totalCost,avgCostPerCall,watch}]}
+   (+ stale/staleReason/cacheAgeSeconds en repli). La destination
+   est le libellé CDR (ratecenter) ou le numéro composé. Le drapeau
+   « watch » (serveur) = échec ≥ 30 % ET top 3 des coûts ET coût
+   > 0 ET ≥ 3 appels. Aucun score de qualité audio inventé :
+   VoIP.ms n'expose ni MOS ni jitter, on croise ce que le CDR dit. */
+async function loadHealthQc(){
+if(state.hqcL)return;state.hqcL=true;state.hqcE="";render();
+const res=await publicAction("public_health_qc",{});
+state.hqcL=false;
+if(res&&Array.isArray(res.destinations)){state.hqcD=res;render();return}
+state.hqcD=null;state.hqcE="Le croisement qualité × coût n'est pas encore disponible côté serveur.";render()}
+function hqcDest(r){const dg=String((r&&r.destination)||"").replace(/\D/g,"");return dg.length>=7?esc(maskNum(r.destination)):esc((r&&r.destination)||"—")}
+function healthQcHTML(){
+let h=''+SC+'Qualité × coût — par destination (30 jours)</h2>';
+const q=state.hqcD;
+if(!q){
+h+=state.hqcE?'<p '+M14+';margin:.6rem 0">'+esc(state.hqcE)+'</p><button class="btn" data-hqc-retry>Réessayer</button>':'<p '+M14+';margin:.6rem 0" aria-live="polite">Chargement…</p>';
+return h+ES;
+}
+const rows=q.destinations||[];
+h+='<p class="muted" style="font-size:12.5px;line-height:1.5;margin:0 0 .4rem">Serveur · '+esc(q.count!=null?q.count:rows.length)+' destinations · du '+esc(q.from||"")+" au "+esc(q.to||"")+(q.stale?" · serveur injoignable : dernière copie connue affichée":"")+"</p>";
+if(!rows.length){h+='<p '+M14+';margin:.4rem 0">Aucune destination sur la période.</p>';return h+ES}
+const watch=rows.filter(r=>r.watch);
+const topWatch=watch.length?watch.reduce((a,b)=>Number(b.totalCost||0)>Number(a.totalCost||0)?b:a):null;
+h+='<div class="tablewrap"><table class="minitable"><thead><tr><th>Destination</th><th>Appels</th><th>Échec %</th><th>Minutes</th><th>Coût</th><th>Par appel</th></tr></thead><tbody>'
++rows.map(r=>'<tr'+(r.watch?' style="background:rgba(251,113,133,.10)"':"")+'><td class="mono">'+hqcDest(r)+(r.watch?' <span class="pill rose">À surveiller</span>':"")+"</td><td>"+esc(r.calls)+"</td><td>"+pct(Number(r.failureRatePct)||0)+"</td><td>"+nf.format(Number(r.minutes)||0)+"</td><td>"+money4(r.totalCost)+"</td><td>"+(r.avgCostPerCall!=null?money4(r.avgCostPerCall):"—")+"</td></tr>").join("")
++"</tbody></table></div>";
+h+=watch.map(r=>'<p style="font-size:14px;line-height:1.55;margin:.7rem 0 0;color:var(--rose)">⚠ <b>'+hqcDest(r)+"</b> : échoue souvent ("+pct(Number(r.failureRatePct)||0)+" d'échecs) et "+(r===topWatch?"coûte le plus cher":"coûte cher")+" de la période ("+money4(r.totalCost)+").</p>").join("");
+h+='<p '+M12+';margin:.6rem 0 0">Le drapeau « à surveiller » croise taux d\'échec et coût : ce qui échoue souvent ET coûte cher mérite un regard avant le reste. Aucun score audio : VoIP.ms ne fournit ni MOS ni jitter.</p>';
+return h+ES}
+/* --- Phase 3 (S1) : disponibilité depuis l'historique LOCAL ---
+   Calculée uniquement sur les photos accumulées par CE navigateur
+   (recordPhoto → goodone.photos, plus la photo courante) : aucune
+   donnée serveur requise. Même méthode que uptime() : chaque photo
+   couvre jusqu'à la suivante; une fenêtre n'est affichée que si
+   l'historique local en couvre au moins la moitié — sinon « — » et
+   l'étiquette de couverture dit exactement ce qu'on a. */
+function localSeries(){const rows=[];const put=r=>{if(!r||r.registered==null||!parseDate(r.measuredAt))return;const row={measuredAt:r.measuredAt,registered:!!r.registered};const i=rows.findIndex(x=>x.measuredAt===row.measuredAt);if(i>=0)rows[i]=row;else rows.push(row)};(Array.isArray(state.localPhotos)?state.localPhotos:[]).forEach(put);const d=state.data;if(d)put({measuredAt:d.measuredAt,registered:!!(d.account||{}).registered});rows.sort((a,b)=>parseDate(a.measuredAt)-parseDate(b.measuredAt));return rows}
+function localUptime(){const ps=localSeries();if(ps.length<2)return null;const E=parseDate(ps[ps.length-1].measuredAt);const win=h=>{const w=E-h*36e5;let u=0,c=0,dn=0,f=0;ps.forEach((r,i)=>{const t=parseDate(r.measuredAt),nx=i+1<ps.length?parseDate(ps[i+1].measuredAt):E;const a=Math.max(t,w),b=Math.min(nx,E);if(i&&ps[i-1].registered&&!r.registered&&t>w)f++;if(b>a){c+=b-a;r.registered?u+=b-a:dn+=b-a}});return c<h*18e5?null:{p:u/c*100,f:f,d:dn}};return{n:ps.length,since:ps[0].measuredAt,w24:win(24),w7:win(168)}}
+function localUptimeHTML(){
+let h=''+SC+'Disponibilité de la ligne — historique local</h2>';
+const u=localUptime();
+if(!u){h+='<p '+M13+';margin:0">Pas encore d\'historique local dans ce navigateur : la disponibilité se calculera toute seule, photo après photo. Rien n\'est inventé en attendant.</p>';return h+ES}
+const D="—";
+h+='<div class="stats3">'+ST("En ligne · 24 h",u.w24?pct(u.w24.p):D)+ST("En ligne · 7 j",u.w7?pct(u.w7.p):D)+ST("Chutes · 7 j",u.w7?u.w7.f:D)+'</div><p '+M13+';margin:.7rem 0 0">Temps désenregistré : 24 h '+(u.w24?fmtDur(u.w24.d):D)+" · 7 j "+(u.w7?fmtDur(u.w7.d):D)+'</p><p '+M12+';margin:.5rem 0 0">Calculé sur '+u.n+" photo"+(u.n===1?"":"s")+" locale"+(u.n===1?"":"s")+" depuis le "+esc(dayLabel(parseDate(u.since)))+" — ce navigateur seulement."+(u.w24?"":" Recul insuffisant pour la fenêtre 24 h : elle s'affichera dès qu'il y aura environ 12 h de photos.")+"</p>";
+return h+ES}
 /* Coûts (Lot B) : le coût d'une photo est le coût cumulé du jour à ce
    moment-là, donc la dépense d'un jour = le max observé ce jour-là.
    Projection = solde / dépense moyenne par jour présent dans
@@ -714,6 +765,8 @@ h+='<section class="card"><svg class="gauge" viewBox="0 0 200 118" role="img" ar
 +'<p class="muted" style="text-align:center;font-size:13px;margin:.2rem 0 .8rem">'+s.reg+" photos sur "+s.measured+" en ligne · "+pct(rate)+' d\'appels répondus</p><div class="stats3">'+ST("Disponibilité",pct(s.disp))+ST("Appels répondus",pct(rate))+ST("Photos mesurées",measuredPhotos(all).length)+"</div>"+(archiveCount(all)?'<p '+M12+';margin:.7rem 0 0">'+archiveCount(all)+' horodatages d\'archive exclus : valeurs non conservées.</p>':"")+"</section>";
 const u=uptime(),D="—";h+=''+SC+'Disponibilité</h2><div class="stats3">'+ST("Enregistré · 24 h",u&&u.w24?pct(u.w24.p):D)+ST("Enregistré · 7 j",u&&u.w7?pct(u.w7.p):D)+ST("Chutes · 7 j",u&&u.w7?u.w7.f:D)+'</div><p '+M13+';margin:.7rem 0 0">Désenregistré (7 j) : '+(u&&u.w7?fmtDur(u.w7.d):D)+" · Dernière chute : "+(!u?D:u.l?dayLabel(u.l.t)+" · "+hm(u.l.t)+(u.l.d==null?" — en cours":" — "+fmtDur(u.l.d)):"Aucune")+"</p></section>";
 const ct=costTrends();h+=''+SC+'Coûts et projection du solde</h2><div class="stats3">'+ST("Dépensé",ct?money4(ct.total):D)+ST("Par jour",ct?money4(ct.rate):D)+ST("Jours de solde",ct&&ct.daysLeft!=null?nf.format(Math.round(ct.daysLeft)):D)+'</div><p '+M13+';margin:.7rem 0 0">'+(ct?ct.days.map(x=>esc(x.k.slice(5))+" : "+money4(x.cost)).join(" · ")+"<br>Sur "+ct.n+" jour(s) d'historique"+(ct.daysLeft!=null?" · Épuisement estimé : "+esc(dayLabel(new Date(ct.exhaust)))+" (estimation, hors frais mensuels).":" · Aucune dépense mesurée : pas de projection."):"Historique insuffisant pour calculer les coûts.")+"</p></section>";
+h+=healthQcHTML();
+h+=localUptimeHTML();
 const expl=[["Enregistré = ta ligne est branchée","Quand le compte SIP est enregistré, ton application peut recevoir et passer des appels. Le renouvellement se refait tout seul, photo après photo."],["Répondus = les appels qui ont abouti","Le taux répondu compare les répondus au total du jour. Les échoués incluent souvent des numéros testés ou injoignables — pas forcément un problème de ligne."],["2FA rejeté ≠ ligne brisée","Un service comme Credit Karma peut refuser un numéro détecté comme VoIP : ça parle de sa vérification, pas de ta ligne — appels et SMS fonctionnent."]];
 h+=expl.map(e=>''+SC+''+e[0]+'</h2><p class="muted" style="line-height:1.55;font-size:14px;margin:0">'+e[1]+"</p></section>").join("");
 h+='<h2 style="margin:.4rem 0 .8rem">Par numéro</h2>'+(d.dids.length?d.dids.map(numberCard).join(""):'<section class="card"><p class="muted" style="margin:0;font-size:14px">Aucun numéro dans la dernière photo.</p>'+ES+'');
@@ -769,7 +822,7 @@ return}
 if(state.error&&!d){app.innerHTML='<div class="center" role="alert">data.json injoignable.<br>'+(state.lastError?esc(state.lastError)+"<br>":"")+'<button class="retry" data-refresh>Réessayer</button></div>';return}
 if(!d){app.innerHTML='<div class="center">Lecture…</div>';return}
 app.innerHTML=importBanner+{apercu:viewApercu,appels:viewAppels,numeros:viewNumeros,detail:viewDetail,historique:viewHistorique,sante:viewSante,admin:viewAdmin}[state.view]();
-tick();restoreFocus();if(state.view==="appels"&&!state.cD&&!state.cL&&!state.cE)reloadCalls();if(state.view==="appels"&&state.aTab==="activite"&&!state.actD&&!state.actL&&!state.actE)reloadActivity();if(state.view==="apercu"&&d&&showCard("sms")&&!state.smsMeta&&!state.smsMetaBusy&&!state.smsMetaErr)loadSmsMeta()}
+tick();restoreFocus();if(state.view==="appels"&&!state.cD&&!state.cL&&!state.cE)reloadCalls();if(state.view==="appels"&&state.aTab==="activite"&&!state.actD&&!state.actL&&!state.actE)reloadActivity();if(state.view==="sante"&&!state.hqcD&&!state.hqcL&&!state.hqcE)loadHealthQc();if(state.view==="apercu"&&d&&showCard("sms")&&!state.smsMeta&&!state.smsMetaBusy&&!state.smsMetaErr)loadSmsMeta()}
 /* */
 function tick(){const age=byId("age");if(age)age.textContent=headerAgeText();const fb=byId("fresh-badge"),fbt=byId("fresh-badge-text");if(fb&&fbt){fbt.textContent=freshBadgeText();fb.className="freshbadge"+(photoStale()?" stale":"")}const ol=byId("online-label");if(ol)ol.textContent=headerStatus();const od=byId("online-dot");if(od)od.className="dot "+(headerStatus()==="En ligne"?"on":"off");const cd=byId("countdown");if(!cd||!state.data)return;const acct=state.data.account,next=parseDate(acct.registerNext);const bar=byId("regbar");const wait=()=>{cd.textContent="En attente de la prochaine photo";cd.style.fontSize="18px";cd.style.whiteSpace="normal"};
 if(!acct.registered){const k=lastRegKnown(),kn=k?parseDate(k.registerNext):null;if(kn){cd.textContent=hms(kn);cd.style.fontSize="18px";cd.style.whiteSpace="normal";if(bar)bar.style.width="0%"}else wait();return}
@@ -805,6 +858,7 @@ const atb=e.target.closest("[data-atab]");if(atb){state.aTab=atb.dataset.atab;ls
 const akk=e.target.closest("[data-act-kind]");if(akk){state.actF.kind=akk.dataset.actKind;lsSet(LS_ACTF,JSON.stringify(state.actF));render();return}
 if(e.target.closest("[data-act-retry]")){state.actE="";reloadActivity();return}
 const ah=e.target.closest("[data-act-hist]");if(ah){state.cF={q:ah.dataset.actHist,direction:"all",status:"all",period:"30d"};state.cP=1;state.cD=null;state.aTab="appels";lsSet(LS_ATAB,state.aTab);lsSet(LS_CALLSF,JSON.stringify({f:state.cF,s:state.cS}));reloadCalls();render();return}
+if(e.target.closest("[data-hqc-retry]")){state.hqcE="";loadHealthQc();return}
 const avx=e.target.closest("[data-aview-x]");if(avx){state.views.splice(Number(avx.dataset.aviewX),1);lsSet(LS_VIEWS,JSON.stringify(state.views));render();return}
 const av=e.target.closest("[data-aview]");if(av){const vw=state.views[Number(av.dataset.aview)];if(vw){state.actF=Object.assign({kind:"all"},vw.f);lsSet(LS_ACTF,JSON.stringify(state.actF));render()}return}
 const pgB=e.target.closest("[data-calls-page],[data-calls-goto]");if(pgB&&state.cD){const gp=pgB.dataset.callsGoto?Number(pgB.dataset.callsGoto):state.cP+Number(pgB.dataset.callsPage);if(gp>=1&&gp<=state.cD.pages&&gp!==state.cP){state.cP=gp;reloadCalls()}return}
