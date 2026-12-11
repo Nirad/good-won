@@ -172,11 +172,26 @@ def do_ip_status(params):
         allowed = False
     else:
         allowed = None
-    return {
+    result = {
         "egressIp": egress,
         "allowed": allowed,
         "balanceError": None if bal_part.get("ok") else bal_part.get("error"),
     }
+    if params.get("ranges"):
+        # À la demande seulement : la section Liste blanche peut
+        # demander les plages AWS officielles (voir get_aws_ranges).
+        # Sans le paramètre, aucun fetch externe n'est fait.
+        ranges, source, stale = get_aws_ranges()
+        if ranges is not None:
+            result["awsRanges"] = ranges
+            result["awsSource"] = source
+            result["awsStale"] = stale
+        else:
+            result["awsError"] = (
+                "Plages AWS indisponibles pour le moment "
+                "(source officielle injoignable)."
+            )
+    return result
 
 
 def call_subaccounts():
@@ -268,6 +283,7 @@ def _reset_perf_caches():
     """Vide les caches perf (isolation des tests, diagnostics)."""
     _DID_CACHE.update(at=0.0, payload=None)
     _CALLS_CACHE.clear()
+    _AWS_CACHE.update(at=0.0, ranges=None, source="")
 
 
 def get_dids_info():
@@ -290,6 +306,63 @@ def dids_cache_age():
     if _DID_CACHE["payload"] is None:
         return None
     return time.time() - _DID_CACHE["at"]
+
+
+# Plages AWS officielles (référence de la section Liste blanche) :
+# la source de vérité est le fichier ip-ranges.json d'AWS, lu côté
+# serveur à la demande seulement (param ranges de ip_status), filtré
+# EC2 + us-east-1 + IPv4, agrégé (collapse_addresses : couverture
+# identique, liste plus courte), caché 12 h en processus. Si le fetch
+# échoue, la dernière copie connue est servie avec awsStale=true;
+# sans copie connue, le champ est absent et le frontend affiche son
+# message honnête avec le lien officiel.
+AWS_RANGES_URL = "https://ip-ranges.amazonaws.com/ip-ranges.json"
+AWS_RANGES_TTL = 12 * 3600.0
+_AWS_CACHE = {"at": 0.0, "ranges": None, "source": ""}
+
+
+def _fetch_aws_ranges():
+    import ipaddress
+
+    req = urllib.request.Request(
+        AWS_RANGES_URL, headers={"User-Agent": "good-one-admin/1.0"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        doc = json.loads(resp.read().decode("utf-8", "replace"))
+    networks = []
+    for row in _rows(doc.get("prefixes", []) if isinstance(doc, dict)
+                     else []):
+        if row.get("service") != "EC2" or row.get("region") != "us-east-1":
+            continue
+        try:
+            networks.append(ipaddress.ip_network(str(row.get("ip_prefix"))))
+        except ValueError:
+            continue
+    collapsed = ipaddress.collapse_addresses(networks)
+    ranges = [str(n) for n in sorted(
+        collapsed, key=lambda n: (int(n.network_address), n.prefixlen))]
+    source = (
+        "syncToken " + str(doc.get("syncToken", "?"))
+        + ", créé le " + str(doc.get("createDate", "?"))
+    ) if isinstance(doc, dict) else ""
+    return ranges, source
+
+
+def get_aws_ranges():
+    """Retourne (ranges, source, stale); (None, "", False) si rien."""
+    now = time.time()
+    cached = _AWS_CACHE["ranges"]
+    if cached is not None and now - _AWS_CACHE["at"] < AWS_RANGES_TTL:
+        return cached, _AWS_CACHE["source"], False
+    try:
+        ranges, source = _fetch_aws_ranges()
+    except Exception:
+        ranges, source = None, ""
+    if ranges:
+        _AWS_CACHE.update(at=now, ranges=ranges, source=source)
+        return ranges, source, False
+    if cached is not None:
+        return cached, _AWS_CACHE["source"], True
+    return None, "", False
 
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")

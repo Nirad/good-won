@@ -1560,3 +1560,113 @@ class TestSnapshotDidCache(AdminTestCase):
         snap = admin.build_snapshot()
         self.assertEqual(snap["status"], "ok")
         self.assertEqual([d["number"] for d in snap["dids"]], [DID])
+
+
+class TestAwsRanges(AdminTestCase):
+    """Plages AWS officielles via ip_status?ranges (Phase 1 UX) :
+    source de vérité = ip-ranges.json d'AWS, filtré EC2 + us-east-1
+    + IPv4 seulement, agrégé, caché 12 h, repli signalé awsStale."""
+
+    AWS_DOC = {
+        "syncToken": "1765500000",
+        "createDate": "2026-12-11-08-24-07",
+        "prefixes": [
+            {"ip_prefix": "203.0.112.0/24", "region": "us-east-1",
+             "service": "EC2"},
+            {"ip_prefix": "203.0.113.0/24", "region": "us-east-1",
+             "service": "EC2"},
+            {"ip_prefix": "198.51.100.0/24", "region": "us-east-1",
+             "service": "S3"},
+            {"ip_prefix": "192.0.2.0/24", "region": "us-west-2",
+             "service": "EC2"},
+            {"ip_prefix": "192.0.2.128/25", "region": "us-east-1",
+             "service": "EC2"},
+        ],
+        "ipv6_prefixes": [
+            {"ipv6_prefix": "2600:1f18::/33", "region": "us-east-1",
+             "service": "EC2"},
+        ],
+    }
+
+    def setUp(self):
+        super().setUp()
+        self.responses["getIP"] = {"status": "success",
+                                   "ip": "203.0.113.10"}
+        self.responses["getBalance"] = {
+            "status": "success", "balance": {"current_balance": "9.5"}}
+
+    def _urlopen_with_aws(self, doc):
+        fallback = self._fake_urlopen
+
+        def fake(req, timeout=None):
+            if req.full_url.startswith(admin.AWS_RANGES_URL):
+                return FakeResponse(doc)
+            return fallback(req, timeout=timeout)
+
+        return mock.patch("urllib.request.urlopen", side_effect=fake)
+
+    def test_fetch_filters_ec2_us_east_1_ipv4_and_aggregates(self):
+        with self._urlopen_with_aws(self.AWS_DOC):
+            ranges, source = admin._fetch_aws_ranges()
+        # Les deux /24 adjacents fusionnent en /23; S3, us-west-2 et
+        # l'IPv6 sont exclus.
+        self.assertEqual(ranges, ["192.0.2.128/25", "203.0.112.0/23"])
+        self.assertIn("1765500000", source)
+        self.assertIn("2026-12-11", source)
+
+    def test_ip_status_ranges_contract(self):
+        with mock.patch.object(
+                admin, "_fetch_aws_ranges",
+                return_value=(["203.0.113.0/23"],
+                              "syncToken X, créé le Y")) as fetch:
+            code, payload = self.post("ip_status", {"ranges": 1})
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(fetch.call_count, 1)
+        result = payload["result"]
+        self.assertEqual(result["awsRanges"], ["203.0.113.0/23"])
+        self.assertEqual(result["awsSource"], "syncToken X, créé le Y")
+        self.assertFalse(result["awsStale"])
+        # Le diagnostic d'origine reste présent.
+        self.assertEqual(result["egressIp"], "203.0.113.10")
+        self.assertTrue(result["allowed"])
+
+    def test_cache_hit_no_refetch(self):
+        with mock.patch.object(
+                admin, "_fetch_aws_ranges",
+                return_value=(["203.0.113.0/23"], "src")) as fetch:
+            self.post("ip_status", {"ranges": 1})
+            self.post("ip_status", {"ranges": 1})
+        self.assertEqual(fetch.call_count, 1)
+
+    def test_stale_served_when_fetch_fails(self):
+        with mock.patch.object(
+                admin, "_fetch_aws_ranges",
+                return_value=(["203.0.113.0/23"], "src")):
+            self.post("ip_status", {"ranges": 1})
+        admin._AWS_CACHE.update(at=time.time() - admin.AWS_RANGES_TTL - 1)
+        with mock.patch.object(
+                admin, "_fetch_aws_ranges",
+                side_effect=OSError("réseau coupé")):
+            code, payload = self.post("ip_status", {"ranges": 1})
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["result"]["awsRanges"],
+                         ["203.0.113.0/23"])
+        self.assertTrue(payload["result"]["awsStale"])
+
+    def test_fetch_failure_without_cache_omits_ranges(self):
+        with mock.patch.object(
+                admin, "_fetch_aws_ranges",
+                side_effect=OSError("réseau coupé")):
+            code, payload = self.post("ip_status", {"ranges": 1})
+        self.assertEqual(code, 200, payload)
+        self.assertNotIn("awsRanges", payload["result"])
+        self.assertIn("awsError", payload["result"])
+        self.assertEqual(payload["result"]["egressIp"], "203.0.113.10")
+
+    def test_no_ranges_param_no_fetch(self):
+        with mock.patch.object(
+                admin, "_fetch_aws_ranges",
+                side_effect=AssertionError("fetch inattendu")):
+            code, payload = self.post("ip_status", {})
+        self.assertEqual(code, 200, payload)
+        self.assertNotIn("awsRanges", payload["result"])
