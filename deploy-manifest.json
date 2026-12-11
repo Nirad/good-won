@@ -27,6 +27,14 @@
   {
    "channels": [
     "vercel",
+    "script"
+   ],
+   "path": "phone.js",
+   "role": "module Téléphone (Phase 4), chargé à la demande par index.html; adaptateur délégué Siperb en v1. Écart connu : absent de gh-pages, le cron de synchro ne le pousse pas (mise à jour du cron à demander à Jean-Martin)."
+  },
+  {
+   "channels": [
+    "vercel",
     "script",
     "pages"
    ],

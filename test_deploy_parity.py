@@ -245,8 +245,9 @@ class ManifestParityTest(unittest.TestCase):
     def test_unlisted_served_file_fails(self):
         """Preuve dans l'autre sens, en répertoire temporaire : le
         contrôle passe sur un repo conforme, puis échoue dès qu'un
-        fichier servi hors manifeste apparaît (ici phone.js, le
-        futur module téléphone en cartouche)."""
+        fichier servi hors manifeste apparaît. (L'exemple était
+        phone.js avant la Phase 4; le module téléphone est depuis
+        inscrit au manifeste, l'exemple est devenu générique.)"""
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             text = (REPO_ROOT / "deploy-manifest.json").read_text()
@@ -256,11 +257,11 @@ class ManifestParityTest(unittest.TestCase):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text("x")
             self.assertEqual(manifest_problems(root), [])
-            (root / "phone.js").write_text("// module téléphone")
+            (root / "hors-manifeste.js").write_text("// fichier servi fictif")
             problems = manifest_problems(root)
             self.assertTrue(
-                any("phone.js" in p for p in problems),
-                f"phone.js hors manifeste non détecté : {problems}",
+                any("hors-manifeste.js" in p for p in problems),
+                f"fichier hors manifeste non détecté : {problems}",
             )
 
 
