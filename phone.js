@@ -25,23 +25,47 @@
    registrationFailed/incoming/progress/connected/ended/failed).
    Changer de passerelle = changer d'adaptateur, jamais le module.
 
-   V1 = adaptateur « siperb » en MODE DÉLÉGUÉ (spec §2.4) :
+   Adaptateur nº 1 = « siperb » en MODE DÉLÉGUÉ (spec §2.4) :
    Siperb fournit son propre téléphone web et sa passerelle;
    le module l'ouvre et le dit honnêtement. Aucun état d'appel
    temps réel n'est affiché ni simulé dans Good won : l'état
-   réel vit dans l'onglet Siperb.
+   réel des appels vit dans l'onglet Siperb.
 
-   Configuration future (adaptateur natif nº 2, passerelle
-   auto-hébergée) — AUCUN changement serveur n'est construit
-   en v1. Quand il viendra, sa configuration publique passera
-   par des variables d'environnement côté serveur, lues par
-   une future route de configuration, jamais en dur ici :
+   Adaptateur nº 2 = « siperb-native » : le MOTEUR headless de
+   Siperb (Browser Phone SDK, chargé depuis leur CDN seulement
+   à l'ouverture de l'onglet) avec NOTRE interface — clavier,
+   états d'appel réels via les événements du SDK, aucun iframe,
+   aucune UI Siperb. L'amorce est durcie : le serveur (action
+   ADMIN « phone_bootstrap », mot de passe admin exigé) fait le
+   /Login avec le PAT et lit le provisioning de l'appareil
+   Script, tous deux en variables d'environnement côté serveur;
+   le navigateur ne reçoit que le jeton de session éphémère et
+   le provisioning d'un appareil en mode PROXY (le serveur
+   refuse le mode direct, dont le provisioning porterait le
+   vrai mot de passe VoIP.ms). Le tout vit en MÉMOIRE seulement
+   dans ce module : jamais dans le stockage du navigateur.
+
+   ÉTAT RÉEL (2026-12-11) : le panneau délégué lit aussi
+   l'action publique « public_phone_state » du serveur, qui
+   interroge l'API Siperb avec le PAT gardé en variable
+   d'environnement côté serveur (jamais ici) et ne renvoie
+   qu'une liste blanche : connexion « VoIP.ms » trouvée/active,
+   registrar, SBC, compte SIP, téléphone web ouvert/fermé +
+   expiration + latence. Non configuré ou injoignable côté
+   serveur : le panneau délégué reste, avec une mention
+   discrète — jamais de données inventées.
+
+   Configuration future (passerelle auto-hébergée, spec §4) —
+   aucun changement serveur n'est construit pour elle. Quand
+   elle viendra, sa configuration publique passera par des
+   variables d'environnement côté serveur, lues par une future
+   route de configuration, jamais en dur ici :
      GW_PHONE_WSS_URL        adresse publique wss:// de notre
                              passerelle (donnée publique)
      GW_PHONE_GATEWAY_LABEL  libellé de provenance affiché
    Il n'existera AUCUNE variable d'environnement pour un mot
-   de passe SIP : côté natif, il sera saisi dans le module et
-   gardé en mémoire seulement par défaut (spec §2.1). */
+   de passe SIP : côté passerelle à nous, il sera saisi dans le
+   module et gardé en mémoire seulement par défaut (spec §2.1). */
 
 /* ---------- Réglages : préfixe goodone.phone.* seulement ---------- */
 const PHONE_LS_PREFIX = "goodone.phone.";
@@ -104,24 +128,335 @@ function createSiperbAdapter() {
   };
 }
 
+/* ---------- Adaptateur nº 2 : Siperb NATIF (SDK headless, notre UI) ----------
+   Le moteur est le Browser Phone SDK officiel de Siperb
+   (window.phone), chargé paresseusement depuis leur CDN à la
+   première connexion — jamais avant. L'interface est 100 %
+   celle de Good won : le SDK ne fournit que l'enregistrement,
+   les appels et les événements (SipProviderStatus,
+   OnIncomingCall, OnSessionChange, OnCallAnswered,
+   OnCallFailed, OnCallEnded, OnSessionTimer, OnMediaError —
+   référence : docs/reference du repo GitHub Siperb/Web-Phone).
+
+   Amorce (voir le commentaire serveur de phone_bootstrap) :
+   le PAT et le Device Token restent côté serveur; le module
+   appelle l'action ADMIN phone_bootstrap avec le mot de passe
+   admin du tableau (celui de l'onglet Admin, gardé par le cœur
+   en session sous la clé ci-dessous — même patron que admin.js)
+   et reçoit {session, provisioning} en mémoire seulement.
+   Le provisioning d'un appareil en mode Proxy pointe vers les
+   SBC de Siperb : son mot de passe est celui de la jambe
+   navigateur → Siperb, pas celui de VoIP.ms (qui ne quitte
+   jamais les serveurs Siperb). Le serveur refuse tout appareil
+   qui n'est pas en mode Proxy. */
+const SIPERB_SDK_URL = "https://cdn.siperb.com/lib/Browser-Phone-SDK/browser-phone-sdk-1.0.208.min.js";
+const SIPERB_MEDIA_URL = "https://cdn.siperb.com/media/";
+/* Clé de session du cœur (SS_PWD dans index.html) : le module la
+   LIT pour l'amorce admin, et l'écrit quand l'utilisateur tape le
+   mot de passe ici — exactement comme l'onglet Admin le ferait.
+   Ce n'est pas un réglage du module : rien de ceci ne va dans
+   goodone.phone.* ni dans localStorage. */
+const PHONE_ADMIN_SS_KEY = "goodone.adminPassword";
+function phoneSs() {
+  try { return typeof sessionStorage !== "undefined" ? sessionStorage : null; } catch (e) { return null; }
+}
+function phoneAdminPassword() {
+  const s = phoneSs(); if (!s) return "";
+  try { return s.getItem(PHONE_ADMIN_SS_KEY) || ""; } catch (e) { return ""; }
+}
+function phoneSetAdminPassword(pwd) {
+  const s = phoneSs(); if (!s) return;
+  try { if (pwd) s.setItem(PHONE_ADMIN_SS_KEY, pwd); else s.removeItem(PHONE_ADMIN_SS_KEY); } catch (e) {}
+}
+async function phoneFetchBootstrap(pwd) {
+  const r = await fetch("./api/admin", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Admin-Password": pwd },
+    body: JSON.stringify({ action: "phone_bootstrap", params: {} }),
+  });
+  if (r.status === 401) { const err = new Error("admin_refused"); err.code = "admin_refused"; throw err; }
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !j || !j.ok || !j.result) { const err = new Error("bootstrap_failed"); err.code = "bootstrap_failed"; throw err; }
+  return j.result;
+}
+
+/* Chargement paresseux du SDK : une seule injection, promesse
+   mémorisée; échec = promesse rejetée et oubliée (on peut
+   réessayer), jamais de boucle. */
+let phoneSdkPromise = null;
+function phoneSdkGlobal() {
+  try { if (typeof phone !== "undefined" && phone) return phone; } catch (e) {}
+  try { if (typeof window !== "undefined" && window.phone) return window.phone; } catch (e) {}
+  return null;
+}
+function phoneLoadSdk() {
+  const ready = phoneSdkGlobal();
+  if (ready) return Promise.resolve(ready);
+  if (phoneSdkPromise) return phoneSdkPromise;
+  phoneSdkPromise = new Promise((resolve, reject) => {
+    let done = false;
+    const fail = () => { if (!done) { done = true; phoneSdkPromise = null; reject(new Error("sdk_load_failed")); } };
+    try {
+      const doc = typeof document !== "undefined" ? document : null;
+      if (!doc || !doc.createElement) { fail(); return; }
+      const s = doc.createElement("script");
+      s.src = SIPERB_SDK_URL;
+      s.async = true;
+      s.onload = () => { const sdk = phoneSdkGlobal(); if (sdk) { done = true; resolve(sdk); } else fail(); };
+      s.onerror = fail;
+      (doc.head || doc.documentElement).appendChild(s);
+      const timer = setTimeout(fail, 20000);
+      if (timer && typeof timer.unref === "function") timer.unref();
+    } catch (e) { fail(); }
+  });
+  return phoneSdkPromise;
+}
+
+/* État d'amorce de l'adaptateur natif, partagé avec la vue :
+   idle | locked | working | notconfigured | problem | error | ready */
+let phoneNativePhase = { phase: "idle", problem: null, patConfigured: true, deviceConfigured: true };
+let phoneNativeTimer = null; /* secondes, via OnSessionTimer du SDK */
+function phoneSetNativePhase(phase, extra) {
+  phoneNativePhase = Object.assign(
+    { phase: phase, problem: null, patConfigured: true, deviceConfigured: true },
+    extra || {});
+}
+function phoneFmtDuration(sec) {
+  if (sec == null || isNaN(sec)) return "";
+  const s = Math.max(0, Math.floor(sec));
+  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+}
+function phoneUpdateTimerDom() {
+  try {
+    const el = typeof document !== "undefined" ? document.getElementById("phone-timer") : null;
+    if (el) el.textContent = phoneFmtDuration(phoneNativeTimer);
+  } catch (e) {}
+}
+function phoneEndReason(p) {
+  const code = Number(p && p.ReasonCode) || 0;
+  if (code === 486) return "occupé";
+  if (code === 603) return "refusé";
+  if (code === 408 || code === 480) return "pas de réponse";
+  if (code === 487) return "raccroché";
+  if (p && p.TerminatedBy === "them") return "terminé par l'autre bout";
+  return "raccroché";
+}
+function phoneFailReason(p) {
+  const text = (p && (p.ReasonText || "")) || "";
+  if (/microphone|permission/i.test(text)) return "Microphone refusé ou indisponible. Dans le navigateur intégré de l'app, ça arrive (« 480 Microphone unavailable ») : ouvre Good won dans Chrome et autorise le micro.";
+  if (/register/i.test(text)) return "Le téléphone n'est pas encore enregistré — attends le « Prêt » puis réessaie.";
+  if (/network|offline/i.test(text)) return "Réseau indisponible pour placer l'appel.";
+  return text ? "Échec de l'appel — " + text : "L'appel n'a pas pu être placé.";
+}
+
+function createSiperbNativeAdapter() {
+  const em = phoneEmitter();
+  let config = null;
+  let bundle = null;   /* {session, provisioning} — mémoire seulement */
+  let sdk = null;
+  let inited = false;
+  let offs = [];
+  let currentId = null;
+  let pendingSeq = 0;
+
+  function sub(ev, fn) {
+    try { const off = sdk.On(ev, fn); if (typeof off === "function") offs.push(off); } catch (e) {}
+  }
+  function wireSdk() {
+    sub("SipProviderStatus", (status) => {
+      if (status === "Registered") {
+        phoneSetNativePhase("ready");
+        em.emit("registered", { did: (config && config.callerIdDid) || "" });
+      } else if (status === "Failed") {
+        em.emit("registrationFailed", { reason: "La passerelle a refusé la connexion (session ou identifiants de l'appareil) — reconnecte-toi; si ça persiste, vérifie l'appareil Script chez Siperb." });
+      } else if (status === "Unregistered") {
+        em.emit("unregistered", { reason: "closed" });
+      }
+    });
+    sub("OnIncomingCall", (c) => {
+      if (!c) return;
+      currentId = c.SessionId;
+      em.emit("incoming", { sessionId: c.SessionId, fromNumber: c.DID || "", fromName: c.CallerId || "" });
+    });
+    sub("OnSessionChange", (s) => {
+      if (!s || !s.Id) return;
+      if (currentId && s.Id !== currentId) return;
+      if (s.Status === "Ringing") em.emit("progress", { sessionId: s.Id, state: "ringing" });
+      else if (s.Status === "InProgress" || s.State === "Established") em.emit("connected", { sessionId: s.Id, startedAt: Date.now() });
+    });
+    sub("OnCallAnswered", (p) => { if (p) em.emit("connected", { sessionId: p.SessionId, startedAt: Date.now() }); });
+    sub("OnSessionTimer", (p) => {
+      if (p && (!currentId || p.SessionId === currentId)) { phoneNativeTimer = p.Timer; phoneUpdateTimerDom(); }
+    });
+    sub("OnCallFailed", (p) => { em.emit("failed", { sessionId: p && p.SessionId, reason: phoneFailReason(p) }); });
+    sub("OnCallEnded", (p) => {
+      const dur = p ? (p.TalkTime != null ? p.TalkTime : p.Duration) : null;
+      em.emit("ended", { sessionId: p && p.SessionId, durationSeconds: dur, reason: phoneEndReason(p) });
+      if (p && p.SessionId === currentId) currentId = null;
+      phoneNativeTimer = null;
+    });
+    sub("OnMediaError", (p) => {
+      if (p && p.Type === "MicrophoneDenied")
+        em.emit("failed", { sessionId: p.SessionId, reason: "Microphone refusé ou indisponible. Dans le navigateur intégré de l'app, ça arrive (« 480 Microphone unavailable ») : ouvre Good won dans Chrome et autorise le micro." });
+    });
+    sub("OnNetworkChanged", (p) => {
+      if (p && p.isOnline === false) em.emit("networkDown", {});
+      else if (p && p.isOnline) em.emit("networkUp", {});
+    });
+  }
+
+  async function doRegister() {
+    phoneSetNativePhase("working");
+    phoneRerender();
+    sdk = await phoneLoadSdk().catch(() => null);
+    if (!sdk) {
+      phoneSetNativePhase("error");
+      em.emit("registrationFailed", { reason: "Le moteur du téléphone (SDK Siperb) n'a pas pu être chargé — vérifie ta connexion, ou utilise le téléphone délégué." });
+      phoneRerender();
+      return;
+    }
+    const pwd = phoneAdminPassword();
+    if (!pwd) { phoneSetNativePhase("locked"); phoneRerender(); return; }
+    let boot = null;
+    try { boot = await phoneFetchBootstrap(pwd); } catch (e) {
+      if (e && e.code === "admin_refused") {
+        phoneSetAdminPassword("");
+        phoneSetNativePhase("locked");
+        em.emit("registrationFailed", { reason: "Mot de passe admin refusé — retape-le pour déverrouiller le téléphone." });
+      } else {
+        phoneSetNativePhase("error");
+        em.emit("registrationFailed", { reason: "Le serveur n'a pas pu préparer le téléphone (Siperb injoignable?) — réessaie." });
+      }
+      phoneRerender();
+      return;
+    }
+    if (!boot.configured) {
+      phoneSetNativePhase("notconfigured", { patConfigured: !!boot.patConfigured, deviceConfigured: !!boot.deviceConfigured });
+      phoneRerender();
+      return;
+    }
+    if (!boot.ready) {
+      phoneSetNativePhase("problem", { problem: boot.problem || "unknown" });
+      phoneRerender();
+      return;
+    }
+    bundle = boot;
+    if (!inited) {
+      wireSdk();
+      const prov = boot.provisioning, sess = boot.session;
+      /* Règle des en-têtes Siperb (doc Proxy) : seulement en mode
+         Proxy ou vers un serveur *.siperb.com — le serveur a déjà
+         refusé tout autre cas, on revérifie ici par prudence. */
+      const headers = { "X-Siperb-Sid": sess.sessionToken, "X-Siperb-Uid": sess.userId };
+      if (prov.SipJwt) headers.Authorization = "Bearer " + prov.SipJwt;
+      const useHeaders = prov.RegistrationMode === "Proxy"
+        || String(prov.SipWssServer || "").endsWith(".siperb.com");
+      const opts = {
+        ProfileUserId: "goodwon",
+        wssServer: prov.SipWssServer,
+        WebSocketPort: prov.SipWebsocketPort,
+        ServerPath: prov.SipServerPath,
+        SipUsername: prov.SipUsername,
+        SipDomain: prov.SipDomain,
+        ContactUserName: prov.SipContact,
+        DisplayName: prov.profileName || (config && config.displayName) || "",
+        Settings: { MediaLocation: SIPERB_MEDIA_URL },
+      };
+      /* La valeur vient de l'amorce serveur, jamais du code d'ici. */
+      opts["SipPassword"] = prov.SipPassword;
+      if (useHeaders) {
+        opts.ExtraRegisterHeaders = headers;
+        opts.ExtraInviteHeaders = Object.assign({}, headers);
+      }
+      try { await sdk.Init(opts); inited = true; }
+      catch (e) {
+        phoneSetNativePhase("error");
+        em.emit("registrationFailed", { reason: "Le moteur n'a pas pu démarrer : " + ((e && e.message) || "erreur inconnue") });
+        phoneRerender();
+        return;
+      }
+    } else if (sdk.SipProvider && typeof sdk.SipProvider.Connect === "function") {
+      try { await sdk.SipProvider.Connect(); } catch (e) {}
+    }
+    phoneRerender();
+  }
+
+  return {
+    id: "siperb-native", label: "Siperb — téléphone intégré", via: "la passerelle Siperb", mode: "native",
+    on: em.on,
+    init(cfg) { config = cfg || {}; return Promise.resolve(); },
+    register() { return doRegister(); },
+    async unregister() {
+      if (sdk && sdk.SipProvider && typeof sdk.SipProvider.Disconnect === "function") {
+        try { await sdk.SipProvider.Disconnect(); } catch (e) {}
+      }
+      em.emit("unregistered", { reason: "manual" });
+    },
+    call(number) {
+      if (!sdk || !inited) return null;
+      const num = String(number || "").trim();
+      if (!num) return null;
+      /* phone.Dial est asynchrone : on retourne un identifiant
+         provisoire, le cœur adopte le vrai dès le premier
+         événement du SDK (voir phoneWire, préfixe gw-pending-). */
+      const pendingId = "gw-pending-" + (++pendingSeq);
+      let dialResult = null;
+      try { dialResult = sdk.Dial(num); } catch (e) { dialResult = null; }
+      if (dialResult && typeof dialResult.then === "function") {
+        dialResult.then((id) => { if (id) currentId = id; }).catch(() => {});
+      }
+      return pendingId;
+    },
+    answer(id) { return sdk && inited ? sdk.Answer(id) : Promise.resolve(); },
+    reject(id) { return sdk && inited ? sdk.Decline(id) : Promise.resolve(); },
+    hangup(id) { return sdk && inited ? sdk.EndCall(id) : Promise.resolve(); },
+    setMuted(id, muted) {
+      if (!sdk || !inited) return Promise.resolve();
+      return muted ? sdk.Mute(id) : sdk.Unmute(id);
+    },
+    sendDtmf(id, digit) { return sdk && inited ? sdk.SendDtmf(id, digit) : Promise.resolve(); },
+    destroy() {
+      offs.forEach((off) => { try { off(); } catch (e) {} });
+      offs = [];
+      if (sdk && inited && sdk.SipProvider && typeof sdk.SipProvider.Disconnect === "function") {
+        try { sdk.SipProvider.Disconnect(); } catch (e) {}
+      }
+      bundle = null; inited = false; currentId = null;
+      phoneSetNativePhase("idle");
+      phoneNativeTimer = null;
+      config = null;
+    }
+  };
+}
+
 /* ---------- Registre d'adaptateurs + cœur du module ---------- */
-const phoneAdapters = { siperb: createSiperbAdapter };
+const phoneAdapters = { siperb: createSiperbAdapter, "siperb-native": createSiperbNativeAdapter };
 let phoneCurrent = null; /* {adapter, config} */
 let phoneLine = { state: "idle", did: "", reason: "" };
 let phoneSession = null; /* {id, state, number, name, startedAt, durationSeconds, reason} */
 
 function phoneWire(adapter) {
+  /* Un adaptateur dont l'appel sortant est asynchrone (SDK
+     Siperb : phone.Dial retourne une promesse) donne d'abord un
+     identifiant provisoire « gw-pending-* »; le premier événement
+     qui porte le vrai identifiant le fait adopter par la session. */
+  const adopt = (p) => {
+    if (phoneSession && p && p.sessionId && phoneSession.id !== p.sessionId
+        && String(phoneSession.id || "").indexOf("gw-pending-") === 0)
+      phoneSession.id = p.sessionId;
+  };
   adapter.on("registered", p => { phoneLine = { state: "ready", did: (p && p.did) || "", reason: "" }; phoneRerender(); });
   adapter.on("unregistered", () => { phoneLine = { state: "idle", did: "", reason: "" }; phoneSession = null; phoneRerender(); });
   adapter.on("registrationFailed", p => { phoneLine = { state: "failed", did: "", reason: (p && p.reason) || "Échec de connexion" }; phoneRerender(); });
   adapter.on("incoming", p => { phoneSession = { id: p && p.sessionId, state: "ringing-in", number: (p && p.fromNumber) || "", name: (p && p.fromName) || "" }; phoneRerender(); });
-  adapter.on("progress", p => { if (phoneSession && (!p || p.sessionId === phoneSession.id)) { phoneSession.state = "ringing"; phoneRerender(); } });
+  adapter.on("progress", p => { adopt(p); if (phoneSession && (!p || p.sessionId === phoneSession.id)) { phoneSession.state = "ringing"; phoneRerender(); } });
   adapter.on("connected", p => {
+    adopt(p);
     if (!phoneSession) phoneSession = { id: p && p.sessionId, state: "connected", number: "" };
     phoneSession.state = "connected"; phoneSession.startedAt = (p && p.startedAt) || Date.now(); phoneRerender();
   });
-  adapter.on("ended", p => { if (phoneSession) { phoneSession.state = "ended"; phoneSession.durationSeconds = p && p.durationSeconds; phoneSession.reason = (p && p.reason) || "raccroché"; } phoneRerender(); });
-  adapter.on("failed", p => { if (phoneSession) { phoneSession.state = "failed"; phoneSession.reason = (p && p.reason) || "Échec de l'appel"; } phoneRerender(); });
+  adapter.on("ended", p => { adopt(p); if (phoneSession) { phoneSession.state = "ended"; phoneSession.durationSeconds = p && p.durationSeconds; phoneSession.reason = (p && p.reason) || "raccroché"; } phoneRerender(); });
+  adapter.on("failed", p => { adopt(p); if (phoneSession) { phoneSession.state = "failed"; phoneSession.reason = (p && p.reason) || "Échec de l'appel"; } phoneRerender(); });
 }
 function phoneAdapter() {
   if (phoneCurrent) return phoneCurrent.adapter;
@@ -135,6 +470,7 @@ function phoneAdapter() {
 function phoneResetAdapter() {
   if (phoneCurrent && phoneCurrent.adapter && phoneCurrent.adapter.destroy) { try { phoneCurrent.adapter.destroy(); } catch (e) {} }
   phoneCurrent = null; phoneLine = { state: "idle", did: "", reason: "" }; phoneSession = null;
+  phoneSetNativePhase("idle"); phoneNativeTimer = null;
 }
 function phoneRegisterAdapter(adapter) {
   if (!adapter || !adapter.id || typeof adapter.init !== "function") return;
@@ -156,6 +492,73 @@ function phoneFieldVal(id) {
   try { const el = typeof document !== "undefined" ? document.getElementById(id) : null; return el ? String(el.value || "") : ""; } catch (e) { return ""; }
 }
 function phoneSimple() { try { return typeof isSimple === "function" ? isSimple() : false; } catch (e) { return false; } }
+
+/* ---------- État réel Siperb (action publique public_phone_state) ---------- */
+let phoneLiveState = null;   /* dernier résultat connu du serveur */
+let phoneLiveAt = 0;         /* Date.now() de la dernière lecture */
+let phoneLiveTried = false;  /* au moins une tentative complétée */
+let phoneLiveFetching = false;
+const PHONE_LIVE_TTL_MS = 30000; /* le serveur cache 60 s; l'écran suit */
+async function phoneFetchLiveState() {
+  if (phoneLiveFetching) return;
+  if (phoneLiveState && Date.now() - phoneLiveAt < PHONE_LIVE_TTL_MS) return;
+  const hasPublicAction = typeof publicAction === "function";
+  const hasFetch = typeof fetch === "function";
+  if (!hasPublicAction && !hasFetch) return;
+  phoneLiveFetching = true;
+  try {
+    let res = null;
+    if (hasPublicAction) {
+      res = await publicAction("public_phone_state", {});
+    } else {
+      const r = await fetch("./api/admin", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "public_phone_state", params: {} }) });
+      const j = await r.json().catch(() => null);
+      res = j && j.ok ? j.result : null;
+    }
+    if (res && typeof res === "object") { phoneLiveState = res; phoneLiveAt = Date.now(); }
+  } catch (e) { /* l'ancien état (ou l'absence d'état) reste affiché */ }
+  phoneLiveTried = true;
+  phoneLiveFetching = false;
+  phoneRerender();
+}
+function phoneFmtTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return String(iso);
+  const p = (n) => String(n).padStart(2, "0");
+  return p(d.getHours()) + ":" + p(d.getMinutes());
+}
+function phoneLiveHTML() {
+  if (!phoneLiveState) {
+    return phoneLiveTried
+      ? '<p class="muted" style="font-size:13px;line-height:1.55;margin:.8rem 0 0">État en direct : indisponible pour le moment.</p>'
+      : "";
+  }
+  const s = phoneLiveState;
+  if (!s.configured) {
+    return '<p class="muted" style="font-size:13px;line-height:1.55;margin:.8rem 0 0">État en direct : pas encore configuré côté serveur.</p>';
+  }
+  let h = '<div style="margin-top:.9rem">';
+  h += kv("État en direct (Siperb)", s.stale ? "Dernier état connu" : "À jour");
+  if (!s.connectionFound) {
+    h += kv("Connexion « VoIP.ms »", "Introuvable chez Siperb");
+  } else {
+    h += kv("Connexion « VoIP.ms »", s.connectionEnabled ? "Active" : "Désactivée");
+    if (s.registrar) h += kv("Registrar", esc(s.registrar));
+    if (s.sbc) h += kv("SBC Siperb", esc(s.sbc));
+    if (s.sipAccount) h += kv("Compte SIP", esc(s.sipAccount));
+  }
+  h += kv("Téléphone web", s.phoneOpen
+    ? "Ouvert" + (s.phoneExpiresAt ? " — expire à " + phoneFmtTime(s.phoneExpiresAt) : "")
+    : "Fermé");
+  if (s.phoneLatencyMs != null) h += kv("Latence du téléphone web", esc(s.phoneLatencyMs) + " ms");
+  h += "</div>";
+  if (s.stale) {
+    h += '<p class="muted" style="font-size:13px;line-height:1.55;margin:.6rem 0 0">Siperb injoignable : dernier état connu affiché'
+      + (s.cacheAgeSeconds != null ? " (il y a " + Math.round(s.cacheAgeSeconds) + " s)" : "") + ".</p>";
+  }
+  return h;
+}
 
 /* ---------- Vue du panneau ---------- */
 function phoneFactsHTML(st) {
@@ -181,6 +584,82 @@ function phoneNativeHTML(adapter, st) {
   if (phoneLine.state !== "ready") h += '<p style="margin:.7rem 0 0"><button class="btn secondary" data-phone="register">Se connecter</button></p>';
   return h;
 }
+function phoneDialpadHTML() {
+  const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"];
+  let h = '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:.45rem;margin-top:.7rem;max-width:270px">';
+  for (const k of keys)
+    h += '<button class="btn secondary" data-phone="digit" data-digit="' + k + '" style="padding:.55rem 0">' + k + "</button>";
+  h += "</div>";
+  return h;
+}
+function phoneNativeProblemText(problem) {
+  if (problem === "device_not_proxy")
+    return "L'appareil Script chez Siperb est en mode WebSocket (direct) : le serveur refuse de remettre son provisioning à un navigateur, parce qu'en mode direct il contiendrait le vrai mot de passe VoIP.ms. Passe l'appareil en mode « Proxy » dans Siperb (Paramètres développeur → l'appareil → Registration Mode), puis réessaie.";
+  if (problem === "device_not_script")
+    return "Le jeton d'appareil côté serveur ne pointe pas vers un appareil de type « Script » chez Siperb. Vérifie le jeton (SIPERB_DEVICE_TOKEN) ou crée un appareil Script, puis réessaie.";
+  if (problem === "provisioning_missing" || problem === "provisioning_incomplete")
+    return "Le provisioning de l'appareil Script est vide ou incomplet chez Siperb. Ouvre l'appareil dans Siperb pour le compléter, puis réessaie.";
+  return "L'amorce du téléphone a échoué chez Siperb (" + esc(problem || "erreur inconnue") + "). Réessaie; si ça persiste, vérifie l'appareil Script et la connexion « VoIP.ms » chez Siperb.";
+}
+function phoneDelegatedFallbackHTML() {
+  return '<p style="margin:.8rem 0 0"><button class="btn secondary" data-phone="open-delegated">Ouvrir le téléphone Siperb (délégué)</button></p>'
+    + '<p class="muted" style="font-size:13px;line-height:1.55;margin:.6rem 0 0">Le téléphone délégué reste disponible en tout temps : c\'est le même compte, dans leur interface.</p>';
+}
+function phoneSiperbNativeHTML(adapter, st) {
+  const ph = phoneNativePhase;
+  let h = '<p class="muted" style="font-size:14px;line-height:1.55;margin:0 0 .8rem">Notre interface, le moteur de Siperb : les appels passent par leur Proxy (le même chemin que l\'essai réussi), l\'enregistrement et les états sont réels, et aucun mot de passe VoIP.ms ne touche ce navigateur — l\'amorce se fait côté serveur, derrière ton mot de passe admin.</p>';
+  if (ph.phase === "locked") {
+    h += '<p class="muted" style="font-size:14px;line-height:1.55;margin:0 0 .6rem">Le téléphone intégré se déverrouille avec le mot de passe admin du tableau (le même que l\'onglet Admin) : le serveur prépare alors la session Siperb, gardée en mémoire seulement.</p>'
+      + '<div class="frow"><input class="field" id="phone-admin-pwd" type="password" placeholder="Mot de passe admin" aria-label="Mot de passe admin"><button class="btn" data-phone="native-unlock">Déverrouiller et connecter</button></div>'
+      + phoneDelegatedFallbackHTML();
+    return h;
+  }
+  if (ph.phase === "notconfigured") {
+    const missing = [];
+    if (!ph.patConfigured) missing.push("SIPERB_PAT");
+    if (!ph.deviceConfigured) missing.push("SIPERB_DEVICE_TOKEN");
+    h += '<p class="muted" style="font-size:14px;line-height:1.55;margin:0 0 .6rem">Pas encore configuré côté serveur : il manque ' + missing.map(m => "<b>" + esc(m) + "</b>").join(" et ") + ' dans les variables d\'environnement Vercel du projet.</p>'
+      + '<p class="muted" style="font-size:13px;line-height:1.55;margin:0">Pour SIPERB_DEVICE_TOKEN : dans Siperb → Paramètres développeur, crée un appareil de type « Script » (il naît en mode Proxy — laisse-le comme ça), copie son Device Token (affiché une seule fois) et mets-le dans Vercel, portée Production. Le PAT et le jeton ne se mettent jamais ailleurs que là.</p>'
+      + phoneDelegatedFallbackHTML();
+    return h;
+  }
+  if (ph.phase === "problem") {
+    h += '<p class="muted" style="font-size:14px;line-height:1.55;margin:0">' + phoneNativeProblemText(ph.problem) + '</p>'
+      + '<p style="margin:.8rem 0 0"><button class="btn" data-phone="register">Réessayer</button></p>'
+      + phoneDelegatedFallbackHTML();
+    return h;
+  }
+  if (ph.phase === "error") {
+    h += '<p class="muted" style="font-size:14px;line-height:1.55;margin:0">Le téléphone intégré n\'a pas pu démarrer. Réessaie — ou passe par le délégué en attendant.</p>'
+      + '<p style="margin:.8rem 0 0"><button class="btn" data-phone="register">Réessayer</button></p>'
+      + phoneDelegatedFallbackHTML();
+    return h;
+  }
+  if (ph.phase === "working") {
+    h += '<p class="muted" style="font-size:14px;margin:0">Connexion en cours…</p>';
+    return h;
+  }
+  /* idle ou ready : la ligne, la session, le clavier */
+  if (phoneLine.state === "ready") h += kv("État de la ligne", "Prêt" + (phoneLine.did ? " — " + esc(phoneLine.did) : ""));
+  else if (phoneLine.state === "failed") h += kv("État de la ligne", "Échec de connexion — " + esc(phoneLine.reason));
+  else h += kv("État de la ligne", "Non connecté");
+  const s = phoneSession;
+  if (s) {
+    if (s.state === "ringing-in") h += '<p class="muted" style="font-size:14px;margin:.7rem 0 0">Appel entrant — ' + esc(s.number || "numéro inconnu") + (s.name ? " (" + esc(s.name) + ")" : "") + '</p><p style="margin:.6rem 0 0"><button class="btn" data-phone="answer">Répondre</button> <button class="btn secondary" data-phone="reject">Refuser</button></p>';
+    else if (s.state === "ringing") h += '<p class="muted" style="font-size:14px;margin:.7rem 0 0">Ça sonne… ' + esc(s.number || "") + '</p><p style="margin:.6rem 0 0"><button class="btn secondary" data-phone="hangup">Annuler</button></p>';
+    else if (s.state === "connected") h += '<p class="muted" style="font-size:14px;margin:.7rem 0 0">En communication — ' + esc(s.number || "") + ' · <span id="phone-timer">' + phoneFmtDuration(phoneNativeTimer) + '</span></p><p style="margin:.6rem 0 0"><button class="btn secondary" data-phone="mute">' + (s.muted ? "Micro actif" : "Muet") + '</button> <button class="btn" data-phone="hangup">Raccrocher</button></p><p class="muted" style="font-size:13px;margin:.5rem 0 0">En appel, le clavier envoie les tons (DTMF).</p>';
+    else if (s.state === "ended") h += '<p class="muted" style="font-size:14px;margin:.7rem 0 0">Terminé — ' + esc(s.reason || "raccroché") + (s.durationSeconds != null ? " · " + phoneFmtDuration(s.durationSeconds) : "") + "</p>";
+    else if (s.state === "failed") h += '<p class="muted" style="font-size:14px;margin:.7rem 0 0">Échec de l\'appel — ' + esc(s.reason || "") + "</p>";
+  }
+  h += '<div class="frow" style="margin-top:.9rem"><input class="field" id="phone-number" type="tel" placeholder="Numéro à appeler" aria-label="Numéro à appeler" value="' + (s && s.state !== "connected" ? esc(s.number || "") : "") + '"><button class="btn" data-phone="call">Appeler</button><button class="btn secondary" data-phone="bksp" aria-label="Effacer un chiffre">⌫</button></div>';
+  h += phoneDialpadHTML();
+  if (phoneLine.state !== "ready")
+    h += '<p style="margin:.8rem 0 0"><button class="btn secondary" data-phone="register">Se connecter</button></p>';
+  else
+    h += '<p style="margin:.8rem 0 0"><button class="btn secondary" data-phone="unregister">Se déconnecter</button></p>';
+  h += '<p class="muted" style="font-size:13px;line-height:1.55;margin:.8rem 0 0">Pour appeler, <b>Chrome est recommandé</b> : le navigateur intégré de certaines applications peut refuser l\'accès au microphone (« 480 Microphone unavailable »). Les appels entrants n\'arrivent que si cette page est ouverte et la ligne « Prêt ».</p>';
+  return h;
+}
 function phoneSettingsHTML(adapter, st) {
   const opts = Object.keys(phoneAdapters).map(id => {
     const a = phoneAdapters[id]();
@@ -199,11 +678,15 @@ function viewPhoneImpl() {
   const adapter = phoneAdapter();
   let h = '<h1>Téléphone</h1><p class="muted" style="font-size:13px;margin:.2rem 0 .9rem">via ' + esc(adapter.via || "la passerelle") + "</p>";
   if (adapter.mode === "delegated") {
+    phoneFetchLiveState(); /* fire-and-forget : phoneRerender() suit */
     h += '<section class="card admin-section"><h2>Téléphone délégué à Siperb</h2>'
       + '<p class="muted" style="font-size:14px;line-height:1.55;margin:0 0 .8rem">Les appels se passent dans l\'onglet Siperb : c\'est leur téléphone qui est branché à ton compte VoIP.ms (essai réussi le 2026-12-11). Good won ne voit pas l\'état des appels en temps réel — rien n\'est simulé ici.</p>'
       + phoneFactsHTML(st)
+      + phoneLiveHTML()
       + '<p style="margin:.9rem 0 0"><button class="btn" data-phone="open">Ouvrir le téléphone Siperb</button></p>'
       + '<p class="muted" style="font-size:13px;line-height:1.55;margin:.8rem 0 0">Pour appeler, <b>Chrome est recommandé</b> : le navigateur intégré de certaines applications peut refuser l\'accès au microphone (erreur « 480 Microphone unavailable » vécue pendant l\'essai).</p></section>';
+  } else if (adapter.id === "siperb-native") {
+    h += '<section class="card admin-section"><h2>Téléphone intégré</h2>' + phoneSiperbNativeHTML(adapter, st) + "</section>";
   } else {
     h += '<section class="card admin-section"><h2>Ligne</h2>' + phoneNativeHTML(adapter, st) + "</section>";
   }
@@ -223,6 +706,44 @@ async function handlePhoneAction(act, el) {
     if (id != null) { phoneSession = { id: id, state: "ringing", number: num }; }
     phoneRerender(); return;
   }
+  if (act === "native-unlock") {
+    const pwd = phoneFieldVal("phone-admin-pwd");
+    if (pwd) {
+      phoneSetAdminPassword(pwd);
+      await phoneInit();
+      await adapter.register().catch(() => {});
+    }
+    phoneRerender(); return;
+  }
+  if (act === "open-delegated") { phoneOpenUrl(SIPERB_PHONE_URL); return; }
+  if (act === "digit") {
+    const d = el && el.dataset ? String(el.dataset.digit || "") : "";
+    if (!d) return;
+    if (phoneSession && phoneSession.state === "connected") {
+      await adapter.sendDtmf(phoneSession.id, d).catch(() => {});
+      return;
+    }
+    try {
+      const input = typeof document !== "undefined" ? document.getElementById("phone-number") : null;
+      if (input) input.value = String(input.value || "") + d;
+    } catch (e) {}
+    return;
+  }
+  if (act === "bksp") {
+    try {
+      const input = typeof document !== "undefined" ? document.getElementById("phone-number") : null;
+      if (input) input.value = String(input.value || "").slice(0, -1);
+    } catch (e) {}
+    return;
+  }
+  if (act === "mute") {
+    if (phoneSession) {
+      const target = !phoneSession.muted;
+      await adapter.setMuted(phoneSession.id, target).catch(() => {});
+      phoneSession.muted = target;
+    }
+    phoneRerender(); return;
+  }
   if (act === "answer") { if (phoneSession) await adapter.answer(phoneSession.id).catch(() => {}); return; }
   if (act === "reject") { if (phoneSession) await adapter.reject(phoneSession.id).catch(() => {}); return; }
   if (act === "hangup") { if (phoneSession) await adapter.hangup(phoneSession.id).catch(() => {}); return; }
@@ -236,4 +757,4 @@ async function handlePhoneAction(act, el) {
   if (act === "reset-settings") { phoneClearSettings(); phoneResetAdapter(); phoneRerender(); return; }
 }
 
-window.GWPhone={viewPhone:viewPhoneImpl,handle:handlePhoneAction,init:phoneInit,registerAdapter:phoneRegisterAdapter,adapter:phoneAdapter,settings:phoneSettings,clearSettings:phoneClearSettings,lineState:()=>phoneLine,sessionState:()=>phoneSession,SIPERB_PHONE_URL:SIPERB_PHONE_URL};
+window.GWPhone={viewPhone:viewPhoneImpl,handle:handlePhoneAction,init:phoneInit,registerAdapter:phoneRegisterAdapter,adapter:phoneAdapter,settings:phoneSettings,clearSettings:phoneClearSettings,lineState:()=>phoneLine,sessionState:()=>phoneSession,liveState:()=>phoneLiveState,refreshLiveState:phoneFetchLiveState,nativePhase:()=>phoneNativePhase,SIPERB_PHONE_URL:SIPERB_PHONE_URL};
