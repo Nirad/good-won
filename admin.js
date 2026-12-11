@@ -43,11 +43,18 @@ async function voipmsFetchEgressIp(pwd){
 /* Historique SMS filtré (Lot B) : action serveur « sms » (recherche,
    période bornée, pagination) quand la session admin est active;
    repli local honnête sur les messages déjà chargés sinon. */
-let smsF=Object.assign({did:"",q:"",days:90,page:1},lsJSON(LS_SMSF,{}));
-function loadSms(){const v=state.voipms;
+let smsF=Object.assign({did:"",q:"",days:90,page:1,size:20},lsJSON(LS_SMSF,{}));
+function loadSms(){const v=state.voipms;const sz=smsF.size||20;
 if(!(ssGet(SS_PWD)||fieldVal("voipms-password"))){const src=v.smsLocalAll||(v.smsHist&&v.smsHist.sms)||[];if(!src.length){v.msg="Session admin inactive : connecte-toi pour charger les SMS.";render();return}
-v.smsLocalAll=src;const q=smsF.q.trim().toLowerCase(),cut=Date.now()-smsF.days*864e5,f=src.filter(s=>(!smsF.did||String(s.did||"")===smsF.did)&&(!q||(String(s.message||"")+" "+String(s.contact||"")).toLowerCase().includes(q))&&(!parseDate(s.date)||parseDate(s.date)>=cut)),pages=Math.max(1,Math.ceil(f.length/20));smsF.page=Math.min(Math.max(1,smsF.page),pages);v.smsHist={sms:f.slice((smsF.page-1)*20,smsF.page*20),total:f.length,page:smsF.page,pages:pages,local:true,from:v.smsHist?v.smsHist.from:"",to:v.smsHist?v.smsHist.to:""};render();return}
-voipmsCall("sms",Object.assign({days:smsF.days,query:smsF.q,page:smsF.page,pageSize:20},smsF.did?{did:smsF.did}:{})).then(r=>{if(r){v.smsHist=r;v.smsLocalAll=null;v.msg="Historique SMS chargé."}render()})}
+v.smsLocalAll=src;const q=smsF.q.trim().toLowerCase(),cut=Date.now()-smsF.days*864e5,f=src.filter(s=>(!smsF.did||String(s.did||"")===smsF.did)&&(!q||(String(s.message||"")+" "+String(s.contact||"")).toLowerCase().includes(q))&&(!parseDate(s.date)||parseDate(s.date)>=cut)),pages=Math.max(1,Math.ceil(f.length/sz));smsF.page=Math.min(Math.max(1,smsF.page),pages);v.smsHist={sms:f.slice((smsF.page-1)*sz,smsF.page*sz),total:f.length,page:smsF.page,pages:pages,local:true,from:v.smsHist?v.smsHist.from:"",to:v.smsHist?v.smsHist.to:""};render();return}
+voipmsCall("sms",Object.assign({days:smsF.days,query:smsF.q,page:smsF.page,pageSize:sz},smsF.did?{did:smsF.did}:{})).then(r=>{if(r){v.smsHist=r;v.smsLocalAll=null;v.msg="Historique SMS chargé."}render()})}
+/* Vues sauvegardées SMS (Phase 2) : même mécanisme que les vues
+   Appels (savedViewsHTML, puces, persistance goodone.views) —
+   le module expose la lecture/application des filtres parce que
+   smsF vit ici; la délégation de clics de la page appelle ces
+   deux fonctions via GWAdmin. */
+function smsViewFilters(){return Object.assign({},smsF)}
+function applySmsView(vw){smsF=Object.assign({did:"",q:"",days:90,page:1,size:20},(vw&&vw.f)||{});smsF.page=1;lsSet(LS_SMSF,JSON.stringify(smsF));loadSms()}
 function vLoad(action,params,key,msg){voipmsCall(action,params).then(r=>{if(r){state.voipms[key]=r;state.voipms.msg=msg}render()})}
 async function voipmsCall(action,params){
   const pwd=fieldVal("voipms-password")||ssGet(SS_PWD)||"";
@@ -208,18 +215,22 @@ function voipmsSection(){
     +''+LF+'voipms-sms-msg">Message (320 max)</label><textarea '+FD+'voipms-sms-msg" maxlength="320" rows="3"></textarea>'
     +VB("send",v)+'Envoyer le SMS</button>';
     h+=''+ES+''+SEC+'Historique SMS</h2>'
+    +savedViewsHTML("sms")
     +''+LF+'voipms-sms-hist-did">Numéro</label><select '+FD+'voipms-sms-hist-did"><option value=""'+(smsF.did?"":" selected")+'>Tous les numéros</option>'
     +dids.map(x=>'<option value="'+esc(x.did||"")+'"'+(smsF.did===String(x.did||"")?" selected":"")+'>'+esc(maskNum(x.did||""))+'</option>').join("")+'</select>'
     +''+LF+'voipms-sms-q">Recherche</label><input '+FD+'voipms-sms-q" type="search" placeholder="Recherche" value="'+esc(smsF.q)+'">'
     +''+LF+'voipms-sms-days">Période</label><select '+FD+'voipms-sms-days">'+[[90,"90 jours"],[30,"30 jours"],[7,"7 jours"]].map(([n,l])=>'<option value="'+n+'"'+(smsF.days===n?" selected":"")+'>'+l+"</option>").join("")+'</select>'
-    +VB("sms-history",v)+'Charger et filtrer les SMS</button>';
+    +''+LF+'voipms-sms-size">Par page</label><select '+FD+'voipms-sms-size">'+[10,25,50].map(n=>'<option value="'+n+'"'+(smsF.size===n?" selected":"")+'>'+n+"</option>").join("")+'</select>'
+    +VB("sms-history",v)+'Charger et filtrer les SMS</button>'
+    +''+BB2+'voipms-sms-csv"'+BD(v)+'>Exporter les SMS filtrés (CSV serveur)</button>';
     if(v.smsHist){
       const srows=Array.isArray(v.smsHist.sms)?v.smsHist.sms:[];
       const tot=v.smsHist.total!=null?v.smsHist.total:srows.length;
       const show=v.smsHist.pages?srows:srows.slice(0,40);
-      h+='<p '+M13+'">'+tot+' messages ('+esc(v.smsHist.from||"")+' → '+esc(v.smsHist.to||"")+')'+(v.smsHist.local?" · filtre local, messages déjà chargés (session admin inactive)":v.smsHist.pages?"":"")+(v.smsHist.pages?" · page "+(v.smsHist.page||1)+" de "+v.smsHist.pages:"")+'.</p>'
+      const pg=v.smsHist.page||1,pgs=v.smsHist.pages||1,sz=smsF.size||20;
+      h+='<p '+M13+'">'+tot+' messages ('+esc(v.smsHist.from||"")+' → '+esc(v.smsHist.to||"")+')'+(v.smsHist.local?" · filtre local, messages déjà chargés (session admin inactive)":"")+(v.smsHist.pages?" · "+(tot?((pg-1)*sz+1)+"–"+((pg-1)*sz+show.length)+" sur "+tot+" · ":"")+"page "+pg+" de "+pgs:"")+'.</p>'
       +(show.length?show.map(s=>'<div class="call">'+AO+''+icon("phone")+'</span><span>'+NM+''+esc(maskNum(s.contact||""))+'</span>'+MT+''+esc(s.date||"")+' · sur '+esc(maskNum(s.did||""))+'</span><span style="display:block;font-size:13.5px;overflow-wrap:anywhere">'+esc(s.message||"")+'</span></span></div>').join(""):'<p '+M13+'">Aucun SMS pour ces filtres.</p>');
-      if(v.smsHist.pages>1)h+=''+FR+''+BB2+'voipms-sms-page" data-delta="-1"'+(smsF.page<=1||v.busy?" disabled":"")+'>Précédent</button>'+BB2+'voipms-sms-page" data-delta="1"'+(smsF.page>=v.smsHist.pages||v.busy?" disabled":"")+'>Suivant</button></div>';
+      if(v.smsHist.pages>1)h+=''+FR+''+BB2+'voipms-sms-goto" data-page="1"'+(pg<=1||v.busy?" disabled":"")+'>«</button>'+BB2+'voipms-sms-page" data-delta="-1"'+(pg<=1||v.busy?" disabled":"")+'>Précédent</button>'+BB2+'voipms-sms-page" data-delta="1"'+(pg>=pgs||v.busy?" disabled":"")+'>Suivant</button>'+BB2+'voipms-sms-goto" data-page="'+pgs+'"'+(pg>=pgs||v.busy?" disabled":"")+'>»</button></div>';
     }
     h+=''+ES+''+SEC+'Messagerie vocale</h2>'
     +VB("voicemails",v)+'Charger les boîtes vocales</button>';
@@ -248,7 +259,8 @@ function voipmsSection(){
       +rrows.slice(0,30).map(r=>'<div class="kv"><span class="k">'+esc(r.date||r.datetime||"")+'</span><span class="v">'+esc(maskNum(r.callerid||r.source||""))+' → '+esc(maskNum(r.destination||""))+' · '+esc(r.duration||"")+'</span></div>').join("");
     }
     h+=''+ES+''+SEC+'Transactions (90 jours)</h2>'
-    +VB("transactions",v)+'Charger les transactions</button>';
+    +VB("transactions",v)+'Charger les transactions</button>'
+    +''+BB2+'voipms-transactions-csv"'+BD(v)+'>Exporter les transactions (CSV serveur)</button>';
     if(v.transactions){
       const trows=Array.isArray(v.transactions.transactions)?v.transactions.transactions:[];
       h+='<p '+M13+'">'+trows.length+' transactions.</p>'
@@ -283,6 +295,9 @@ const smsCount=(d.dids||[]).filter(x=>x.smsEnabled).length;
 const sections={};ADMIN_SECTIONS.forEach(([id])=>sections[id]="");let sec="voipms";const flush=next=>{sections[sec]=h;h="";sec=next};
 h+=voipmsSection();flush("vue-ensemble");
 h+=''+SEC+'Vue d\'ensemble admin</h2><p '+M13+';line-height:1.55;margin:0 0 .7rem">'+esc(accountHealthLine())+'</p>'
++'<div class="frow" style="flex-wrap:wrap;gap:.5rem;margin:0 0 .9rem" aria-label="Actions rapides">'
++[["voipms","SMS"],["voipms","Transactions"],["whitelist","Liste blanche"],["audit","Journal"]].map(([id,label])=>'<a class="adminchip" href="#/admin/'+id+'">'+label+"</a>").join("")
++"</div>"
 +'<div class="kpis">'
 +ST("Solde",money(d.balance),"mesure "+esc(hmOf(d.measuredAt)))
 +ST("Appels",esc(c.total),esc(c.inbound)+" entrant · "+esc(c.outbound)+" sortants")
@@ -511,8 +526,11 @@ voipmsCall("set_pop",{did:did,pop:pop}).then(r=>{if(r){state.voipms.msg="POP app
 else if(act==="voipms-send"){const did=fieldVal("voipms-sms-from"),dst=fieldVal("voipms-sms-dst").trim(),message=fieldVal("voipms-sms-msg");
 if(typeof confirm!=="undefined"&&!confirm("Envoyer ce SMS de "+fmtNum(did)+" à "+fmtNum(dst)+" ?\n\n"+message))return;
 voipmsCall("send_sms",{did:did,dst:dst,message:message}).then(r=>{if(r){state.voipms.msg="SMS envoyé à "+fmtNum(dst)+".";audit("VoIP.ms SMS envoyé","vers •••-"+dst.slice(-4))}render()})}
-else if(act==="voipms-sms-history"){smsF={did:fieldVal("voipms-sms-hist-did"),q:fieldVal("voipms-sms-q").trim(),days:Number(fieldVal("voipms-sms-days"))||90,page:1};lsSet(LS_SMSF,JSON.stringify(smsF));loadSms()}
+else if(act==="voipms-sms-history"){smsF={did:fieldVal("voipms-sms-hist-did"),q:fieldVal("voipms-sms-q").trim(),days:Number(fieldVal("voipms-sms-days"))||90,page:1,size:Number(fieldVal("voipms-sms-size"))||20};lsSet(LS_SMSF,JSON.stringify(smsF));loadSms()}
 else if(act==="voipms-sms-page"){smsF.page=Math.max(1,smsF.page+(Number(adm.dataset.delta)||0));lsSet(LS_SMSF,JSON.stringify(smsF));loadSms()}
+else if(act==="voipms-sms-goto"){const maxP=(state.voipms.smsHist&&state.voipms.smsHist.pages)||1;smsF.page=Math.min(Math.max(1,Number(adm.dataset.page)||1),maxP);lsSet(LS_SMSF,JSON.stringify(smsF));loadSms()}
+else if(act==="voipms-sms-csv"){voipmsCall("sms",Object.assign({days:smsF.days,query:smsF.q,format:"csv"},smsF.did?{did:smsF.did}:{})).then(r=>{if(r&&typeof r.csv==="string"){downloadFile("sms-filtres.csv","\ufeff"+r.csv,"text/csv;charset=utf-8");state.voipms.msg="Export SMS téléchargé ("+r.count+" lignes"+(r.truncated?", tronqué à 5 000 — plafond serveur":"")+")"}render()})}
+else if(act==="voipms-transactions-csv"){voipmsCall("transactions",{format:"csv"}).then(r=>{if(r&&typeof r.csv==="string"){downloadFile("transactions.csv","\ufeff"+r.csv,"text/csv;charset=utf-8");state.voipms.msg="Export transactions téléchargé ("+r.count+" lignes"+(r.truncated?", tronqué à 5 000 — plafond serveur":"")+")"}render()})}
 else if(act==="voipms-voicemails"){vLoad("voicemails",{},"voicemails","Boîtes vocales chargées.")}
 else if(act==="voipms-vm-messages"){const mb=adm.dataset.mailbox;vLoad("voicemail_messages",{mailbox:mb},"vmMessages","Messages vocaux chargés.")}
 else if(act==="voipms-vm-mark"){const mb=adm.dataset.mailbox,folder=adm.dataset.folder,num=adm.dataset.num,listened=adm.dataset.listened==="1";
@@ -532,4 +550,4 @@ else if(act==="reset"){clearAdminSettings();state.adminMsg="Réglages réinitial
 else if(act==="wipe"){if(typeof confirm!=="undefined"&&!confirm("Supprimer notes, journal, photos, NIP et réglages de ce navigateur ?"))return;[LS_NOTES,LS_AUDIT,LS_PHOTOS].forEach(lsDel);state.notes={};state.audit=[];state.localPhotos=[];clearAdminSettings(true);state.pinUnlocked=false;state.adminMsg="Données locales supprimées.";render()}
 }
 
-window.GWAdmin={viewAdmin:viewAdminImpl,scrollAdminChip:scrollAdminChip,maybeAutoIpStatus:maybeAutoIpStatus,handle:handleAdminAction,handlePin:handlePin};
+window.GWAdmin={viewAdmin:viewAdminImpl,scrollAdminChip:scrollAdminChip,maybeAutoIpStatus:maybeAutoIpStatus,handle:handleAdminAction,handlePin:handlePin,smsViewFilters:smsViewFilters,applySmsView:applySmsView};
