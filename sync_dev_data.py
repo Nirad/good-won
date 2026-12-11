@@ -56,6 +56,8 @@ def convert(s: dict) -> dict:
         "dids": [{
             "number": str(d.get("number", "")).replace("-", ""),
             "description": str(d.get("city", "")),
+            "city": str(d.get("city", "")),
+            "smsChannels": str(d.get("smsChannels", "")),
             "routing": "account:" + str(s.get("account", "")),
             "pop": str(s.get("pop", "")),
             "smsEnabled": bool(d.get("smsEnabled")),
@@ -84,8 +86,13 @@ def main() -> int:
     src = Path(sys.argv[1])
     dst = Path(sys.argv[2]) if len(sys.argv) > 2 else HERE / "data.json"
     payload = convert(unwrap(json.loads(src.read_text(encoding="utf-8"))))
-    # Historique glissant plafonné à 50 photos, comme l'original Good won :
-    # chaîne "HH:MM:SS,registered,balance;..." maintenue d'un sync à l'autre.
+    # Historique complet conservé d'un sync à l'autre (correctif 2026-12-11 :
+    # le plafond silencieux à 50 photos est retiré).
+    # Format actuel d'une ligne : "AAAA-MM-JJTHH:MM:SS,registered,balance,
+    # appels,répondus,minutes,coût" — date complète et valeurs CDR RÉELLES
+    # de la photo (parité avec gethistory de l'original; l'ancien format
+    # "HH:MM:SS,registered,balance" ne portait aucune valeur d'appel et le
+    # frontend ne doit plus jamais en inventer).
     hist = ""
     if dst.exists():
         try:
@@ -94,11 +101,20 @@ def main() -> int:
             hist = ""
     measured = str(payload.get("measuredAt") or "")
     if len(measured) >= 19:
-        entry = "%s,%d,%s" % (measured[11:19], 1 if payload["account"]["registered"] else 0, payload.get("balance"))
+        cdr = payload.get("cdr", {})
+        entry = "%s,%d,%s,%s,%s,%s,%s" % (
+            measured[:19],
+            1 if payload["account"]["registered"] else 0,
+            payload.get("balance"),
+            int(cdr.get("total", 0) or 0),
+            int(cdr.get("answered", 0) or 0),
+            float(cdr.get("minutes", 0) or 0),
+            float(cdr.get("cost", 0) or 0),
+        )
         rows = [r for r in hist.split(";") if r]
-        if not rows or not rows[-1].startswith(measured[11:19] + ","):
+        if not rows or rows[-1].split(",")[0] not in (measured[:19], measured[11:19]):
             rows.append(entry)
-        payload["history"] = ";".join(rows[-50:])
+        payload["history"] = ";".join(rows)
     elif hist:
         payload["history"] = hist
     tmp = dst.with_suffix(dst.suffix + ".tmp")
