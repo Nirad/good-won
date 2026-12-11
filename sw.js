@@ -1,7 +1,7 @@
 /* Good won — service worker
    Coquille précachée; données toujours réseau d'abord (le cache ne sert
    que de repli hors-ligne). */
-const CACHE = 'good-won-v1';
+const CACHE = 'good-won-v2';
 const SHELL = [
   '/',
   '/index.html',
@@ -45,12 +45,16 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Statique même origine : cache d'abord, réseau en repli (et on mémorise).
+  // Statique même origine : réseau d'abord (une copie fraîche après
+  // chaque déploiement), cache seulement en repli hors-ligne — jamais
+  // l'inverse, sinon l'ancienne coquille survit aux déploiements.
   event.respondWith(
-    caches.match(event.request).then((hit) => hit || fetch(event.request).then((res) => {
-      const copy = res.clone();
-      caches.open(CACHE).then((cache) => cache.put(event.request, copy));
-      return res;
-    }))
+    fetch(event.request)
+      .then((res) => {
+        const copy = res.clone();
+        caches.open(CACHE).then((cache) => cache.put(event.request, copy));
+        return res;
+      })
+      .catch(() => caches.match(event.request))
   );
 });
