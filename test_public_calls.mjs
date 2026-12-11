@@ -25,7 +25,7 @@ const RESULT = {
 
 function makeEnv(fetchImpl) {
   const state = { cF: { q: "", direction: "all", status: "all", period: "30d" },
-                  cP: 1, cD: null, cL: false, cM: "", cE: "",
+                  cP: 1, cS: 20, cD: null, cL: false, cM: "", cE: "",
                   data: { dids: [] } };
   const calls = [];
   const fetch = async (url, opts) => { calls.push({ url, opts }); return fetchImpl(url, opts); };
@@ -59,6 +59,22 @@ test("loadCalls transmet la page demandée", async () => {
   state.cP = 2;
   await loadCalls();
   assert.equal(JSON.parse(calls[0].opts.body).params.page, 2);
+});
+
+test("loadCalls transmet la taille de page choisie (state.cS)", async () => {
+  const { state, calls, loadCalls } = makeEnv(okFetch);
+  state.cS = 50;
+  await loadCalls();
+  assert.equal(JSON.parse(calls[0].opts.body).params.pageSize, 50);
+});
+
+test("la vue offre taille de page, compteur X–Y sur Z et première/dernière page", () => {
+  const view = slice("function viewAppels", "function healthOf");
+  assert.ok(view.includes('fld("calls-size","Par page"'),
+            "sélecteur de taille de page présent");
+  assert.ok(view.includes('" sur "'), "compteur « X–Y sur Z » présent");
+  assert.ok(view.includes("data-calls-goto"),
+            "boutons première/dernière page présents");
 });
 
 test("échec serveur : état d'erreur clair, pas de repli local silencieux", async () => {
