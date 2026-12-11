@@ -282,7 +282,17 @@ def _filtered_calls(params):
     # ou si la destination est un de nos DID; disposition ANSWERED /
     # NO ANSWER / BUSY reconnues, tout le reste tombe dans « failed ».
     today = toronto_today()
-    day_from = _parse_day(params.get("from") or today, "from")
+    # Période nommée (today/7d/30d) : from/to explicites gagnent,
+    # sinon la période donne la fenêtre, bornée ensuite à 31 jours.
+    period = str(params.get("period", "") or "").strip().lower()
+    default_from = today
+    if period:
+        if period not in ("today", "7d", "30d"):
+            raise BadParams("period doit valoir today, 7d ou 30d")
+        span = {"today": 0, "7d": 6, "30d": 29}[period]
+        today_d = datetime.strptime(today, "%Y-%m-%d").date()
+        default_from = (today_d - timedelta(days=span)).strftime("%Y-%m-%d")
+    day_from = _parse_day(params.get("from") or default_from, "from")
     day_to = _parse_day(params.get("to") or today, "to")
     if day_from > day_to:
         raise BadParams("from doit être avant ou égal à to")
@@ -367,6 +377,11 @@ def do_calls(params):
     filtered = _filtered_calls(params)
     items = filtered["items"]
     total = len(items)
+    # Totaux du jeu filtré COMPLET (pas seulement la page) : l'UI les
+    # affiche comme résumé précis du résultat des filtres.
+    total_minutes = round(
+        sum(i["durationSeconds"] for i in items) / 60, 4)
+    total_cost = round(sum(i["total"] for i in items), 4)
     if fmt == "csv":
         # Export complet des appels filtrés (pas seulement la page
         # affichée), plafonné et signalé : truncated=true quand le
@@ -396,6 +411,8 @@ def do_calls(params):
     start = (page - 1) * page_size
     return {
         "total": total,
+        "totalMinutes": total_minutes,
+        "totalCost": total_cost,
         "page": page,
         "pageSize": page_size,
         "pages": pages,
@@ -1092,47 +1109,20 @@ ACTIONS = {
     "directory": do_directory,
 }
 
+# Voie de lecture PUBLIQUE (sans mot de passe admin) : uniquement le
+# journal d'appels filtré, que le snapshot public expose déjà pour le
+# jour courant. La page est publique avec l'autorisation explicite du
+# propriétaire, qui sait que numéros, solde et logs y sont visibles.
+# Aucune action d'administration ne passe par cette voie.
+PUBLIC_ACTIONS = {
+    "public_calls": do_calls,
+}
 
-def handle_request(method, headers, body, path=""):
-    """Pure-ish core for unit tests. Returns (status_code, payload dict)."""
-    headers = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
-    if method == "GET":
-        if "action=snapshot" in (path or ""):
-            if not env("VOIPMS_API_USERNAME") or not env("VOIPMS_API_PASSWORD"):
-                return 503, {"ok": False, "error": "not_configured"}
-            try:
-                return 200, public_snapshot()
-            except VoipmsError as exc:
-                return 502, {"ok": False, "error": exc.code, "message": str(exc)}
-            except Exception as exc:
-                return 502, {"ok": False, "error": "voipms_error",
-                             "message": (type(exc).__name__ + ": " + str(exc))[:300]}
-        missing = [name for name in ALL_ENV if not env(name)]
-        return 200, {"ok": True, "configured": not missing_env(), "missing": missing}
-    if method != "POST":
-        return 405, {"ok": False, "error": "method_not_allowed"}
-    missing = missing_env()
-    if missing:
-        return 503, {"ok": False, "error": "not_configured", "missing": missing}
-    provided = headers.get("x-admin-password", "")
-    if not hmac.compare_digest(provided, env("ADMIN_PASSWORD")):
-        return 401, {"ok": False, "error": "unauthorized"}
-    if body is None or len(body) > MAX_BODY:
-        return 400, {"ok": False, "error": "invalid_body"}
+
+def _dispatch(fn, action, params):
+    """Exécute une action et mappe ses erreurs, admin comme publique."""
     try:
-        payload = json.loads(body.decode("utf-8", "replace"))
-    except Exception:
-        return 400, {"ok": False, "error": "invalid_json"}
-    if not isinstance(payload, dict):
-        return 400, {"ok": False, "error": "invalid_json"}
-    action = payload.get("action")
-    params = payload.get("params") or {}
-    if action not in ACTIONS:
-        return 400, {"ok": False, "error": "action_not_allowed", "action": action}
-    if not isinstance(params, dict):
-        return 400, {"ok": False, "error": "invalid_params"}
-    try:
-        result = ACTIONS[action](params)
+        result = fn(params)
     except StorageNotConfigured:
         return 503, {
             "ok": False,
@@ -1160,6 +1150,64 @@ def handle_request(method, headers, body, path=""):
             "message": (type(exc).__name__ + ": " + str(exc))[:300],
         }
     return 200, {"ok": True, "action": action, "result": sanitize(result)}
+
+
+def handle_request(method, headers, body, path=""):
+    """Pure-ish core for unit tests. Returns (status_code, payload dict)."""
+    headers = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
+    if method == "GET":
+        if "action=snapshot" in (path or ""):
+            if not env("VOIPMS_API_USERNAME") or not env("VOIPMS_API_PASSWORD"):
+                return 503, {"ok": False, "error": "not_configured"}
+            try:
+                return 200, public_snapshot()
+            except VoipmsError as exc:
+                return 502, {"ok": False, "error": exc.code, "message": str(exc)}
+            except Exception as exc:
+                return 502, {"ok": False, "error": "voipms_error",
+                             "message": (type(exc).__name__ + ": " + str(exc))[:300]}
+        missing = [name for name in ALL_ENV if not env(name)]
+        return 200, {"ok": True, "configured": not missing_env(), "missing": missing}
+    if method != "POST":
+        return 405, {"ok": False, "error": "method_not_allowed"}
+    # Voie publique : on jette un œil au corps pour repérer une action
+    # publique AVANT toute exigence de mot de passe. Un corps illisible
+    # ou trop gros retombe sur le parcours normal (401/400 comme avant).
+    peek = None
+    if body is not None and len(body) <= MAX_BODY:
+        try:
+            peek = json.loads(body.decode("utf-8", "replace"))
+        except Exception:
+            peek = None
+    if isinstance(peek, dict) and peek.get("action") in PUBLIC_ACTIONS:
+        if not env("VOIPMS_API_USERNAME") or not env("VOIPMS_API_PASSWORD"):
+            return 503, {"ok": False, "error": "not_configured"}
+        pub_params = peek.get("params") or {}
+        if not isinstance(pub_params, dict):
+            return 400, {"ok": False, "error": "invalid_params"}
+        return _dispatch(
+            PUBLIC_ACTIONS[peek["action"]], peek["action"], pub_params)
+    missing = missing_env()
+    if missing:
+        return 503, {"ok": False, "error": "not_configured", "missing": missing}
+    provided = headers.get("x-admin-password", "")
+    if not hmac.compare_digest(provided, env("ADMIN_PASSWORD")):
+        return 401, {"ok": False, "error": "unauthorized"}
+    if body is None or len(body) > MAX_BODY:
+        return 400, {"ok": False, "error": "invalid_body"}
+    try:
+        payload = json.loads(body.decode("utf-8", "replace"))
+    except Exception:
+        return 400, {"ok": False, "error": "invalid_json"}
+    if not isinstance(payload, dict):
+        return 400, {"ok": False, "error": "invalid_json"}
+    action = payload.get("action")
+    params = payload.get("params") or {}
+    if action not in ACTIONS:
+        return 400, {"ok": False, "error": "action_not_allowed", "action": action}
+    if not isinstance(params, dict):
+        return 400, {"ok": False, "error": "invalid_params"}
+    return _dispatch(ACTIONS[action], action, params)
 
 
 class handler(BaseHTTPRequestHandler):

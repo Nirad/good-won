@@ -957,6 +957,106 @@ class TestCalls(AdminTestCase):
         self.assertEqual(self.calls, [])
 
 
+class TestPublicCalls(AdminTestCase):
+    """Action publique public_calls : appels filtrés SANS mot de passe.
+
+    Même patron que « calls » (réutilise do_calls), mais la voie
+    publique ne doit jamais exiger ni vérifier le mot de passe admin,
+    et les actions d'administration restent fermées sans lui.
+    """
+
+    ROWS = TestCalls.ROWS
+
+    def setUp(self):
+        super().setUp()
+        self.responses["getDIDsInfo"] = {"status": "success",
+                                         "dids": [{"did": DID}]}
+        self.responses["getCDR"] = {"status": "success",
+                                    "cdr": list(self.ROWS)}
+
+    def result(self, params=None, password=""):
+        code, payload = self.post("public_calls", params or {},
+                                  password=password)
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["action"], "public_calls")
+        return payload["result"]
+
+    def test_no_password_at_all(self):
+        # Aucun en-tête de mot de passe : handle_request direct.
+        body = json.dumps({"action": "public_calls", "params": {}}).encode()
+        code, payload = admin.handle_request("POST", {}, body)
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["result"]["total"], 4)
+
+    def test_wrong_password_ignored_not_rejected(self):
+        res = self.result(password="n-importe-quoi")
+        self.assertEqual(res["total"], 4)
+
+    def test_totals_cover_full_filtered_set_not_page(self):
+        res = self.result({"from": "2026-12-09", "to": "2026-12-10",
+                           "pageSize": 2, "page": 1})
+        self.assertEqual(res["total"], 4)
+        self.assertEqual(len(res["items"]), 2)
+        self.assertEqual(res["pages"], 2)
+        # 120 secondes au total sur les 4 lignes, un seul coût non nul.
+        self.assertEqual(res["totalMinutes"], 2.0)
+        self.assertEqual(res["totalCost"], 0.018)
+        res = self.result({"from": "2026-12-09", "to": "2026-12-10",
+                           "disposition": "answered"})
+        self.assertEqual(res["total"], 1)
+        self.assertEqual(res["totalMinutes"], 2.0)
+        self.assertEqual(res["totalCost"], 0.018)
+
+    def test_period_windows(self):
+        today = admin.toronto_today()
+        res = self.result({"period": "today"})
+        self.assertEqual((res["from"], res["to"]), (today, today))
+        res = self.result({"period": "7d"})
+        sent = [q for m, q in self.calls if m == "getCDR"][-1]
+        self.assertEqual(sent["date_to"], today)
+        self.assertEqual(res["to"], today)
+        self.assertEqual(
+            (admin.datetime.strptime(res["to"], "%Y-%m-%d")
+             - admin.datetime.strptime(res["from"], "%Y-%m-%d")).days, 6)
+        res = self.result({"period": "30d"})
+        self.assertEqual(
+            (admin.datetime.strptime(res["to"], "%Y-%m-%d")
+             - admin.datetime.strptime(res["from"], "%Y-%m-%d")).days, 29)
+        self.assertFalse(res["rangeCapped"])
+
+    def test_period_invalid_400_no_api_call(self):
+        self.calls.clear()
+        code, payload = self.post("public_calls", {"period": "365d"},
+                                  password="")
+        self.assertEqual(code, 400)
+        self.assertEqual(payload["error"], "invalid_params")
+        self.assertEqual(self.calls, [])
+
+    def test_pagination_bounds_validated_before_api(self):
+        for params in ({"pageSize": 0}, {"pageSize": 101}, {"page": 0},
+                       {"direction": "sideways"}):
+            self.calls.clear()
+            code, _ = self.post("public_calls", params, password="")
+            self.assertEqual(code, 400, params)
+            self.assertEqual(self.calls, [], params)
+
+    def test_csv_public_capped_and_signalled(self):
+        big = [dict(self.ROWS[1], date="2026-12-10 10:00:00",
+                    callerid="819555%04d" % i) for i in range(5001)]
+        self.responses["getCDR"] = {"status": "success", "cdr": big}
+        res = self.result({"format": "csv"})
+        self.assertEqual(res["total"], 5001)
+        self.assertEqual(res["count"], 5000)
+        self.assertTrue(res["truncated"])
+        self.assertEqual(res["csv"].count("\n"), 5001)  # en-tête + 5000
+
+    def test_admin_actions_stay_closed_without_password(self):
+        for action in ("calls", "sms", "status", "set_routing"):
+            code, _ = self.post(action, {}, password="")
+            self.assertEqual(code, 401, action)
+        self.assertEqual(self.calls, [])
+
+
 class TestSmsFiltered(AdminTestCase):
     """Action sms : historique SMS filtré/paginé côté serveur (Lot B)."""
 

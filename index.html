@@ -330,39 +330,36 @@ function balanceForecast(){const d=state.data;if(!d)return null;const bal=Number
 function forecastText(){const f=balanceForecast();if(!f)return"Prévision : pas calculable (coût du jour à 0 $ ou solde épuisé).";const days=f.days<1?nf.format(Math.round(f.days*24))+" h":new Intl.NumberFormat("fr-CA",{maximumFractionDigits:1}).format(f.days)+" jours";return"≈ "+days+" de solde au rythme du coût déjà accumulé aujourd'hui ("+money4(f.cost)+"), hors frais mensuels des numéros. Estimation, pas une promesse."}
 function downloadCallsCsv(list){const rows=[["date","direction","de","vers","statut","duree_secondes","cout","description"]].concat(list.map(call=>{const inbound=callIsInbound(call);return[call.date,inbound?"entrant":"sortant",state.mask?maskNum(String(call.callerid||"").replace(/\D/g,"")):String(call.callerid||""),state.mask?maskNum(call.destination):String(call.destination||""),call.disposition,Number(call.durationSeconds)||0,Number(call.total)||0,call.description||""]}));const stamp=String((state.data&&state.data.measuredAt)||"").slice(0,10)||"export";downloadFile("appels-"+stamp+".csv","\ufeff"+rows.map(r=>r.map(csvCell).join(",")).join("\n"),"text/csv;charset=utf-8");audit("Export","appels affichés CSV ("+list.length+")")}
 function exportShownCalls(){const cd=state.cD;if(cd&&cd.items.length)downloadCallsCsv(cd.items)}
-/* Export CDR complet (Lot B) : le serveur applique les mêmes filtres
+/* Export CDR complet : la voie publique applique les mêmes filtres
    que la liste et renvoie TOUS les appels correspondants en CSV
    (plafonné à 31 jours et 5 000 lignes, signalé si tronqué). */
-async function exportAllCalls(){const f=state.cF,now=new Date(),to=callsDayStr(now);let from=to;if(f.period!=="today"){const d=new Date(now);d.setDate(d.getDate()-(f.period==="7d"?6:29));from=callsDayStr(d)}
-const res=await voipmsCall("calls",{from:from,to:to,direction:{inbound:"in",outbound:"out"}[f.direction]||"all",disposition:f.status,query:f.q,format:"csv"});
+async function exportAllCalls(){const f=state.cF;
+const res=await publicCalls({period:f.period,direction:{inbound:"in",outbound:"out"}[f.direction]||"all",disposition:f.status,query:f.q,format:"csv"});
 if(res&&typeof res.csv==="string"){downloadFile("appels-filtres.csv","\ufeff"+res.csv,"text/csv;charset=utf-8");audit("Export","CDR complet CSV ("+res.count+" appels"+(res.truncated?", tronqué à 5 000":"")+")");state.cE=res.truncated?"Export tronqué à 5 000 appels (plafond serveur).":""}
-else{state.cE="Export serveur impossible."}
+else{state.cE="Export impossible : le serveur n'a pas répondu."}
 render()}
-/* Appels paginés (action serveur « calls ») : filtres + pagination côté
-   serveur quand la session admin est active; repli local sur le journal
-   de la dernière photo sinon, avec libellé honnête dans la vue. */
+/* Appels paginés : TOUJOURS le CDR serveur, via la voie publique
+   « public_calls » (aucun mot de passe, aucune session admin). Le
+   serveur filtre, pagine et totalise sur tout le jeu filtré. */
 const CALLS_PAGE_SIZE=20;
 function callIsInbound(call){if(call.direction)return call.direction==="inbound";if(String(call.description||"").toUpperCase().startsWith("IN"))return true;const dest=String(call.destination||"");return((state.data&&state.data.dids)||[]).some(x=>x.number===dest)}
-function callsDayStr(d){return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
-function applyLocalCalls(){const f=state.cF;
-const items=filteredCalls({q:f.q,status:f.status==="all"?"tout":f.status,direction:f.direction==="all"?"tout":f.direction}).map(r=>r.call);
-const total=items.length,pages=total?Math.ceil(total/CALLS_PAGE_SIZE):0;
-const page=Math.min(Math.max(1,state.cP),Math.max(1,pages));state.cP=page;
-state.cD={items:items.slice((page-1)*CALLS_PAGE_SIZE,page*CALLS_PAGE_SIZE),total:total,page:page,pages:pages};
-state.cM="local";state.cL=false;render()}
+async function publicCalls(params){
+try{
+const r=await fetch("./api/admin",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"public_calls",params:params||{}})});
+const payload=await r.json().catch(()=>null);
+if(!r.ok||!payload||!payload.ok)return null;
+return payload.result;
+}catch(e){return null}
+}
 let callsLoadInFlight=false;
 function reloadCalls(){if(callsLoadInFlight)return;callsLoadInFlight=true;loadCalls().catch(()=>{}).then(()=>{callsLoadInFlight=false})}
 async function loadCalls(){
-let pwd="";try{pwd=ssGet(SS_PWD)||""}catch(e){}
-if(!pwd){state.cE="";applyLocalCalls();return}
 state.cL=true;state.cE="";render();
-const f=state.cF,now=new Date(),to=callsDayStr(now);let from=to;
-if(f.period!=="today"){const d=new Date(now);d.setDate(d.getDate()-(f.period==="7d"?6:29));from=callsDayStr(d)}
-const res=await voipmsCall("calls",{from:from,to:to,direction:{inbound:"in",outbound:"out"}[f.direction]||"all",disposition:f.status,query:f.q,page:state.cP,pageSize:CALLS_PAGE_SIZE});
+const f=state.cF;
+const res=await publicCalls({period:f.period,direction:{inbound:"in",outbound:"out"}[f.direction]||"all",disposition:f.status,query:f.q,page:state.cP,pageSize:CALLS_PAGE_SIZE});
 state.cL=false;
 if(res&&Array.isArray(res.items)){state.cM="server";state.cD=res;state.cP=res.page||state.cP;render();return}
-state.cE="Serveur injoignable.";
-applyLocalCalls()}
+state.cD=null;state.cE="Le serveur n'a pas répondu. Vérifie ta connexion, puis réessaie.";render()}
 function validateImport(obj){if(!obj||typeof obj!=="object"||Array.isArray(obj))return"Le fichier ne contient pas un objet JSON de données.";
 if(!parseDate(obj.measuredAt))return"Champ measuredAt manquant ou invalide.";
 if(!obj.account||typeof obj.account!=="object")return"Champ account manquant.";
@@ -474,7 +471,7 @@ h+=''+SC+'Détail du CDR</h2>'+bar("Répondus",c.answered,"var(--teal)")+bar("Sa
 const cf=state.cF,cd=state.cD;
 const fld=(id,label,inner)=>'<div>'+LF+''+id+'">'+label+"</label>"+inner+"</div>";
 const sel=(id,list,cur)=>'<select '+FD+''+id+'">'+list.map(([v,l])=>'<option value="'+v+'"'+(cur===v?" selected":"")+">"+l+"</option>").join("")+"</select>";
-h+=''+SC+'Appels récents — le détail</h2><p class="sub" style="margin-bottom:.4rem">'+(cd&&state.cM==="server"?cd.total+" appels (CDR serveur)":(d.recentCalls||[]).length+" appels au journal")+"</p>";
+h+=''+SC+'Appels récents — le détail</h2><p class="sub" style="margin-bottom:.4rem">'+(cd?cd.total+" appels pour ces filtres":"Chargement des appels\u2026")+"</p>";
 h+='<div class="calltools"><div class="frow frow3">'
 +fld("calls-q","Recherche",'<input '+FD+'calls-q" type="search" placeholder="Numéro ou nom" value="'+esc(cf.q)+'">')
 +fld("calls-direction","Direction",sel("calls-direction",[["all","Tous"],["inbound","Entrants"],["outbound","Sortants"]],cf.direction))
@@ -484,20 +481,16 @@ h+='<div class="calltools"><div class="frow frow3">'
 +'<div style="align-self:end"><button class="btn" style="margin-top:0" data-calls-apply'+(state.cL?" disabled":"")+">"+(state.cL?"Chargement…":"Appliquer")+"</button></div></div>"
 +"</div>";
 if(!cd){
-h+='<p '+M14+';margin:.6rem 0" aria-live="polite">Chargement…</p>';
+h+=state.cE?'<p '+M14+';margin:.6rem 0">'+esc(state.cE)+'</p><button class="btn" data-calls-retry>R\u00e9essayer</button>':'<p '+M14+';margin:.6rem 0" aria-live="polite">Chargement\u2026</p>';
 }else{
-const srcP='<p class="muted" style="font-size:12.5px;line-height:1.5;margin:.7rem 0 0">';
-if(state.cM==="server"){
-h+=srcP+'CDR serveur VoIP.ms · du '+esc(cd.from||"")+" au "+esc(cd.to||"")+(cd.rangeCapped?" · plafonné à 31 jours":"")+"</p>";
-}else{
-h+=srcP+'Session admin inactive : journal local (dernière photo, aujourd\'hui seulement).'+(state.cE?" "+esc(state.cE):"")+"</p>";
-}
-h+='<p '+M13+';margin:.5rem 0 0">'+cd.total+" appel"+(cd.total===1?"":"s")+" — page "+cd.page+" de "+Math.max(cd.pages,1)+"</p>";
+h+='<p class="muted" style="font-size:12.5px;line-height:1.5;margin:.7rem 0 0">CDR serveur VoIP.ms · du '+esc(cd.from||"")+" au "+esc(cd.to||"")+(cd.rangeCapped?" · plafonné à 31 jours":"")+"</p>";
+h+='<div class="stats" style="margin:.6rem 0 0">'+ST("Appels",cd.total)+ST("Minutes",nf.format(cd.totalMinutes||0))+ST("Coût total",money4(cd.totalCost||0))+"</div>";
+h+='<p '+M13+';margin:.5rem 0 0">Page '+cd.page+" de "+Math.max(cd.pages,1)+"</p>";
 h+=cd.items.length?cd.items.map(call=>{const inbound=callIsInbound(call);const other=inbound?maskNum(String(call.callerid||"").replace(/\D/g,"")):maskNum(call.destination);const when=(cd.from!==cd.to?dayLabel(parseDate(call.date))+" · ":"")+hmOf(call.date);return '<div class="call"><span class="avatar '+(inbound?"in":"out")+'">'+icon(inbound?"downleft":"upright")+'</span><div style="min-width:0">'+NM+''+esc(other)+"</span> "+statusPill(call.disposition)+'<div class="meta">'+(inbound?"Entrant · de ":"Sortant · vers ")+esc(other)+" · "+esc(when)+" · "+dur(call.durationSeconds)+'</div><div class="desc">'+esc(call.description)+'</div></div><div class="right mono" style="font-weight:700">'+money4(call.total)+"</div></div>"}).join(""):'<p '+M14+';margin:.6rem 0">Aucun appel pour ces filtres.</p>';
-h+=''+FR+''+BBS+' data-calls-page="-1"'+(cd.page<=1||state.cL?" disabled":"")+">Précédent</button>"
-+''+BBS+' data-calls-page="1"'+(cd.page>=cd.pages||state.cL?" disabled":"")+">Suivant</button></div>"
-+''+BBS+' data-export-calls'+(cd.items.length?"":" disabled")+">Exporter les appels affichés (CSV)</button>"
-+''+BBS+' data-export-all'+(state.cM==="server"?"":" disabled")+">Exporter tous les appels filtrés (CSV serveur)</button>";
+if(cd.pages>1)h+=''+FR+''+BBS+' data-calls-page="-1"'+(cd.page<=1||state.cL?" disabled":"")+">Précédent</button>"
++''+BBS+' data-calls-page="1"'+(cd.page>=cd.pages||state.cL?" disabled":"")+">Suivant</button></div>";
+h+=''+BBS+' data-export-calls'+(cd.items.length?"":" disabled")+">Exporter les appels affichés (CSV)</button>"
++''+BBS+' data-export-all'+">Exporter tous les appels filtrés (CSV serveur)</button>";
 }
 h+="</section>";
 const last16=measuredPhotos(all).slice(-16);const maxC=Math.max(...last16.map(p=>p.calls||0),1);
@@ -1020,7 +1013,7 @@ return}
 if(state.error&&!d){app.innerHTML='<div class="center" role="alert">data.json injoignable.<br>'+(state.lastError?esc(state.lastError)+"<br>":"")+'<button class="retry" data-refresh>Réessayer</button></div>';return}
 if(!d){app.innerHTML='<div class="center">Lecture…</div>';return}
 app.innerHTML=importBanner+{apercu:viewApercu,appels:viewAppels,numeros:viewNumeros,detail:viewDetail,historique:viewHistorique,sante:viewSante,admin:viewAdmin}[state.view]();
-tick();restoreFocus();if(state.view==="appels"&&!state.cD&&!state.cL)reloadCalls()}
+tick();restoreFocus();if(state.view==="appels"&&!state.cD&&!state.cL&&!state.cE)reloadCalls()}
 /* */
 function tick(){const age=byId("age");if(age)age.textContent=headerAgeText();const fb=byId("fresh-badge"),fbt=byId("fresh-badge-text");if(fb&&fbt){fbt.textContent=freshBadgeText();fb.className="freshbadge"+(photoStale()?" stale":"")}const ol=byId("online-label");if(ol)ol.textContent=headerStatus();const od=byId("online-dot");if(od)od.className="dot "+(headerStatus()==="En ligne"?"on":"off");const cd=byId("countdown");if(!cd||!state.data)return;const next=parseDate(state.data.account.registerNext);const bar=byId("regbar");const wait=()=>{cd.textContent="En attente de la prochaine photo";cd.style.fontSize="18px";cd.style.whiteSpace="normal"};if(!next){wait();return}const diff=next-Date.now();if(diff<=0){wait();if(bar)bar.style.width="100%";return}cd.style.fontSize="";cd.style.whiteSpace="nowrap";const sec=Math.ceil(diff/1000);cd.textContent=Math.floor(sec/60)+" : "+String(sec%60).padStart(2,"0");if(bar){const total=300;bar.style.width=Math.min(100,Math.max(0,(1-sec/total)*100))+"%"}}
 async function fetchSnapshot(url,timeoutMs,cacheMode){const ctl=typeof AbortController!=="undefined"?new AbortController():null;const timer=ctl?setTimeout(()=>{try{ctl.abort()}catch(_){}},timeoutMs||6000):null;try{const r=await fetch(url,{cache:cacheMode||"no-store",signal:ctl?ctl.signal:undefined});state.lastStatus=r.status;if(!r.ok)throw new Error("HTTP "+r.status);const fresh=normalizeData(await r.json());const problem=validateImport(fresh);if(problem)throw new Error(problem);return fresh}finally{if(timer)clearTimeout(timer)}}
@@ -1113,6 +1106,7 @@ return}
 if(e.target.closest("[data-export-calls]")){exportShownCalls();return}
 if(e.target.closest("[data-export-all]")){exportAllCalls();return}
 if(e.target.closest("[data-calls-apply]")){state.cF={q:fieldVal("calls-q").trim(),direction:fieldVal("calls-direction")||"all",status:fieldVal("calls-status")||"all",period:fieldVal("calls-period")||"today"};state.cP=1;state.cD=null;reloadCalls();return}
+if(e.target.closest("[data-calls-retry]")){state.cE="";reloadCalls();return}
 const pgBtn=e.target.closest("[data-calls-page]");if(pgBtn){const dp=Number(pgBtn.dataset.callsPage);if(state.cD&&state.cP+dp>=1&&state.cP+dp<=state.cD.pages){state.cP+=dp;reloadCalls()}return}
 const callBtn=e.target.closest("[data-call-index]");if(callBtn){state.selectedCall=Number(callBtn.dataset.callIndex);render();return}
 const rs=e.target.closest("[data-refreshsec]");if(rs){state.refreshSec=Number(rs.dataset.refreshsec);lsSet(LS_REFRESH,String(state.refreshSec));startRefreshTimer();state.adminMsg=state.refreshSec?"Rafraîchissement auto : "+state.refreshSec+" s.":"Rafraîchissement auto arrêté.";audit("Réglage modifié","rafraîchissement "+(state.refreshSec?state.refreshSec+" s":"arrêté"));render();return}
