@@ -460,8 +460,9 @@ test("actions rapides : rangée sous la ligne Santé du compte, ancres internes 
   assert.ok(iHealth > 0 && iQuick > iHealth && iKpis > iQuick,
     "la rangée doit suivre la ligne Santé du compte, avant les KPI");
   const row = hub.slice(iQuick, iKpis);
-  for (const [href, label] of [["#/admin/voipms", "SMS"], ["#/admin/voipms", "Transactions"], ["#/admin/whitelist", "Liste blanche"], ["#/admin/audit", "Journal"]])
-    assert.ok(row.includes('href="' + href + '"') && row.includes(">" + label + "<"), "bouton absent : " + label);
+  for (const [id, label] of [["voipms", "SMS"], ["voipms", "Transactions"], ["whitelist", "Liste blanche"], ["audit", "Journal"]])
+    assert.ok(row.includes('["' + id + '","' + label + '"]'), "bouton absent : " + label);
+  assert.ok(row.includes('href="#/admin/'), "ancres internes seulement");
   assert.ok(!row.includes("voipmsCall") && !row.includes("fetch("), "aucun appel serveur dans la rangée");
 });
 
