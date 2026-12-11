@@ -141,6 +141,33 @@ def do_ip(params):
     return api_call("getIP")
 
 
+def do_ip_status(params):
+    # Read-only allowlist diagnostic. The VoIP.ms API exposes NO method
+    # to read or edit its own IP allowlist (probed 2026-12-11: getIPs,
+    # getAllowedIPs, getIPAddresses, getEnabledIPs, getApiIPs,
+    # getWhitelist, getIPWhitelist all return invalid_method); the list
+    # lives only in the portal (SOAP & REST/JSON API -> Enable IP
+    # Addresses). What the API can do: getIP bypasses the allowlist and
+    # reports the caller IP (here, Vercel egress), and a normal method
+    # (getBalance) tells whether that egress IP is currently allowed.
+    ip_part = call_tolerant("getIP")
+    bal_part = call_tolerant("getBalance")
+    egress = None
+    if ip_part.get("ok"):
+        egress = (ip_part.get("result") or {}).get("ip")
+    if bal_part.get("ok"):
+        allowed = True
+    elif bal_part.get("error") == "ip_not_enabled":
+        allowed = False
+    else:
+        allowed = None
+    return {
+        "egressIp": egress,
+        "allowed": allowed,
+        "balanceError": None if bal_part.get("ok") else bal_part.get("error"),
+    }
+
+
 def call_subaccounts():
     # getSubAccounts sans paramètre = tous les sous-comptes (le paramètre
     # optionnel "account" ne sert qu'à en cibler un précis). Quand le compte
@@ -759,6 +786,7 @@ def do_directory(params):
 
 ACTIONS = {
     "ip": do_ip,
+    "ip_status": do_ip_status,
     "status": do_status,
     "cdr": do_cdr,
     "set_sms": do_set_sms,

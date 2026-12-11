@@ -217,6 +217,31 @@ class TestIpNotEnabled(AdminTestCase):
         self.assertEqual(code, 200, payload)
         self.assertEqual(payload["result"]["ip"], "203.0.113.7")
 
+    def test_ip_status_allowed(self):
+        self.responses["getIP"] = {"status": "success", "ip": "203.0.113.7"}
+        self.responses["getBalance"] = {"status": "success", "balance": {}}
+        code, payload = self.post("ip_status")
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["result"]["egressIp"], "203.0.113.7")
+        self.assertIs(payload["result"]["allowed"], True)
+        self.assertIsNone(payload["result"]["balanceError"])
+
+    def test_ip_status_not_allowlisted(self):
+        self.responses["getIP"] = {"status": "success", "ip": "203.0.113.9"}
+        self.responses["getBalance"] = {"status": "ip_not_enabled"}
+        code, payload = self.post("ip_status")
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["result"]["egressIp"], "203.0.113.9")
+        self.assertIs(payload["result"]["allowed"], False)
+        self.assertEqual(payload["result"]["balanceError"], "ip_not_enabled")
+
+    def test_ip_status_requires_admin_password(self):
+        self.responses["getIP"] = {"status": "success", "ip": "203.0.113.7"}
+        self.responses["getBalance"] = {"status": "success", "balance": {}}
+        code, payload = self.post("ip_status", password="mauvais")
+        self.assertEqual(code, 401, payload)
+        self.assertEqual(self.methods_called(), [])
+
 
 class TestSubaccountsEmptyState(AdminTestCase):
     def _status_with_subaccounts(self, payload):
