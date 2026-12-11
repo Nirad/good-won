@@ -69,7 +69,14 @@
 
 /* ---------- Réglages : préfixe goodone.phone.* seulement ---------- */
 const PHONE_LS_PREFIX = "goodone.phone.";
-const PHONE_DEFAULTS = { adapter: "siperb", recallNumber: "8734730882" };
+/* Défaut = le téléphone INTÉGRÉ (demande de Jean-Martin,
+   2026-12-11, après son premier appel réussi) : c'est son
+   interface qu'on voit en ouvrant l'onglet Téléphone. Le
+   délégué Siperb reste le deuxième choix dans les réglages.
+   Un choix explicitement stocké (goodone.phone.adapter) est
+   toujours respecté : ce défaut ne s'applique qu'en l'absence
+   de choix. */
+const PHONE_DEFAULTS = { adapter: "siperb-native", recallNumber: "8734730882" };
 function phoneLs() {
   try { return typeof localStorage !== "undefined" ? localStorage : null; } catch (e) { return null; }
 }
@@ -112,7 +119,7 @@ function createSiperbAdapter() {
   let config = null;
   const delegated = () => Promise.reject(new Error(PHONE_DELEGATED_REASON));
   return {
-    id: "siperb", label: "Passerelle Siperb", via: "la passerelle Siperb", mode: "delegated",
+    id: "siperb", label: "Téléphone Siperb (onglet externe)", via: "la passerelle Siperb", mode: "delegated",
     on: em.on,
     init(cfg) { config = cfg || {}; return Promise.resolve(); },
     /* Délégué : « s'enregistrer » = ouvrir le téléphone Siperb,
@@ -148,7 +155,20 @@ function createSiperbAdapter() {
    SBC de Siperb : son mot de passe est celui de la jambe
    navigateur → Siperb, pas celui de VoIP.ms (qui ne quitte
    jamais les serveurs Siperb). Le serveur refuse tout appareil
-   qui n'est pas en mode Proxy. */
+   qui n'est pas en mode Proxy.
+
+   DÉFAUT (2026-12-11, demande de Jean-Martin après son premier
+   appel intégré réussi) : l'adaptateur par défaut est le NATIF
+   — c'est lui qu'on voit en ouvrant l'onglet Téléphone. Le
+   délégué reste le deuxième choix dans les réglages, rien
+   n'est supprimé, et un choix stocké est toujours respecté.
+
+   DÉLAI DE SON (~5 s sans audio au début de ce premier appel) :
+   voir le bloc « Journal de minutage + préchauffage audio »
+   plus bas — préchauffage de la connexion et du micro, réveil
+   audio au geste, journal horodaté des étapes dans le panneau.
+   Ce qui resterait de délai après ça vit dans l'ancrage média
+   du SBC Siperb, pas dans ce fichier — le journal le montrera. */
 const SIPERB_SDK_URL = "https://cdn.siperb.com/lib/Browser-Phone-SDK/browser-phone-sdk-1.0.208.min.js";
 const SIPERB_MEDIA_URL = "https://cdn.siperb.com/media/";
 /* Clé de session du cœur (SS_PWD dans index.html) : le module la
@@ -232,6 +252,94 @@ function phoneUpdateTimerDom() {
     if (el) el.textContent = phoneFmtDuration(phoneNativeTimer);
   } catch (e) {}
 }
+/* ---------- Journal de minutage + préchauffage audio ----------
+   Bug rapporté par Jean-Martin (2026-12-11) : ~5 secondes sans
+   son au début de son premier appel intégré, puis l'audio est
+   arrivé et l'appel a bien été. Ce qui est corrigeable de notre
+   bord est corrigé ici, et chaque étape est horodatée dans un
+   journal affiché dans le panneau (et à la console) pour que le
+   prochain test MESURE où passent les secondes :
+   - préchauffage de la connexion : dès l'ouverture du panneau,
+     si le mot de passe admin est déjà en session, le moteur
+     s'initialise et s'enregistre tout de suite (voir
+     viewPhoneImpl) au lieu d'attendre un clic de plus;
+   - préchauffage du micro : dès la ligne « Prêt », le micro est
+     demandé une fois puis relâché aussitôt — autorisation et
+     appareil sont chauds quand l'appel part, au lieu d'être
+     négociés pendant qu'il sonne;
+   - réveil audio au geste : au clic « Appeler » / « Répondre »,
+     on tente de réveiller tout contexte audio joignable du
+     moteur et tout élément <audio> de média distant déjà en
+     pause (politique autoplay : un contexte suspendu = aucun
+     son). Le moteur reste une boîte fermée : si rien n'est
+     joignable, le journal le dit, on n'invente pas de levier.
+   Le reste du délai, s'il en reste après ça, vit dans
+   l'ancrage média du SBC Siperb (négociation/relais de leur
+   bord) — hors de portée du code d'ici, et le journal le
+   montrera : réponse rapide + premier relevé tardif = média. */
+let phoneTiming = [];
+let phoneTimingT0 = 0;
+function phoneLogTiming(label) {
+  const now = Date.now();
+  if (!phoneTimingT0) phoneTimingT0 = now;
+  const entry = { at: now, label: String(label), offsetSec: (now - phoneTimingT0) / 1000 };
+  phoneTiming.push(entry);
+  if (phoneTiming.length > 14) phoneTiming.splice(0, phoneTiming.length - 14);
+  try { if (typeof console !== "undefined" && console.log) console.log("[Good won téléphone +" + entry.offsetSec.toFixed(1) + " s] " + entry.label); } catch (e) {}
+  return entry;
+}
+function phoneTimingHTML() {
+  if (!phoneTiming.length) return "";
+  let h = '<div style="margin-top:.9rem"><p class="muted" style="font-size:13px;margin:0 0 .3rem">Journal de minutage (diagnostic du délai de son) :</p><ul style="margin:0;padding-left:1.1rem">';
+  for (const e of phoneTiming)
+    h += '<li class="muted" style="font-size:13px">+' + e.offsetSec.toFixed(1) + " s — " + esc(e.label) + "</li>";
+  return h + "</ul></div>";
+}
+let phoneMicWarmed = false;
+async function phoneWarmMic() {
+  if (phoneMicWarmed) return;
+  phoneMicWarmed = true;
+  try {
+    const md = typeof navigator !== "undefined" ? navigator.mediaDevices : null;
+    if (!md || typeof md.getUserMedia !== "function") {
+      phoneLogTiming("Micro : aucun accès média ici, préchauffage ignoré");
+      return;
+    }
+    const stream = await md.getUserMedia({ audio: true });
+    try { stream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} }); } catch (e) {}
+    phoneLogTiming("Micro préchauffé (autorisation et appareil chauds, micro relâché)");
+  } catch (e) {
+    phoneLogTiming("Micro : préchauffage refusé ou indisponible (" + ((e && e.name) || "erreur") + ")");
+  }
+}
+function phoneResumeAudioContexts() {
+  let resumed = 0, played = 0;
+  const tryResume = (ctx) => {
+    try {
+      if (ctx && typeof ctx.resume === "function") { ctx.resume(); resumed++; }
+    } catch (e) {}
+  };
+  try {
+    const sdk = phoneSdkGlobal();
+    if (sdk) for (const k of ["AudioContext", "audioContext", "AudioCtx", "audioCtx", "ctx"]) tryResume(sdk[k]);
+  } catch (e) {}
+  try {
+    const doc = typeof document !== "undefined" ? document : null;
+    if (doc && typeof doc.querySelectorAll === "function") {
+      doc.querySelectorAll("audio").forEach(el => {
+        try {
+          if (el && el.paused && (el.srcObject || el.src) && typeof el.play === "function") {
+            const p = el.play(); if (p && typeof p.catch === "function") p.catch(() => {});
+            played++;
+          }
+        } catch (e) {}
+      });
+    }
+  } catch (e) {}
+  phoneLogTiming(resumed || played
+    ? "Audio réveillé au geste (" + resumed + " contexte(s), " + played + " élément(s) relancé(s))"
+    : "Audio : rien de joignable à réveiller de notre bord (le moteur gère son contexte)");
+}
 function phoneEndReason(p) {
   const code = Number(p && p.ReasonCode) || 0;
   if (code === 486) return "occupé";
@@ -258,6 +366,7 @@ function createSiperbNativeAdapter() {
   let offs = [];
   let currentId = null;
   let pendingSeq = 0;
+  let timerTickLogged = false; /* premier relevé du compteur déjà journalisé pour cette session */
 
   function sub(ev, fn) {
     try { const off = sdk.On(ev, fn); if (typeof off === "function") offs.push(off); } catch (e) {}
@@ -276,6 +385,8 @@ function createSiperbNativeAdapter() {
     sub("OnIncomingCall", (c) => {
       if (!c) return;
       currentId = c.SessionId;
+      timerTickLogged = false;
+      phoneLogTiming("Appel entrant signalé par le moteur");
       em.emit("incoming", { sessionId: c.SessionId, fromNumber: c.DID || "", fromName: c.CallerId || "" });
     });
     sub("OnSessionChange", (s) => {
@@ -286,7 +397,19 @@ function createSiperbNativeAdapter() {
     });
     sub("OnCallAnswered", (p) => { if (p) em.emit("connected", { sessionId: p.SessionId, startedAt: Date.now() }); });
     sub("OnSessionTimer", (p) => {
-      if (p && (!currentId || p.SessionId === currentId)) { phoneNativeTimer = p.Timer; phoneUpdateTimerDom(); }
+      if (p && (!currentId || p.SessionId === currentId)) {
+        phoneNativeTimer = p.Timer; phoneUpdateTimerDom();
+        if (!timerTickLogged) {
+          timerTickLogged = true;
+          /* Le compteur d'appel du moteur ne tourne que si le
+             média est établi : c'est notre meilleur repère
+             client pour « le son circule ». Un écart long entre
+             « Appel répondu » et ce relevé pointe le média
+             (ancrage SBC), pas la signalisation. */
+          phoneLogTiming("Premier relevé du compteur d'appel — le média circule");
+          phoneRerender();
+        }
+      }
     });
     sub("OnCallFailed", (p) => { em.emit("failed", { sessionId: p && p.SessionId, reason: phoneFailReason(p) }); });
     sub("OnCallEnded", (p) => {
@@ -296,6 +419,10 @@ function createSiperbNativeAdapter() {
       phoneNativeTimer = null;
     });
     sub("OnMediaError", (p) => {
+      /* Toutes les erreurs média sont journalisées (avant, seul
+         le refus de micro remontait : le reste était avalé en
+         silence, donc invisible pour diagnostiquer un délai). */
+      phoneLogTiming("Erreur média signalée par le moteur : " + ((p && p.Type) || "type inconnu"));
       if (p && p.Type === "MicrophoneDenied")
         em.emit("failed", { sessionId: p.SessionId, reason: "Microphone refusé ou indisponible. Dans le navigateur intégré de l'app, ça arrive (« 480 Microphone unavailable ») : ouvre Good won dans Chrome et autorise le micro." });
     });
@@ -307,6 +434,7 @@ function createSiperbNativeAdapter() {
 
   async function doRegister() {
     phoneSetNativePhase("working");
+    phoneLogTiming("Connexion demandée — chargement du moteur et amorce serveur");
     phoneRerender();
     sdk = await phoneLoadSdk().catch(() => null);
     if (!sdk) {
@@ -315,6 +443,7 @@ function createSiperbNativeAdapter() {
       phoneRerender();
       return;
     }
+    phoneLogTiming("Moteur chargé");
     const pwd = phoneAdminPassword();
     if (!pwd) { phoneSetNativePhase("locked"); phoneRerender(); return; }
     let boot = null;
@@ -340,6 +469,7 @@ function createSiperbNativeAdapter() {
       phoneRerender();
       return;
     }
+    phoneLogTiming("Amorce serveur reçue — initialisation du moteur");
     bundle = boot;
     if (!inited) {
       wireSdk();
@@ -368,7 +498,7 @@ function createSiperbNativeAdapter() {
         opts.ExtraRegisterHeaders = headers;
         opts.ExtraInviteHeaders = Object.assign({}, headers);
       }
-      try { await sdk.Init(opts); inited = true; }
+      try { await sdk.Init(opts); inited = true; phoneLogTiming("Moteur initialisé — enregistrement en cours auprès de la passerelle"); }
       catch (e) {
         phoneSetNativePhase("error");
         em.emit("registrationFailed", { reason: "Le moteur n'a pas pu démarrer : " + ((e && e.message) || "erreur inconnue") });
@@ -382,7 +512,7 @@ function createSiperbNativeAdapter() {
   }
 
   return {
-    id: "siperb-native", label: "Siperb — téléphone intégré", via: "la passerelle Siperb", mode: "native",
+    id: "siperb-native", label: "Téléphone intégré (recommandé)", via: "la passerelle Siperb", mode: "native",
     on: em.on,
     init(cfg) { config = cfg || {}; return Promise.resolve(); },
     register() { return doRegister(); },
@@ -400,6 +530,8 @@ function createSiperbNativeAdapter() {
          provisoire, le cœur adopte le vrai dès le premier
          événement du SDK (voir phoneWire, préfixe gw-pending-). */
       const pendingId = "gw-pending-" + (++pendingSeq);
+      timerTickLogged = false;
+      phoneLogTiming("Composition envoyée au moteur : " + num);
       let dialResult = null;
       try { dialResult = sdk.Dial(num); } catch (e) { dialResult = null; }
       if (dialResult && typeof dialResult.then === "function") {
@@ -430,7 +562,9 @@ function createSiperbNativeAdapter() {
 }
 
 /* ---------- Registre d'adaptateurs + cœur du module ---------- */
-const phoneAdapters = { siperb: createSiperbAdapter, "siperb-native": createSiperbNativeAdapter };
+/* Ordre du registre = ordre d'affichage dans les réglages :
+   l'intégré d'abord (c'est le défaut), le délégué ensuite. */
+const phoneAdapters = { "siperb-native": createSiperbNativeAdapter, siperb: createSiperbAdapter };
 let phoneCurrent = null; /* {adapter, config} */
 let phoneLine = { state: "idle", did: "", reason: "" };
 let phoneSession = null; /* {id, state, number, name, startedAt, durationSeconds, reason} */
@@ -445,23 +579,30 @@ function phoneWire(adapter) {
         && String(phoneSession.id || "").indexOf("gw-pending-") === 0)
       phoneSession.id = p.sessionId;
   };
-  adapter.on("registered", p => { phoneLine = { state: "ready", did: (p && p.did) || "", reason: "" }; phoneRerender(); });
+  adapter.on("registered", p => {
+    phoneLine = { state: "ready", did: (p && p.did) || "", reason: "" };
+    phoneLogTiming("Ligne prête (enregistrée) — les appels peuvent partir tout de suite");
+    phoneWarmMic(); /* fire-and-forget : micro chaud avant le premier appel */
+    phoneRerender();
+  });
   adapter.on("unregistered", () => { phoneLine = { state: "idle", did: "", reason: "" }; phoneSession = null; phoneRerender(); });
   adapter.on("registrationFailed", p => { phoneLine = { state: "failed", did: "", reason: (p && p.reason) || "Échec de connexion" }; phoneRerender(); });
   adapter.on("incoming", p => { phoneSession = { id: p && p.sessionId, state: "ringing-in", number: (p && p.fromNumber) || "", name: (p && p.fromName) || "" }; phoneRerender(); });
-  adapter.on("progress", p => { adopt(p); if (phoneSession && (!p || p.sessionId === phoneSession.id)) { phoneSession.state = "ringing"; phoneRerender(); } });
+  adapter.on("progress", p => { adopt(p); if (phoneSession && (!p || p.sessionId === phoneSession.id)) { phoneSession.state = "ringing"; phoneLogTiming("Ça sonne — la passerelle signale la progression"); phoneRerender(); } });
   adapter.on("connected", p => {
     adopt(p);
     if (!phoneSession) phoneSession = { id: p && p.sessionId, state: "connected", number: "" };
-    phoneSession.state = "connected"; phoneSession.startedAt = (p && p.startedAt) || Date.now(); phoneRerender();
+    phoneSession.state = "connected"; phoneSession.startedAt = (p && p.startedAt) || Date.now();
+    phoneLogTiming("Appel répondu — le son devrait suivre immédiatement");
+    phoneRerender();
   });
-  adapter.on("ended", p => { adopt(p); if (phoneSession) { phoneSession.state = "ended"; phoneSession.durationSeconds = p && p.durationSeconds; phoneSession.reason = (p && p.reason) || "raccroché"; } phoneRerender(); });
+  adapter.on("ended", p => { adopt(p); if (phoneSession) { phoneSession.state = "ended"; phoneSession.durationSeconds = p && p.durationSeconds; phoneSession.reason = (p && p.reason) || "raccroché"; phoneLogTiming("Appel terminé (" + phoneSession.reason + ")"); } phoneRerender(); });
   adapter.on("failed", p => { adopt(p); if (phoneSession) { phoneSession.state = "failed"; phoneSession.reason = (p && p.reason) || "Échec de l'appel"; } phoneRerender(); });
 }
 function phoneAdapter() {
   if (phoneCurrent) return phoneCurrent.adapter;
   const st = phoneSettings();
-  const factory = phoneAdapters[st.adapter] || phoneAdapters.siperb;
+  const factory = phoneAdapters[st.adapter] || phoneAdapters["siperb-native"];
   const adapter = factory();
   phoneWire(adapter);
   phoneCurrent = { adapter: adapter, config: null };
@@ -470,7 +611,7 @@ function phoneAdapter() {
 function phoneResetAdapter() {
   if (phoneCurrent && phoneCurrent.adapter && phoneCurrent.adapter.destroy) { try { phoneCurrent.adapter.destroy(); } catch (e) {} }
   phoneCurrent = null; phoneLine = { state: "idle", did: "", reason: "" }; phoneSession = null;
-  phoneSetNativePhase("idle"); phoneNativeTimer = null;
+  phoneSetNativePhase("idle"); phoneNativeTimer = null; phoneMicWarmed = false;
 }
 function phoneRegisterAdapter(adapter) {
   if (!adapter || !adapter.id || typeof adapter.init !== "function") return;
@@ -626,17 +767,19 @@ function phoneSiperbNativeHTML(adapter, st) {
   if (ph.phase === "problem") {
     h += '<p class="muted" style="font-size:14px;line-height:1.55;margin:0">' + phoneNativeProblemText(ph.problem) + '</p>'
       + '<p style="margin:.8rem 0 0"><button class="btn" data-phone="register">Réessayer</button></p>'
-      + phoneDelegatedFallbackHTML();
+      + phoneDelegatedFallbackHTML()
+      + phoneTimingHTML();
     return h;
   }
   if (ph.phase === "error") {
     h += '<p class="muted" style="font-size:14px;line-height:1.55;margin:0">Le téléphone intégré n\'a pas pu démarrer. Réessaie — ou passe par le délégué en attendant.</p>'
       + '<p style="margin:.8rem 0 0"><button class="btn" data-phone="register">Réessayer</button></p>'
-      + phoneDelegatedFallbackHTML();
+      + phoneDelegatedFallbackHTML()
+      + phoneTimingHTML();
     return h;
   }
   if (ph.phase === "working") {
-    h += '<p class="muted" style="font-size:14px;margin:0">Connexion en cours…</p>';
+    h += '<p class="muted" style="font-size:14px;margin:0">Connexion en cours…</p>' + phoneTimingHTML();
     return h;
   }
   /* idle ou ready : la ligne, la session, le clavier */
@@ -658,12 +801,13 @@ function phoneSiperbNativeHTML(adapter, st) {
   else
     h += '<p style="margin:.8rem 0 0"><button class="btn secondary" data-phone="unregister">Se déconnecter</button></p>';
   h += '<p class="muted" style="font-size:13px;line-height:1.55;margin:.8rem 0 0">Pour appeler, <b>Chrome est recommandé</b> : le navigateur intégré de certaines applications peut refuser l\'accès au microphone (« 480 Microphone unavailable »). Les appels entrants n\'arrivent que si cette page est ouverte et la ligne « Prêt ».</p>';
+  h += phoneTimingHTML();
   return h;
 }
 function phoneSettingsHTML(adapter, st) {
   const opts = Object.keys(phoneAdapters).map(id => {
     const a = phoneAdapters[id]();
-    return '<option value="' + esc(id) + '"' + (st.adapter === id ? " selected" : "") + ">" + esc(a.label) + (a.mode === "delegated" ? " (délégué)" : "") + "</option>";
+    return '<option value="' + esc(id) + '"' + (st.adapter === id ? " selected" : "") + ">" + esc(a.label) + "</option>";
   }).join("");
   return '<section class="card admin-section"><h2>Réglages du module</h2>'
     + '<label class="flabel" for="phone-adapter">Passerelle (adaptateur)</label>'
@@ -686,6 +830,20 @@ function viewPhoneImpl() {
       + '<p style="margin:.9rem 0 0"><button class="btn" data-phone="open">Ouvrir le téléphone Siperb</button></p>'
       + '<p class="muted" style="font-size:13px;line-height:1.55;margin:.8rem 0 0">Pour appeler, <b>Chrome est recommandé</b> : le navigateur intégré de certaines applications peut refuser l\'accès au microphone (erreur « 480 Microphone unavailable » vécue pendant l\'essai).</p></section>';
   } else if (adapter.id === "siperb-native") {
+    /* Préchauffage de la connexion : mot de passe admin déjà en
+       session (l'onglet Admin l'a déverrouillé) et ligne pas
+       encore connectée → la connexion part tout de suite, sans
+       attendre un clic de plus. Quand Jean-Martin compose, le
+       moteur est déjà enregistré : l'appel part immédiatement
+       au lieu de payer l'initialisation pendant qu'il sonne.
+       Différé en microtâche (pas de rendu en pleine
+       construction de la vue) et phase revérifiée au départ. */
+    if (phoneNativePhase.phase === "idle" && phoneLine.state === "idle" && phoneAdminPassword()) {
+      Promise.resolve().then(() => {
+        if (phoneNativePhase.phase === "idle" && phoneLine.state === "idle")
+          phoneInit().then(() => phoneAdapter().register()).catch(() => {});
+      });
+    }
     h += '<section class="card admin-section"><h2>Téléphone intégré</h2>' + phoneSiperbNativeHTML(adapter, st) + "</section>";
   } else {
     h += '<section class="card admin-section"><h2>Ligne</h2>' + phoneNativeHTML(adapter, st) + "</section>";
@@ -701,6 +859,10 @@ async function handlePhoneAction(act, el) {
   if (act === "unregister") { await adapter.unregister().catch(() => {}); phoneRerender(); return; }
   if (act === "call") {
     const num = phoneFieldVal("phone-number").trim();
+    /* Le clic est un vrai geste : c'est le moment de réveiller
+       l'audio (politique autoplay) AVANT que l'appel parte. */
+    phoneResumeAudioContexts();
+    phoneLogTiming("Appel composé : " + num);
     await phoneInit();
     const id = adapter.call(num);
     if (id != null) { phoneSession = { id: id, state: "ringing", number: num }; }
@@ -744,12 +906,12 @@ async function handlePhoneAction(act, el) {
     }
     phoneRerender(); return;
   }
-  if (act === "answer") { if (phoneSession) await adapter.answer(phoneSession.id).catch(() => {}); return; }
+  if (act === "answer") { phoneResumeAudioContexts(); if (phoneSession) await adapter.answer(phoneSession.id).catch(() => {}); return; }
   if (act === "reject") { if (phoneSession) await adapter.reject(phoneSession.id).catch(() => {}); return; }
   if (act === "hangup") { if (phoneSession) await adapter.hangup(phoneSession.id).catch(() => {}); return; }
   if (act === "save-settings") {
     const before = phoneSettings().adapter;
-    phoneSetSetting("adapter", phoneFieldVal("phone-adapter") || "siperb");
+    phoneSetSetting("adapter", phoneFieldVal("phone-adapter") || "siperb-native");
     phoneSetSetting("recallNumber", phoneFieldVal("phone-recall").trim());
     if (phoneSettings().adapter !== before) phoneResetAdapter();
     phoneRerender(); return;
@@ -757,4 +919,4 @@ async function handlePhoneAction(act, el) {
   if (act === "reset-settings") { phoneClearSettings(); phoneResetAdapter(); phoneRerender(); return; }
 }
 
-window.GWPhone={viewPhone:viewPhoneImpl,handle:handlePhoneAction,init:phoneInit,registerAdapter:phoneRegisterAdapter,adapter:phoneAdapter,settings:phoneSettings,clearSettings:phoneClearSettings,lineState:()=>phoneLine,sessionState:()=>phoneSession,liveState:()=>phoneLiveState,refreshLiveState:phoneFetchLiveState,nativePhase:()=>phoneNativePhase,SIPERB_PHONE_URL:SIPERB_PHONE_URL};
+window.GWPhone={viewPhone:viewPhoneImpl,handle:handlePhoneAction,init:phoneInit,registerAdapter:phoneRegisterAdapter,adapter:phoneAdapter,settings:phoneSettings,clearSettings:phoneClearSettings,lineState:()=>phoneLine,sessionState:()=>phoneSession,liveState:()=>phoneLiveState,refreshLiveState:phoneFetchLiveState,nativePhase:()=>phoneNativePhase,timingLog:()=>phoneTiming.slice(),SIPERB_PHONE_URL:SIPERB_PHONE_URL};
