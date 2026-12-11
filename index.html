@@ -305,7 +305,7 @@ function photoStale(){const sec=photoAgeSec();if(sec==null||sec<0)return true;co
 function headerStatus(){const d=state.data;if(!d)return state.error?"Injoignable":"Lecture…";if(!d.account||!d.account.registered)return"Hors ligne";if(state.error)return"Photo ancienne";return photoStale()?"Photo ancienne":"En ligne"}
 /* */
 const SS_PWD="goodone.adminPassword";
-const LS_MASK="goodone.mask",LS_REFRESH="goodone.refreshSec",LS_THRESH="goodone.thresholds",LS_NOTES="goodone.notes",LS_AUDIT="goodone.audit",LS_PIN="goodone.pinHash",LS_PHOTOS="goodone.photos",LS_SNAP="goodone.snapshotCache",LS_MODE="goodone.mode",LS_CALLSF="goodone.callsF",LS_SMSF="goodone.smsF",LS_PERIOD="goodone.period",LS_VIEWS="goodone.views",LS_SEEN="goodone.lastSeen",LS_CARDS="goodone.cards",LS_LASTREG="goodone.lastReg",LS_ATAB="goodone.aTab",LS_ACTF="goodone.actF";
+const LS_MASK="goodone.mask",LS_REFRESH="goodone.refreshSec",LS_THRESH="goodone.thresholds",LS_NOTES="goodone.notes",LS_AUDIT="goodone.audit",LS_PIN="goodone.pinHash",LS_PHOTOS="goodone.photos",LS_SNAP="goodone.snapshotCache",LS_MODE="goodone.mode",LS_CALLSF="goodone.callsF",LS_SMSF="goodone.smsF",LS_PERIOD="goodone.period",LS_VIEWS="goodone.views",LS_SEEN="goodone.lastSeen",LS_CARDS="goodone.cards",LS_LASTREG="goodone.lastReg",LS_ATAB="goodone.aTab",LS_ACTF="goodone.actF",LS_DROPS="goodone.dropLog",LS_GUIDE="goodone.acrobitsGuide";
 const lsGet=k=>{try{return typeof localStorage!=="undefined"?localStorage.getItem(k):null}catch(e){return null}};
 const lsSet=(k,v)=>{try{if(typeof localStorage!=="undefined")localStorage.setItem(k,v)}catch(e){}if(typeof scheduleTableauPush==="function"&&(k===LS_MASK||k===LS_REFRESH||k===LS_THRESH||k===LS_NOTES||k===LS_AUDIT))scheduleTableauPush()};
 const lsDel=k=>{try{if(typeof localStorage!=="undefined")localStorage.removeItem(k)}catch(e){}};
@@ -317,7 +317,7 @@ const savedCF=lsJSON(LS_CALLSF,{});
 const voipmsInit=()=>({status:null,cdr:null,msg:"",error:"",missing:[],busy:false,egressIp:"",smsHist:null,voicemails:null,vmMessages:null,recordings:null,transactions:null,directory:null,ipStatus:null,ipCheckedAt:0});
 let state={data:null,view:"apercu",period:["1h","6h","tout"].includes(lsGet(LS_PERIOD))?lsGet(LS_PERIOD):"tout",chart:"solde",selected:null,loading:false,error:false,mask:lsGet(LS_MASK)==="1",refreshSec:[15,30,60,0].includes(Number(lsGet(LS_REFRESH)))?Number(lsGet(LS_REFRESH)):30,lastFetch:null,lastFetchMs:null,lastStatus:null,lastError:"",testResult:"",adminMsg:"",
 thresholds:Object.assign({balance:5,age:5,rate:20},lsJSON(LS_THRESH,{})),notes:lsJSON(LS_NOTES,{}),audit:lsJSON(LS_AUDIT,[]),
-adminFilter:{q:"",status:"tout",direction:"tout"},cF:Object.assign({q:"",direction:"all",status:"all",period:"today"},savedCF.f||{}),cP:1,cS:savedCF.s||20,cD:null,cL:false,cE:"",aTab:["appels","activite"].includes(lsGet(LS_ATAB))?lsGet(LS_ATAB):"appels",actF:Object.assign({kind:"all"},lsJSON(LS_ACTF,{})),actD:null,actL:false,actE:"",hqcD:null,hqcL:false,hqcE:"",smsMeta:null,smsMetaBusy:false,smsMetaErr:false,customize:false,numQ:"",selectedCall:null,compareA:0,compareB:null,imported:false,liveBackup:null,importMsg:"",importFileName:"",
+adminFilter:{q:"",status:"tout",direction:"tout"},cF:Object.assign({q:"",direction:"all",status:"all",period:"today"},savedCF.f||{}),cP:1,cS:savedCF.s||20,cD:null,cL:false,cE:"",aTab:["appels","activite"].includes(lsGet(LS_ATAB))?lsGet(LS_ATAB):"appels",actF:Object.assign({kind:"all"},lsJSON(LS_ACTF,{})),actD:null,actL:false,actE:"",actWin:null,freshReq:null,freshBusy:false,hqcD:null,hqcL:false,hqcE:"",smsMeta:null,smsMetaBusy:false,smsMetaErr:false,customize:false,numQ:"",selectedCall:null,compareA:0,compareB:null,imported:false,liveBackup:null,importMsg:"",importFileName:"",
 pinHash:lsGet(LS_PIN)||"",localPhotos:lsJSON(LS_PHOTOS,[]),pinUnlocked:false,pinMsg:"",storageEst:null,storageAsked:false,adminSection:"vue-ensemble",mode:lsGet(LS_MODE)==="complet"?"complet":"simple",views:lsJSON(LS_VIEWS,[]),cards:lsJSON(LS_CARDS,null),
 voipms:voipmsInit()};
 function audit(action,detail){state.audit.unshift({at:new Date().toISOString(),action:action,detail:detail||""});state.audit=state.audit.slice(0,100);lsSet(LS_AUDIT,JSON.stringify(state.audit))}
@@ -432,6 +432,32 @@ if(ev.status==="answered")return '<span class="pill ok">Répondu</span>';
 if(ev.status==="missed")return '<span class="pill amber">Sans réponse</span>';
 if(ev.status==="failed")return '<span class="pill rose">Échoué</span>';
 return '<span class="pill gray">'+esc(ev.status||"—")+"</span>"}
+/* --- Phase 4 (produit) : Appeler / Texter sur chaque ligne ---
+   « Appeler » ouvre le panneau d'appel pré-composé via la
+   méthode prefill du module, quand il est présent : sans lui,
+   le bouton n'existe tout simplement pas (ligne taguée, comme
+   tout l'accrochage du module). « Texter » ouvre le composeur
+   SMS de l'Admin (méthode prefillSmsDst) avec le numéro
+   pré-rempli. Ni l'un ni l'autre ne déclenche d'appel ni
+   d'envoi : raccourcis de composition, le geste final reste
+   à Jean-Martin. */
+function callTextBtnsHTML(dg){
+if(!dg||dg.length<7)return"";
+let h='<div style="margin-top:.25rem">';
+if(typeof gwPhonePresent!=="undefined"&&gwPhonePresent)h+='<button class="linkbtn" data-call-num="'+dg+'">Appeler</button> · ';/*phone-hook*/
+h+='<button class="linkbtn" data-text-num="'+dg+'">Texter</button></div>';
+return h}
+/* Fenêtre de chute (drill-down Santé/héros → Activité) : un
+   événement est « dans la fenêtre » s'il tombe entre le début
+   de la chute et son retour (ou maintenant si elle est en
+   cours). Prédicat séparé pour être testable. */
+function actInWindow(ev,win){
+if(!win)return true;
+const t=parseDate(ev&&ev.date);if(!t)return false;
+const ms=t.getTime();
+return ms>=win.from&&ms<=(win.to||Date.now())}
+function actMissedInWindow(ev,win){
+return!!win&&ev.kind==="call"&&ev.direction==="inbound"&&(ev.status==="missed"||ev.status==="failed")&&actInWindow(ev,win)}
 function activityRowHTML(ev){
 const isCall=ev.kind==="call";
 const inbound=ev.direction==="inbound";
@@ -441,6 +467,7 @@ return '<div class="call"><span class="avatar '+(inbound?"in":"out")+'">'+icon(i
 +'<div class="meta">'+esc(meta)+"</div>"
 +(isCall&&ev.description?'<div class="desc">'+esc(ev.description)+"</div>":"")
 +(dg.length>=7?'<div><button class="linkbtn" data-act-hist="'+dg+'">Historique du numéro</button></div>':"")
++(isCall?callTextBtnsHTML(dg):"")
 +"</div>"
 +'<div class="right">'+(isCall&&ev.durationSeconds!=null?'<div class="mono" style="font-weight:700">'+dur(ev.durationSeconds)+"</div>":"")+(isCall&&ev.total!=null?'<div class="mono" style="font-weight:700">'+money4(ev.total)+"</div>":"")+"</div></div>"}
 function activitySectionHTML(){
@@ -453,8 +480,10 @@ h+=state.actE?'<p '+M14+';margin:.6rem 0">'+esc(state.actE)+'</p><button class="
 return h+ES;
 }
 h+='<p class="muted" style="font-size:12.5px;line-height:1.5;margin:.2rem 0 0">Fil serveur · '+esc(ad.total!=null?ad.total:(ad.events||[]).length)+" événements · du "+esc(ad.from||"")+" au "+esc(ad.to||"")+(ad.truncated?" · plafonné : seuls les événements récents sont affichés":"")+(ad.stale?" · serveur injoignable : dernière copie connue affichée":"")+"</p>";
-const evs=(ad.events||[]).filter(ev=>f.kind==="all"||ev.kind===f.kind);
-h+=evs.length?evs.map(activityRowHTML).join(""):'<p '+M14+';margin:.6rem 0">Aucun événement pour ce filtre sur la période.</p>';
+const win=state.actWin;
+if(win)h+='<div class="banner" role="status" style="margin:.6rem 0">Fenêtre de chute : '+esc(dayLabel(new Date(win.from)))+" · "+esc(hm(new Date(win.from)))+" → "+(win.to?esc(hm(new Date(win.to))):"en cours")+' — appels entrants manqués ou échoués <b>enregistrés</b> pendant la fenêtre. Un appel qui n\'a jamais atteint VoIP.ms n\'apparaît pas ici. <button class="linkbtn" data-act-win-clear>Tout afficher</button></div>';
+const evs=(ad.events||[]).filter(ev=>(f.kind==="all"||ev.kind===f.kind)&&(!win||actMissedInWindow(ev,win)));
+h+=evs.length?evs.map(activityRowHTML).join(""):'<p '+M14+';margin:.6rem 0">'+(win?"Aucun appel entrant manqué ou échoué enregistré pendant cette fenêtre.":"Aucun événement pour ce filtre sur la période.")+"</p>";
 return h+ES}
 function validateImport(obj){if(!obj||typeof obj!=="object"||Array.isArray(obj))return"Le fichier ne contient pas un objet JSON de données.";
 if(!parseDate(obj.measuredAt))return"Champ measuredAt manquant ou invalide.";
@@ -583,6 +612,40 @@ return '<div class="sheetwrap"><div class="sheetbg" data-customize-close></div><
 +ALL_CARDS.map(id=>'<div class="custrow"><span style="font-size:14.5px">'+esc(CARD_LABELS[id]||id)+'</span><button class="switch'+(on(id)?" on":"")+'" data-card-toggle="'+id+'" role="switch" aria-checked="'+on(id)+'" aria-label="'+esc(CARD_LABELS[id]||id)+'"><i></i></button></div>').join("")
 +'<p '+M13+';line-height:1.55;margin:.8rem 0 0">Appliqué tout de suite, gardé dans ce navigateur. En Mode Simple, seules les cartes client (état de la ligne, solde, messages, numéros) peuvent s\'afficher. Masquer l\'état de la ligne masque aussi le sélecteur Simple / Complet.</p>'
 +"</div></div>"}
+/* --- Phase 4 (produit) : fraîcheur à la demande ---
+   Le bouton « Actualiser maintenant » refait une vraie demande :
+   la photo du serveur (load) + les données en direct de la vue
+   ouverte (appels/activité, compteurs SMS, qualité×coût). Le
+   libellé dit ce qui a été demandé et l'étiquette après coup dit
+   la vérité : heure de la demande, temps de réponse, et si la
+   photo a avancé ou non — les photos partent du serveur aux
+   ~2 minutes, un rafraîchissement ne peut pas en inventer une. */
+function refreshNowHTML(){
+const r=state.freshReq;
+let h='<div style="margin-top:.7rem"><button class="btn secondary" data-refresh-now'+(state.freshBusy?" disabled":"")+">"+(state.freshBusy?"Actualisation…":"Actualiser maintenant")+'</button>'
++'<span class="muted" style="font-size:12.5px;margin-left:.5rem">Photo du serveur + données en direct de cette vue.</span></div>';
+if(r&&!r.pending){
+h+='<p class="muted" style="font-size:12.5px;line-height:1.5;margin:.45rem 0 0">Demandé à '+esc(hm(new Date(r.at)))+" · répondu en "+esc(String((r.ms/1000).toFixed(1)).replace(".",","))+" s · "
++(r.err?"échec — dernière photo conservée"+(r.before?" ("+esc(hmOf(r.before))+")":"")
+:r.after&&r.before&&r.after!==r.before?"photo avancée : "+esc(hmOf(r.before))+" → "+esc(hmOf(r.after))
+:"photo serveur inchangée"+(r.after?" ("+esc(hmOf(r.after))+")":"")+" — les photos partent aux ~2 minutes")+"</p>"}
+return h}
+async function refreshNow(){
+if(state.freshBusy)return;
+if(state.imported){state.imported=false;state.liveBackup=null;audit("Retour à la dernière photo","actualisation à la demande")}
+state.freshBusy=true;
+const before=state.data?state.data.measuredAt:"";
+const t0=Date.now();
+state.freshReq={pending:true,at:t0};
+render();
+await load(true);
+if(state.view==="appels"){state.cD=null;reloadCalls();if(state.aTab==="activite"){state.actD=null;reloadActivity()}}
+else if(state.view==="apercu"){state.smsMeta=null;state.smsMetaErr=false;if(showCard("sms"))loadSmsMeta()}
+else if(state.view==="sante"){state.hqcD=null;state.hqcE="";loadHealthQc()}
+const after=state.data?state.data.measuredAt:"";
+state.freshBusy=false;
+state.freshReq={at:t0,ms:Date.now()-t0,before:before,after:after,err:!!state.error};
+render()}
 /* --- 6. Views — Aperçu --- */
 function viewApercu(){const d=state.data,a=d.account,ps=periodPhotos(),all=photos(),s=stats(ps);const nextBilling=(d.dids[0]||{}).nextBilling;
 const flow=[["cloud","VoIP.ms","API"],["bot","Vercel","en direct"],["camera","Photo","snapshot"],["dashboard","Ici","ce tableau"]];
@@ -591,9 +654,9 @@ const known=a.registered?null:lastRegKnown(),rk=known||a,ds=a.registered?null:do
 if(showCard("hero"))h+='<section class="card"><div class="statehead"><div><div class="big"><span class="dot '+(a.registered?"on":"off")+'"></span>'+(a.registered?"Enregistré":"Non enregistré")+'</div>'
 +(regLine?'<div class="muted" style="margin-top:.4rem;font-size:14px'+(known?";opacity:.55":"")+'">'+esc(regLine)+(known?' · <i>dernier état connu</i>':"")+'</div>':"")
 +'<div '+M14+'">Compte '+esc(maskAcct(a.sipAccount))+(rk.clientApp?" · "+esc(rk.clientApp):"")+'</div>'
-+(ds?'<div style="margin-top:.35rem;font-size:14px;color:var(--rose)"><b>Désenregistré depuis '+esc(hms(ds))+'</b></div>':"")
++(ds?'<div style="margin-top:.35rem;font-size:14px;color:var(--rose)"><b>Désenregistré depuis '+esc(hms(ds))+'</b></div><div style="margin-top:.4rem"><button class="linkbtn" data-missed-window data-from="'+ds.getTime()+'">Appels manqués pendant cette chute</button></div>':"")
 +'</div></div>'
-+'<div style="margin-top:.6rem"><div class="timerline">'+icon("timer")+'<span>'+(known?"Dernier renouvellement connu":"Prochain renouvellement")+'</span></div><div class="countdown" id="countdown">—</div></div><div class="progress"><i id="regbar" style="width:0%"></i></div><div class="muted" style="font-size:13px;margin-top:.55rem">Photo : '+esc(hmsOf(d.measuredAt))+'</div>'+segModeHTML()+freshBadgeHTML()+ES+'';
++'<div style="margin-top:.6rem"><div class="timerline">'+icon("timer")+'<span>'+(known?"Dernier renouvellement connu":"Prochain renouvellement")+'</span></div><div class="countdown" id="countdown">—</div></div><div class="progress"><i id="regbar" style="width:0%"></i></div><div class="muted" style="font-size:13px;margin-top:.55rem">Photo : '+esc(hmsOf(d.measuredAt))+'</div>'+segModeHTML()+refreshNowHTML()+freshBadgeHTML()+ES+'';
 if(showCard("stats"))h+='<section class="card">'+statsBlock(ps)+"</section>";
 if(showCard("solde"))h+='<div class="grid2"><section class="card"><div class="row muted">'+icon("wallet")+'<span class="label">Solde</span></div><div '+MF+'32px;font-weight:700;margin-top:.5rem">'+money(d.balance)+'</div><div '+M13+';margin-top:.3rem">Facturation '+esc(billingShort(nextBilling))+'</div><div class="muted" style="font-size:12.5px;line-height:1.5;margin-top:.45rem">'+esc(forecastText())+'</div>'+ES+''
 +'<button class="card" data-view="appels"><div class="label">Appels aujourd\'hui</div><div '+MF+'32px;font-weight:700;margin-top:.5rem">'+esc(d.cdr.total)+'</div><div '+M13+';margin-top:.3rem">'+esc(d.cdr.outbound)+(Number(d.cdr.outbound)===1?" sortant":" sortants")+'</div></button></div>';
@@ -612,7 +675,7 @@ return h}
 function statusPill(dis){const u=String(dis||"").toUpperCase();if(u.includes("ANSWER")&&!u.includes("NO"))return'<span class="pill ok">Répondu</span>';if(u.includes("NO ANSWER"))return'<span class="pill amber">Sans réponse</span>';if(u.includes("BUSY"))return'<span class="pill amber">Occupé</span>';if(u.includes("CANCEL"))return'<span class="pill gray">Annulé</span>';if(u.includes("FAIL"))return'<span class="pill rose">Échoué</span>';return'<span class="pill gray">'+esc(dis||"—")+"</span>"}
 /* --- Views — Appels --- */
 function viewAppels(){const d=state.data,c=d.cdr,ps=periodPhotos(),all=photos();const s=stats(ps);
-let h="<h1>Appels</h1><p class=\"sub\">Le détail vient du CDR du jour, photo par photo. Rien n'est estimé.</p>";
+let h="<h1>Appels</h1><p class=\"sub\">Le détail vient du CDR du jour, photo par photo. Rien n'est estimé.</p>"+refreshNowHTML();
 h+='<section class="card">'+statsBlock(ps)+"</section>";
 h+='<section class="card"><div class="label">Appels aujourd\'hui — dernière photo</div><div '+MF+'44px;font-weight:700;line-height:1.15">'+esc(c.total)+'</div><div '+M13+'">'+esc(hmsOf(d.measuredAt))+" · "+esc(ageText())+" · delta "+(s.callDelta==null?"— (moins de deux photos mesurées)":(s.callDelta>0?"+":"")+s.callDelta+" sur la période")+"</div></section>";
 const bar=(l,v,col)=>'<div class="bar-row"><div class="spread" style="font-size:14px"><span>'+l+'</span><b class="mono">'+esc(v)+'</b></div><div class="bar-track"><i style="width:'+(c.total?Math.min(100,v/c.total*100):0)+'%;background:'+col+'"></i></div></div>';
@@ -643,7 +706,7 @@ h+=state.cE?'<p '+M14+';margin:.6rem 0">'+esc(state.cE)+'</p><button class="btn"
 h+='<p class="muted" style="font-size:12.5px;line-height:1.5;margin:.7rem 0 0">CDR serveur VoIP.ms · du '+esc(cd.from||"")+" au "+esc(cd.to||"")+(cd.rangeCapped?" · plafonné à 31 jours":"")+"</p>";
 h+='<div class="stats" style="margin:.6rem 0 0">'+ST("Appels",cd.total)+ST("Minutes",nf.format(cd.totalMinutes||0))+ST("Coût total",money4(cd.totalCost||0))+"</div>";
 h+='<p '+M13+';margin:.5rem 0 0">'+(cd.total?((cd.page-1)*cd.pageSize+1)+"–"+((cd.page-1)*cd.pageSize+cd.items.length)+" sur "+cd.total+" · ":"")+"Page "+cd.page+" de "+(cd.pages||1)+"</p>";
-h+=cd.items.length?cd.items.map(call=>{const inbound=callIsInbound(call);const other=inbound?maskNum(String(call.callerid||"").replace(/\D/g,"")):maskNum(call.destination);const when=(cd.from!==cd.to?dayLabel(parseDate(call.date))+" · ":"")+hmOf(call.date);return '<div class="call"><span class="avatar '+(inbound?"in":"out")+'">'+icon(inbound?"downleft":"upright")+'</span><div style="min-width:0">'+NM+''+esc(other)+"</span> "+statusPill(call.disposition)+'<div class="meta">'+(inbound?"Entrant · de ":"Sortant · vers ")+esc(other)+" · "+esc(when)+" · "+dur(call.durationSeconds)+'</div><div class="desc">'+esc(call.description)+'</div></div><div class="right mono" style="font-weight:700">'+money4(call.total)+"</div></div>"}).join(""):'<p '+M14+';margin:.6rem 0">Aucun appel pour ces filtres.</p>';
+h+=cd.items.length?cd.items.map(call=>{const inbound=callIsInbound(call);const other=inbound?maskNum(String(call.callerid||"").replace(/\D/g,"")):maskNum(call.destination);const dg=String(inbound?call.callerid||"":call.destination||"").replace(/\D/g,"");const when=(cd.from!==cd.to?dayLabel(parseDate(call.date))+" · ":"")+hmOf(call.date);return '<div class="call"><span class="avatar '+(inbound?"in":"out")+'">'+icon(inbound?"downleft":"upright")+'</span><div style="min-width:0">'+NM+''+esc(other)+"</span> "+statusPill(call.disposition)+'<div class="meta">'+(inbound?"Entrant · de ":"Sortant · vers ")+esc(other)+" · "+esc(when)+" · "+dur(call.durationSeconds)+'</div><div class="desc">'+esc(call.description)+'</div>'+callTextBtnsHTML(dg)+'</div><div class="right mono" style="font-weight:700">'+money4(call.total)+"</div></div>"}).join(""):'<p '+M14+';margin:.6rem 0">Aucun appel pour ces filtres.</p>';
 const pb=(a,v,dis,t)=>''+BBS+' '+a+'="'+v+'"'+(dis?" disabled":"")+">"+t+"</button>";
 if(cd.pages>1)h+=''+FR+pb("data-calls-goto",1,cd.page<=1||state.cL,"«")+pb("data-calls-page",-1,cd.page<=1||state.cL,"Précédent")+pb("data-calls-page",1,cd.page>=cd.pages||state.cL,"Suivant")+pb("data-calls-goto",cd.pages,cd.page>=cd.pages||state.cL,"»")+"</div>";
 h+=''+BBS+' data-export-calls'+(cd.items.length?"":" disabled")+">Exporter les appels affichés (CSV)</button>"
@@ -751,13 +814,49 @@ if(!u){h+='<p '+M13+';margin:0">Pas encore d\'historique local dans ce navigateu
 const D="—";
 h+='<div class="stats3">'+ST("En ligne · 24 h",u.w24?pct(u.w24.p):D)+ST("En ligne · 7 j",u.w7?pct(u.w7.p):D)+ST("Chutes · 7 j",u.w7?u.w7.f:D)+'</div><p '+M13+';margin:.7rem 0 0">Temps désenregistré : 24 h '+(u.w24?fmtDur(u.w24.d):D)+" · 7 j "+(u.w7?fmtDur(u.w7.d):D)+'</p><p '+M12+';margin:.5rem 0 0">Calculé sur '+u.n+" photo"+(u.n===1?"":"s")+" locale"+(u.n===1?"":"s")+" depuis le "+esc(dayLabel(parseDate(u.since)))+" — ce navigateur seulement."+(u.w24?"":" Recul insuffisant pour la fenêtre 24 h : elle s'affichera dès qu'il y aura environ 12 h de photos.")+"</p>";
 return h+ES}
+/* --- Phase 4 (produit) : carnet de chutes + guide de stabilité ---
+   Les chutes sont reconstruites depuis la série locale des photos
+   (localSeries : ce navigateur, photo par photo) et fusionnées
+   dans un journal persisté (goodone.dropLog) pour survivre au
+   roulement des 200 photos locales. Honnêteté d'échantillonnage :
+   les photos partent aux ~2 minutes, une chute plus courte qu'un
+   intervalle peut passer inaperçue — l'UI le dit. Le guide
+   Acrobits n'apparaît que si le pattern « chutes répétées revenues
+   toutes seules » est là (≥ 3 chutes sur 7 jours) : une piste, une
+   fois, avec mémoire — pas une alerte de plus par chute. */
+function dropRuns(){const out=[];let cur=null;localSeries().forEach(r=>{const t=parseDate(r.measuredAt);if(!t)return;if(!r.registered){if(!cur)cur={from:t.toISOString(),to:null}}else if(cur){cur.to=t.toISOString();out.push(cur);cur=null}});if(cur)out.push(cur);return out}
+function knownDrops(){const seen={};(lsJSON(LS_DROPS,[])||[]).forEach(d=>{if(d&&d.from)seen[d.from]={from:d.from,to:d.to||null}});dropRuns().forEach(d=>{const prev=seen[d.from];seen[d.from]={from:d.from,to:d.to||(prev?prev.to:null)}});const list=Object.keys(seen).sort().map(k=>seen[k]);lsSet(LS_DROPS,JSON.stringify(list.slice(-80)));return list}
+function drops7d(){const cut=Date.now()-7*864e5;return knownDrops().filter(d=>{const t=parseDate(d.from);return t&&t.getTime()>=cut})}
+function dropLogHTML(list){
+let h=''+SC+'Carnet de chutes — 7 derniers jours</h2>';
+if(!list.length)return h+'<p '+M13+';margin:0">Aucune chute connue sur les 7 derniers jours dans ce navigateur.</p>'+ES;
+const rev=list.slice().reverse(),closed=list.filter(d=>d.to).length;
+h+='<p '+M13+';margin:0 0 .5rem">'+list.length+" chute"+(list.length>1?"s":"")+" détectée"+(list.length>1?"s":"")+" photo par photo (photos aux ~2 minutes : une chute plus courte qu'un intervalle peut passer inaperçue)."+(closed===list.length?" Toutes revenues toutes seules.":closed?" "+closed+" revenue"+(closed>1?"s":"")+" toute"+(closed>1?"s":"")+" seule"+(closed>1?"s":"")+".":"")+"</p>";
+h+=rev.map(d=>{const f=parseDate(d.from),t=d.to?parseDate(d.to):null,durMs=(t?t.getTime():Date.now())-f.getTime();return '<div class="relrow"><span><span class="mono" style="font-weight:700">'+esc(dayLabel(f))+" · "+esc(hm(f))+'</span></span><span class="muted">'+(t?"Revenue toute seule · "+fmtDur(durMs):"En cours · "+fmtDur(durMs)+" jusqu'ici")+'</span><button class="linkbtn" data-missed-window data-from="'+f.getTime()+'"'+(t?' data-to="'+t.getTime()+'"':"")+'>Appels manqués pendant la fenêtre</button></div>'}).join("");
+return h+ES}
+const GUIDE_ITEMS=[
+["battery","Acrobits sans restriction de batterie","Android → Paramètres → Applications → Acrobits Softphone → Batterie → « Sans restriction ». C'est le réglage qui tue le plus de renouvellements SIP."],
+["bgdata","Données en arrière-plan autorisées","Même fiche d'application → Données mobiles → active « Autoriser l'utilisation des données en arrière-plan »."],
+["pin","Acrobits gardée dans les récentes","Applications récentes → touche l'icône Acrobits → « Épingler » ou « Garder ouverte », pour qu'un nettoyage ne la ferme pas."],
+["sleep","Jamais en veille forcée (Samsung)","Paramètres → Batterie → Limites d'utilisation en arrière-plan → « Applications jamais en veille » → ajoute Acrobits."]];
+function guideState(){const g=lsJSON(LS_GUIDE,null);return g&&typeof g==="object"?{checks:g.checks&&typeof g.checks==="object"?g.checks:{},doneAt:g.doneAt||null}:{checks:{},doneAt:null}}
+function guideDone(g){return GUIDE_ITEMS.every(it=>!!g.checks[it[0]])}
+function guideVisible(d7){if(!d7||d7.length<3)return false;const g=guideState();if(!guideDone(g)||!g.doneAt)return true;const doneT=parseDate(g.doneAt);if(!doneT)return true;if(Date.now()-doneT.getTime()<7*864e5)return false;return d7.filter(d=>{const t=parseDate(d.from);return t&&t.getTime()>doneT.getTime()}).length>=2}
+function acrobitsGuideHTML(d7){
+const g=guideState();
+if(guideDone(g)&&g.doneAt&&!guideVisible(d7))return ''+SC+'Stabilité de la ligne</h2><p '+M13+';margin:0">Guide Acrobits complété le '+esc(dayLabel(parseDate(g.doneAt)))+". On surveille : si les chutes continuent malgré ça, la piste est ailleurs que la veille Android.</p>"+ES;
+if(!guideVisible(d7))return"";
+let h=''+SC+'Piste nº 1 : Acrobits se fait endormir par Android</h2><p class="muted" style="font-size:13.5px;line-height:1.55;margin:0 0 .6rem">'+d7.length+" chutes cette semaine, revenues toutes seules : le pattern classique d'une application mise en veille entre deux renouvellements d'enregistrement. La vérification prend deux minutes, une seule fois :</p>";
+h+=GUIDE_ITEMS.map(it=>'<label style="display:flex;gap:.6rem;align-items:flex-start;padding:.45rem 0;cursor:pointer"><input type="checkbox" data-guide-check="'+it[0]+'"'+(g.checks[it[0]]?" checked":"")+' style="margin-top:.2rem;width:18px;height:18px;accent-color:var(--teal)"><span><b style="font-size:14px">'+it[1]+'</b><br><span class="muted" style="font-size:13px;line-height:1.5">'+it[2]+"</span></span></label>").join("");
+h+='<p '+M12+';margin:.5rem 0 0">Coches mémorisées dans ce navigateur. Quand tout est coché, la carte se retire; elle ne revient que si les chutes persistent 7 jours plus tard.</p>';
+return h+ES}
 /* Coûts (Lot B) : le coût d'une photo est le coût cumulé du jour à ce
    moment-là, donc la dépense d'un jour = le max observé ce jour-là.
    Projection = solde / dépense moyenne par jour présent dans
    l'historique; null si l'historique ne permet pas de calculer. */
 function costTrends(){const ps=measuredPhotos(photos()).filter(p=>p.cost!=null&&isFinite(Number(p.cost)));if(ps.length<2)return null;const by={};ps.forEach(p=>{const k=String(p.measuredAt).slice(0,10);if(!(k in by)||Number(p.cost)>by[k])by[k]=Number(p.cost)});const ks=Object.keys(by).sort();if(!ks.length)return null;const total=ks.reduce((a,k)=>a+by[k],0),bal=Number((state.data||{}).balance),rate=total/ks.length,dl=total>0&&bal>0?bal/rate:null,end=dl!=null?parseDate(state.data.measuredAt):null;return{days:ks.map(k=>({k:k,cost:by[k]})),total:total,n:ks.length,rate:rate,daysLeft:dl,exhaust:end?end.getTime()+dl*864e5:null}}
 function viewSante(){const d=state.data,all=photos(),s=stats(all);const rate=d.cdr.total?d.cdr.answered/d.cdr.total*100:0;const R=80,len=Math.PI*R,frac=Math.min(1,Math.max(0,s.disp/100));
-let h="<h1>Santé de la ligne</h1><p class=\"sub\">Ce que les photos disent de ta ligne, sans en rajouter.</p>";
+let h="<h1>Santé de la ligne</h1><p class=\"sub\">Ce que les photos disent de ta ligne, sans en rajouter.</p>"+refreshNowHTML();
 h+='<section class="card"><svg class="gauge" viewBox="0 0 200 118" role="img" aria-label="Disponibilité '+pct(s.disp)+'"><defs><linearGradient id="gaugeG" x1="0" x2="1"><stop offset="0" stop-color="#3b82f6"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>'
 +'<path d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="#12294f" stroke-width="16" stroke-linecap="round"/>'
 +'<path d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="url(#gaugeG)" stroke-width="16" stroke-linecap="round" stroke-dasharray="'+(len*frac).toFixed(1)+" "+len.toFixed(1)+'"/>'
@@ -769,6 +868,7 @@ const u=uptime(),D="—";h+=''+SC+'Disponibilité</h2><div class="stats3">'+ST("
 const ct=costTrends();h+=''+SC+'Coûts et projection du solde</h2><div class="stats3">'+ST("Dépensé",ct?money4(ct.total):D)+ST("Par jour",ct?money4(ct.rate):D)+ST("Jours de solde",ct&&ct.daysLeft!=null?nf.format(Math.round(ct.daysLeft)):D)+'</div><p '+M13+';margin:.7rem 0 0">'+(ct?ct.days.map(x=>esc(x.k.slice(5))+" : "+money4(x.cost)).join(" · ")+"<br>Sur "+ct.n+" jour(s) d'historique"+(ct.daysLeft!=null?" · Épuisement estimé : "+esc(dayLabel(new Date(ct.exhaust)))+" (estimation, hors frais mensuels).":" · Aucune dépense mesurée : pas de projection."):"Historique insuffisant pour calculer les coûts.")+"</p></section>";
 h+=healthQcHTML();
 h+=localUptimeHTML();
+const d7=drops7d();h+=dropLogHTML(d7);h+=acrobitsGuideHTML(d7);
 const expl=[["Enregistré = ta ligne est branchée","Quand le compte SIP est enregistré, ton application peut recevoir et passer des appels. Le renouvellement se refait tout seul, photo après photo."],["Répondus = les appels qui ont abouti","Le taux répondu compare les répondus au total du jour. Les échoués incluent souvent des numéros testés ou injoignables — pas forcément un problème de ligne."],["2FA rejeté ≠ ligne brisée","Un service comme Credit Karma peut refuser un numéro détecté comme VoIP : ça parle de sa vérification, pas de ta ligne — appels et SMS fonctionnent."]];
 h+=expl.map(e=>''+SC+''+e[0]+'</h2><p class="muted" style="line-height:1.55;font-size:14px;margin:0">'+e[1]+"</p></section>").join("");
 h+='<h2 style="margin:.4rem 0 .8rem">Par numéro</h2>'+(d.dids.length?d.dids.map(numberCard).join(""):'<section class="card"><p class="muted" style="margin:0;font-size:14px">Aucun numéro dans la dernière photo.</p>'+ES+'');
@@ -904,6 +1004,11 @@ const atb=e.target.closest("[data-atab]");if(atb){state.aTab=atb.dataset.atab;ls
 const akk=e.target.closest("[data-act-kind]");if(akk){state.actF.kind=akk.dataset.actKind;lsSet(LS_ACTF,JSON.stringify(state.actF));render();return}
 if(e.target.closest("[data-act-retry]")){state.actE="";reloadActivity();return}
 const ah=e.target.closest("[data-act-hist]");if(ah){state.cF={q:ah.dataset.actHist,direction:"all",status:"all",period:"30d"};state.cP=1;state.cD=null;state.aTab="appels";lsSet(LS_ATAB,state.aTab);lsSet(LS_CALLSF,JSON.stringify({f:state.cF,s:state.cS}));reloadCalls();render();return}
+const cnum=e.target.closest("[data-call-num]");if(cnum){const dg=cnum.dataset.callNum;if(window.GWPhone&&window.GWPhone.prefill)window.GWPhone.prefill(dg);navigate("#/telephone");ensurePhone().then(()=>{if(window.GWPhone&&window.GWPhone.prefill)window.GWPhone.prefill(dg)}).catch(()=>{});return}/*phone-hook*/
+const tnum=e.target.closest("[data-text-num]");if(tnum){const dg=tnum.dataset.textNum;navigate("#/admin/voipms");ensureAdmin().then(()=>{if(window.GWAdmin&&window.GWAdmin.prefillSmsDst)window.GWAdmin.prefillSmsDst(dg)}).catch(()=>{});return}
+if(e.target.closest("[data-refresh-now]")){refreshNow();return}
+const mw=e.target.closest("[data-missed-window]");if(mw){state.actWin={from:Number(mw.dataset.from)||0,to:mw.dataset.to?Number(mw.dataset.to):null};state.aTab="activite";lsSet(LS_ATAB,state.aTab);if(state.view!=="appels")navigate("#/appels");else render();return}
+if(e.target.closest("[data-act-win-clear]")){state.actWin=null;render();return}
 if(e.target.closest("[data-hqc-retry]")){state.hqcE="";loadHealthQc();return}
 const avx=e.target.closest("[data-aview-x]");if(avx){state.views.splice(Number(avx.dataset.aviewX),1);lsSet(LS_VIEWS,JSON.stringify(state.views));render();return}
 const av=e.target.closest("[data-aview]");if(av){const vw=state.views[Number(av.dataset.aview)];if(vw){state.actF=Object.assign({kind:"all"},vw.f);lsSet(LS_ACTF,JSON.stringify(state.actF));render()}return}
@@ -924,6 +1029,7 @@ const md=e.target.closest("[data-mode]");if(md){state.mode=md.dataset.mode;lsSet
 document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.id==="pin-unlock"){if(window.GWAdmin)window.GWAdmin.handlePin("pin-unlock");else ensureAdmin().then(()=>{if(window.GWAdmin)window.GWAdmin.handlePin("pin-unlock")}).catch(()=>{})}});
 document.addEventListener("input",e=>{if(e.target.id==="num-q"){state.numQ=e.target.value;render()}else if(e.target.id==="call-q"){state.adminFilter.q=e.target.value;state.selectedCall=null;render()}});
 document.addEventListener("change",e=>{const id=e.target.id;
+if(e.target.dataset&&e.target.dataset.guideCheck){const g=guideState();g.checks[e.target.dataset.guideCheck]=!!e.target.checked;if(guideDone(g)&&!g.doneAt)g.doneAt=new Date().toISOString();if(!guideDone(g))g.doneAt=null;lsSet(LS_GUIDE,JSON.stringify(g));render();return}
 if(id.indexOf("calls-")==0&&id!="calls-q"){const b=appEl.querySelector("[data-calls-apply]");if(b)b.click();return}
 if(id==="call-status"){state.adminFilter.status=e.target.value;state.selectedCall=null;render()}
 else if(id==="call-direction"){state.adminFilter.direction=e.target.value;state.selectedCall=null;render()}

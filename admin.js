@@ -7,6 +7,15 @@
    principal (state, esc, render, helpers…), toujours chargés
    avant lui. Aucun secret ici : l'authentification reste
    entièrement côté serveur (api/admin.py). */
+/* Destinataire SMS pré-rempli (boutons « Texter » des listes
+   d'appels du cœur) : gardé en mémoire du module, appliqué au
+   champ « À » du composeur quand la section VoIP.ms se rend, ou
+   tout de suite si le champ est déjà à l'écran. Aucun envoi
+   n'est déclenché : écrire et envoyer restent les gestes de
+   Jean-Martin, dans la session admin. */
+let smsPrefillDst="";
+function prefillSmsDst(num){smsPrefillDst=String(num==null?"":num).replace(/\D/g,"");try{const el=typeof document!=="undefined"?document.getElementById("voipms-sms-dst"):null;if(el)el.value=smsPrefillDst}catch(e){}return smsPrefillDst}
+
 function adminSubnav(){
   const chip=([id,label])=>'<a class="adminchip'+(state.adminSection===id?" active":"")+'" href="#/admin/'+id+'"'+(state.adminSection===id?' aria-current="page"':"")+">"+label+"</a>";
   return '<div class="adminnav" role="navigation" aria-label="Sections admin">'+ADMIN_SECTIONS.map(chip).join("")+"</div>";
@@ -211,7 +220,7 @@ function voipmsSection(){
     h+=''+ES+''+SEC+'Envoyer un SMS</h2>'
     +''+LF+'voipms-sms-from">De (DID)</label><select '+FD+'voipms-sms-from">'
     +dids.map(x=>'<option value="'+esc(x.did||"")+'">'+esc(maskNum(x.did||""))+'</option>').join("")+'</select>'
-    +''+LF+'voipms-sms-dst">À (10 chiffres)</label><input '+FD+'voipms-sms-dst" inputmode="tel" autocomplete="off" placeholder="5145551234">'
+    +''+LF+'voipms-sms-dst">À (10 chiffres)</label><input '+FD+'voipms-sms-dst" inputmode="tel" autocomplete="off" placeholder="5145551234" value="'+esc(smsPrefillDst)+'">'
     +''+LF+'voipms-sms-msg">Message (320 max)</label><textarea '+FD+'voipms-sms-msg" maxlength="320" rows="3"></textarea>'
     +VB("send",v)+'Envoyer le SMS</button>';
     h+=''+ES+''+SEC+'Historique SMS</h2>'
@@ -577,4 +586,4 @@ else if(act==="reset"){clearAdminSettings();state.adminMsg="Réglages réinitial
 else if(act==="wipe"){if(typeof confirm!=="undefined"&&!confirm("Supprimer notes, journal, photos, NIP et réglages de ce navigateur ?"))return;[LS_NOTES,LS_AUDIT,LS_PHOTOS].forEach(lsDel);state.notes={};state.audit=[];state.localPhotos=[];clearAdminSettings(true);state.pinUnlocked=false;state.adminMsg="Données locales supprimées.";render()}
 }
 
-window.GWAdmin={viewAdmin:viewAdminImpl,scrollAdminChip:scrollAdminChip,maybeAutoIpStatus:maybeAutoIpStatus,handle:handleAdminAction,handlePin:handlePin,smsViewFilters:smsViewFilters,applySmsView:applySmsView};
+window.GWAdmin={viewAdmin:viewAdminImpl,scrollAdminChip:scrollAdminChip,maybeAutoIpStatus:maybeAutoIpStatus,handle:handleAdminAction,handlePin:handlePin,smsViewFilters:smsViewFilters,applySmsView:applySmsView,prefillSmsDst:prefillSmsDst};

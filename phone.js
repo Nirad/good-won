@@ -568,6 +568,22 @@ const phoneAdapters = { "siperb-native": createSiperbNativeAdapter, siperb: crea
 let phoneCurrent = null; /* {adapter, config} */
 let phoneLine = { state: "idle", did: "", reason: "" };
 let phoneSession = null; /* {id, state, number, name, startedAt, durationSeconds, reason} */
+let phonePrefill = ""; /* numéro pré-composé (boutons « Appeler » des listes) */
+
+/* Pré-composition depuis l'extérieur (GWPhone.prefill) : le cœur
+   appelle ça quand Jean-Martin touche « Appeler » sur une ligne
+   d'appel. On garde le numéro en mémoire du module; le panneau
+   l'affiche dans le champ quand il se rend, et si le champ est
+   déjà à l'écran on le remplit tout de suite. Aucun appel n'est
+   déclenché : composer reste le geste de Jean-Martin. */
+function phonePrefillNumber(num) {
+  phonePrefill = String(num == null ? "" : num).replace(/[^\d+*#]/g, "");
+  try {
+    const input = typeof document !== "undefined" ? document.getElementById("phone-number") : null;
+    if (input) input.value = phonePrefill;
+  } catch (e) {}
+  return phonePrefill;
+}
 
 function phoneWire(adapter) {
   /* Un adaptateur dont l'appel sortant est asynchrone (SDK
@@ -721,7 +737,7 @@ function phoneNativeHTML(adapter, st) {
     else if (s.state === "ended") h += '<p class="muted" style="font-size:14px;margin:.7rem 0 0">Terminé — ' + esc(s.reason || "raccroché") + (s.durationSeconds != null ? " · " + esc(s.durationSeconds) + " s" : "") + '</p>';
     else if (s.state === "failed") h += '<p class="muted" style="font-size:14px;margin:.7rem 0 0">Échec de l\'appel — ' + esc(s.reason || "") + '</p>';
   }
-  h += '<div class="frow" style="margin-top:.9rem"><input class="field" id="phone-number" type="tel" placeholder="Numéro à appeler" aria-label="Numéro à appeler"><button class="btn" data-phone="call">Appeler</button></div>';
+  h += '<div class="frow" style="margin-top:.9rem"><input class="field" id="phone-number" type="tel" placeholder="Numéro à appeler" aria-label="Numéro à appeler" value="' + esc(phoneSession && phoneSession.number ? phoneSession.number : phonePrefill) + '"><button class="btn" data-phone="call">Appeler</button></div>';
   if (phoneLine.state !== "ready") h += '<p style="margin:.7rem 0 0"><button class="btn secondary" data-phone="register">Se connecter</button></p>';
   return h;
 }
@@ -794,7 +810,7 @@ function phoneSiperbNativeHTML(adapter, st) {
     else if (s.state === "ended") h += '<p class="muted" style="font-size:14px;margin:.7rem 0 0">Terminé — ' + esc(s.reason || "raccroché") + (s.durationSeconds != null ? " · " + phoneFmtDuration(s.durationSeconds) : "") + "</p>";
     else if (s.state === "failed") h += '<p class="muted" style="font-size:14px;margin:.7rem 0 0">Échec de l\'appel — ' + esc(s.reason || "") + "</p>";
   }
-  h += '<div class="frow" style="margin-top:.9rem"><input class="field" id="phone-number" type="tel" placeholder="Numéro à appeler" aria-label="Numéro à appeler" value="' + (s && s.state !== "connected" ? esc(s.number || "") : "") + '"><button class="btn" data-phone="call">Appeler</button><button class="btn secondary" data-phone="bksp" aria-label="Effacer un chiffre">⌫</button></div>';
+  h += '<div class="frow" style="margin-top:.9rem"><input class="field" id="phone-number" type="tel" placeholder="Numéro à appeler" aria-label="Numéro à appeler" value="' + (s && s.state !== "connected" ? esc(s.number || "") : esc(phonePrefill)) + '"><button class="btn" data-phone="call">Appeler</button><button class="btn secondary" data-phone="bksp" aria-label="Effacer un chiffre">⌫</button></div>';
   h += phoneDialpadHTML();
   if (phoneLine.state !== "ready")
     h += '<p style="margin:.8rem 0 0"><button class="btn secondary" data-phone="register">Se connecter</button></p>';
@@ -859,6 +875,7 @@ async function handlePhoneAction(act, el) {
   if (act === "unregister") { await adapter.unregister().catch(() => {}); phoneRerender(); return; }
   if (act === "call") {
     const num = phoneFieldVal("phone-number").trim();
+    phonePrefill = ""; /* consommé : le prochain rendu ne réimpose pas le numéro */
     /* Le clic est un vrai geste : c'est le moment de réveiller
        l'audio (politique autoplay) AVANT que l'appel parte. */
     phoneResumeAudioContexts();
@@ -919,4 +936,4 @@ async function handlePhoneAction(act, el) {
   if (act === "reset-settings") { phoneClearSettings(); phoneResetAdapter(); phoneRerender(); return; }
 }
 
-window.GWPhone={viewPhone:viewPhoneImpl,handle:handlePhoneAction,init:phoneInit,registerAdapter:phoneRegisterAdapter,adapter:phoneAdapter,settings:phoneSettings,clearSettings:phoneClearSettings,lineState:()=>phoneLine,sessionState:()=>phoneSession,liveState:()=>phoneLiveState,refreshLiveState:phoneFetchLiveState,nativePhase:()=>phoneNativePhase,timingLog:()=>phoneTiming.slice(),SIPERB_PHONE_URL:SIPERB_PHONE_URL};
+window.GWPhone={viewPhone:viewPhoneImpl,handle:handlePhoneAction,prefill:phonePrefillNumber,init:phoneInit,registerAdapter:phoneRegisterAdapter,adapter:phoneAdapter,settings:phoneSettings,clearSettings:phoneClearSettings,lineState:()=>phoneLine,sessionState:()=>phoneSession,liveState:()=>phoneLiveState,refreshLiveState:phoneFetchLiveState,nativePhase:()=>phoneNativePhase,timingLog:()=>phoneTiming.slice(),SIPERB_PHONE_URL:SIPERB_PHONE_URL};
