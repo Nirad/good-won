@@ -39,8 +39,30 @@ cost ~2.5 KB).
 
 Usage: deploy_vercel.py [--dry-run]
   --dry-run prints file/payload sizes and exits without deploying.
+
+Channel selection (automatic, in main): if the single-argument inline
+payload fits under MAX_PAYLOAD, the historical inline create_deployment
+is used. Otherwise the deployment goes through the files channel,
+which deploys EXACTLY the same file list with the same contents as
+the inline channel (same vercel.json, same api/admin.py at the same
+path): each sent file that fits one CLI argument is uploaded
+separately with upload_file (base64 body + SHA1 digest), then
+create_deployment references the uploads by {file, sha, size}. A file
+too big for one upload argument (currently index.html: ~106 KB, i.e.
+~141 KB base64) is instead inlined in the create_deployment call as
+{file, data, encoding}, byte-identical to its inline-channel entry;
+the create_deployment argument then carries only that one file plus
+small references. If even that argument would exceed MAX_ARG, the
+deployment is refused rather than restructured. An earlier version
+of this channel split index.html into a skeleton + app.css + app.js;
+that changed the deployed file structure and degraded production
+(the api/admin.py function was no longer routed and its source was
+served statically), so the split is removed and test_deploy_parity.py
+guards the parity. Repo sources are never modified by either channel.
 """
 import ast
+import base64
+import hashlib
 import io
 import json
 import pathlib
@@ -52,7 +74,30 @@ import tempfile
 import tokenize
 
 ROOT = pathlib.Path(__file__).resolve().parent
-FILES = ["index.html", "admin.js", "data.json", "vercel.json", "api/admin.py"]
+
+
+def _manifest_files():
+    """Liste FILES lue du manifeste de déploiement (source de vérité
+    unique partagée avec les autres canaux, voir DEPLOIEMENT.md) :
+    les fichiers marqués du canal « script », dans l'ordre du
+    manifeste. Repli sur la liste historique si le manifeste est
+    absent ou illisible, pour ne jamais casser le canal de secours."""
+    try:
+        manifest = json.loads((ROOT / "deploy-manifest.json").read_text())
+        files = [
+            entry["path"]
+            for entry in manifest["files"]
+            if "script" in entry["channels"]
+        ]
+        if files:
+            return files
+    except Exception:
+        pass
+    return ["index.html", "admin.js", "data.json", "vercel.json",
+            "api/admin.py"]
+
+
+FILES = _manifest_files()
 # Target from the task; a payload between WARN and MAX still fits the
 # ~128 KiB single-argument limit, so warn but deploy. At/above MAX the
 # exec would fail with "Argument list too long", so refuse up front.
@@ -669,6 +714,160 @@ def old_payload_bytes(files):
     return len(json.dumps(payload).encode())
 
 
+TEAM_ID = "team_bJXHsjgBiGyOrvd3SRlzzx5p"
+# One CLI argument must stay under the kernel's ~128 KiB cap; keep a
+# small margin for the JSON wrapper around the base64 body.
+MAX_ARG = 130_000
+
+
+def _json_arg_size(obj):
+    return len(
+        json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode()
+    )
+
+
+def _upload_args(data):
+    """upload_file arguments for one file's raw bytes."""
+    return {
+        "teamId": TEAM_ID,
+        "contentLength": len(data),
+        "xVercelDigest": hashlib.sha1(data).hexdigest(),
+        "requestBody": base64.b64encode(data).decode(),
+    }
+
+
+def plan_files_channel(files):
+    """Plan a files-channel deployment with inline-channel structure.
+
+    Returns (uploads, payload): uploads is [(relpath, text)] to send
+    through upload_file; payload is the create_deployment argument,
+    whose requestBody mirrors build_payload() — same name, target,
+    projectSettings, and the same files in the same order, each entry
+    either a {file, sha, size} reference to an upload or, for a file
+    too big for one upload argument, an inline {file, data, encoding}
+    entry identical to the inline channel's. Returns None when the
+    create_deployment argument itself would exceed MAX_ARG: the
+    deployment is then impossible without changing the file
+    structure, so the caller must refuse rather than improvise a
+    different structure (that is what degraded production).
+    """
+    uploads = []
+    entries = []
+    for rel, _raw, sent in files:
+        data = sent.encode()
+        args = _upload_args(data)
+        if _json_arg_size(args) < MAX_ARG:
+            uploads.append((rel, sent))
+            entries.append({
+                "file": rel,
+                "sha": args["xVercelDigest"],
+                "size": len(data),
+            })
+        else:
+            entries.append(
+                {"file": rel, "data": sent, "encoding": "utf-8"}
+            )
+    payload = {
+        "teamId": TEAM_ID,
+        "requestBody": {
+            "name": "good-one-live",
+            "target": "production",
+            "files": entries,
+            "projectSettings": {"framework": None},
+        },
+    }
+    if _json_arg_size(payload) >= MAX_ARG:
+        return None
+    return uploads, payload
+
+
+def resolve_channel_files(uploads, payload):
+    """Effective [(relpath, text)] a files-channel plan deploys.
+
+    Resolves {file, sha, size} references against the planned uploads
+    and passes inline entries through, in payload order. Raises
+    ValueError if a reference does not match its upload exactly.
+    """
+    by_sha = {}
+    for rel, text in uploads:
+        data = text.encode()
+        by_sha[hashlib.sha1(data).hexdigest()] = (rel, text, len(data))
+    out = []
+    for entry in payload["requestBody"]["files"]:
+        if "data" in entry:
+            out.append((entry["file"], entry["data"]))
+            continue
+        rel, text, size = by_sha[entry["sha"]]
+        if rel != entry["file"] or size != entry["size"]:
+            raise ValueError(f"upload reference mismatch for {rel}")
+        out.append((rel, text))
+    return out
+
+
+def _call_tool(name, args):
+    arg = json.dumps(args, separators=(",", ":"), ensure_ascii=False)
+    if len(arg.encode()) >= MAX_ARG:
+        raise ValueError(
+            f"{name}: argument of {len(arg.encode())} bytes would "
+            "exceed the CLI single-argument limit"
+        )
+    r = subprocess.run(
+        ["/opt/hatch/bin/vercel", "call-tool", "--name", name,
+         "--arguments-json", arg],
+        capture_output=True, text=True, timeout=180,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(
+            f"{name} failed (rc={r.returncode}): "
+            f"{(r.stdout or '')[-400:]} {(r.stderr or '')[-200:]}"
+        )
+    try:
+        resp = json.loads(r.stdout)
+    except ValueError:
+        return r.stdout
+    if isinstance(resp, dict) and resp.get("isError"):
+        raise RuntimeError(f"{name} returned an error: {r.stdout[-600:]}")
+    return r.stdout
+
+
+def deploy_files_channel(files):
+    """Upload each sent file, then create the deployment by reference.
+
+    The deployment carries exactly the inline channel's file list and
+    contents (see plan_files_channel); only the transport differs.
+    """
+    plan = plan_files_channel(files)
+    if plan is None:
+        print(
+            "files channel aborted: the create_deployment argument "
+            "would exceed the CLI limit even with the other files "
+            "uploaded; refusing to change the deployment structure",
+            file=sys.stderr,
+        )
+        return 2
+    uploads, payload = plan
+    for rel, text in uploads:
+        data = text.encode()
+        args = _upload_args(data)
+        print(
+            f"upload {rel}: {len(data)} bytes, "
+            f"sha1 {args['xVercelDigest'][:12]}…, "
+            f"argument {_json_arg_size(args)} bytes",
+            file=sys.stderr,
+        )
+        _call_tool("upload_file", args)
+    for entry in payload["requestBody"]["files"]:
+        if "data" in entry:
+            print(
+                f"inline in create_deployment (too big for one "
+                f"upload argument): {entry['file']}",
+                file=sys.stderr,
+            )
+    out = _call_tool("create_deployment", payload)
+    print(out[-1500:])
+    return 0
+
+
 def main(argv):
     files = build_files()
     payload = build_payload(files)
@@ -684,16 +883,49 @@ def main(argv):
         f"(target <{WARN_PAYLOAD}, hard max {MAX_PAYLOAD})",
         file=sys.stderr,
     )
+    if size >= MAX_PAYLOAD:
+        print(
+            "inline payload too big for one CLI argument: using "
+            "the files channel (upload_file + deployment by refs)",
+            file=sys.stderr,
+        )
+        if "--dry-run" in argv:
+            plan = plan_files_channel(files)
+            if plan is None:
+                print(
+                    "dry-run: files channel unavailable "
+                    "(create_deployment argument would exceed the "
+                    "CLI limit)", file=sys.stderr,
+                )
+                return 2
+            uploads, payload = plan
+            for rel, text in uploads:
+                data = text.encode()
+                print(
+                    f"dry-run upload {rel}: {len(data)} bytes, "
+                    f"argument {_json_arg_size(_upload_args(data))} "
+                    "bytes",
+                    file=sys.stderr,
+                )
+            for entry in payload["requestBody"]["files"]:
+                if "data" in entry:
+                    print(
+                        f"dry-run inline {entry['file']}: "
+                        f"{len(entry['data'].encode())} bytes in "
+                        "create_deployment",
+                        file=sys.stderr,
+                    )
+            print(
+                "dry-run create_deployment argument: "
+                f"{_json_arg_size(payload)} bytes",
+                file=sys.stderr,
+            )
+            print("dry-run: not deploying", file=sys.stderr)
+            return 0
+        return deploy_files_channel(files)
     if "--dry-run" in argv:
         print("dry-run: not deploying", file=sys.stderr)
         return 0
-    if size >= MAX_PAYLOAD:
-        print(
-            "refusing to deploy: payload would exceed the CLI "
-            "argument limit",
-            file=sys.stderr,
-        )
-        return 2
     if size >= WARN_PAYLOAD:
         print(
             "warning: payload above target but below the CLI limit",

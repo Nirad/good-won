@@ -1,0 +1,110 @@
+{
+ "channels": {
+  "pages": "GitHub Pages (branche gh-pages, repli) : le cron de synchro ne pousse QUE index.html, admin.js et data.json. Tout nouveau fichier marqué « pages » exige une mise à jour du cron (à demander à Jean-Martin).",
+  "script": "deploy_vercel.py (canal manuel via le connecteur Vercel, en secours) : ne déploie que les fichiers marqués « script », dans l'ordre du manifeste. Sa liste FILES est lue d'ici.",
+  "vercel": "Déploiement Git Vercel : un push sur la branche main déploie tout le repo (projet good-one-live). Les fichiers api/*.py deviennent des fonctions, le reste est servi en statique."
+ },
+ "description": "Good won — manifeste unique des fichiers déployables. Source de vérité pour les trois canaux de déploiement (voir DEPLOIEMENT.md). Tout fichier servi qui n'est pas listé ici fait échouer test_deploy_parity.py.",
+ "files": [
+  {
+   "channels": [
+    "vercel",
+    "script",
+    "pages"
+   ],
+   "path": "index.html",
+   "role": "frontend (page unique, un seul bloc <script> inline)"
+  },
+  {
+   "channels": [
+    "vercel",
+    "script",
+    "pages"
+   ],
+   "path": "admin.js",
+   "role": "module Admin, chargé à la demande par index.html"
+  },
+  {
+   "channels": [
+    "vercel",
+    "script",
+    "pages"
+   ],
+   "path": "data.json",
+   "role": "données (photo VoIP.ms); sur Pages, poussé par le cron seulement si le contenu utile change"
+  },
+  {
+   "channels": [
+    "vercel",
+    "script"
+   ],
+   "path": "vercel.json",
+   "role": "configuration Vercel (headers, rewrites /api/snapshot et icônes)"
+  },
+  {
+   "channels": [
+    "vercel",
+    "script"
+   ],
+   "path": "api/admin.py",
+   "role": "fonction Vercel : snapshot public + admin authentifiée"
+  },
+  {
+   "channels": [
+    "vercel"
+   ],
+   "path": "api/data.py",
+   "role": "fonction Vercel : variante serveur des données (snapshot via autorun)"
+  },
+  {
+   "path": "api/autorun.py",
+   "channels": [
+    "vercel"
+   ],
+   "role": "fonction Vercel : variante serveur du polling VoIP.ms. Présente au repo mais pas encore poussée sur main (le canal Git la déploiera dès qu'elle y arrive)"
+  },
+  {
+   "channels": [
+    "vercel"
+   ],
+   "path": "api/icon.py",
+   "role": "fonction Vercel : sert les octets PNG des icônes PWA (vercel.json réécrit /icon-*.png vers /api/icon)"
+  },
+  {
+   "channels": [
+    "vercel"
+   ],
+   "path": "sw.js",
+   "role": "service worker (coquille PWA, réseau d'abord). Écart connu : absent de gh-pages, le cron ne le synchronise pas."
+  },
+  {
+   "channels": [
+    "vercel"
+   ],
+   "path": "manifest.webmanifest",
+   "role": "manifeste PWA référencé par index.html. Écart connu : absent de gh-pages, le cron ne le synchronise pas."
+  },
+  {
+   "channels": [
+    "vercel"
+   ],
+   "path": "icon-192.png",
+   "role": "icône PWA 192. En production Vercel, les octets sont servis par api/icon.py via rewrite; le fichier PNG source vit au repo (binaire, non poussé par le connecteur GitHub)."
+  },
+  {
+   "channels": [
+    "vercel"
+   ],
+   "path": "icon-512.png",
+   "role": "icône PWA 512. Même remarque que icon-192.png."
+  },
+  {
+   "channels": [
+    "vercel"
+   ],
+   "path": "icon-maskable-512.png",
+   "role": "icône PWA maskable 512. Même remarque que icon-192.png."
+  }
+ ],
+ "version": 1
+}
