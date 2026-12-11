@@ -218,6 +218,7 @@ select.field{appearance:none;-webkit-appearance:none;padding-right:2.4rem;backgr
 .stats3{display:grid;grid-template-columns:repeat(3,1fr);gap:.7rem}
 @media(max-width:420px){.stats3 .label{font-size:10.5px}.stats3 .v{font-size:16px}.stats3 .inner{padding:.65rem}}
 .importsteps{margin:.4rem 0 0;padding-left:1.2rem;color:var(--muted);font-size:13.5px;line-height:1.65}
+.stat{min-width:0}.stat .label{overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -266,6 +267,7 @@ const pct=v=>nf.format(v)+" %";
 const parseDate=s=>{if(!s)return null;const d=new Date(String(s).replace(" ","T"));return isNaN(d)?null:d};
 const hm=d=>d?d.getHours()+" h "+String(d.getMinutes()).padStart(2,"0"):"—";
 const hms=d=>d?hm(d)+" min "+String(d.getSeconds()).padStart(2,"0")+" s":"—";
+const hmOf=s=>hm(parseDate(s)),hmsOf=s=>hms(parseDate(s));
 /* Plages publiques AWS us-east-1 (référence seulement) : source AWS ip-ranges.json publiée le 2026-12-11 — 1 130 plages regroupées en 525 par agrégation exacte (même couverture), encodées sans perte (delta base36 des adresses réseau triées + longueur de préfixe) pour tenir dans la limite d'argument du déploiement. Ce n'est PAS le contenu de la liste blanche VoIP.ms, que l'API ne peut pas relire. */
 const AWS_USE1="gxn9c.23,e8.24,d3xmo.24,e8.23,9hc.23,e8.24,16o.24,16o.23,1z4.24,5q8.24,74.24,uf4.24,lc.24,268.21,35s.23,188w.23,e8.24,1ds.24,74.24,ed.32,1.32,x.32,1.32,7s.27,fk.29,1bio.19,13klc.22,bp4w.17,1i2v4.12,4zsow.12,mh34.12,dkwsg.24,9hc.19,4nbwg.20,25wl4w.16,2t4w.16,3csu8.13,19iio.24,zk.24,1kw.24,1kw.24,fbj0g.23,3y8.22,zk.24,74.23,16o.23,1vf9c.23,5fy8.19,9hc.20,35s.20,35s.22,1kw.21,4qo.20,35s.19,6bk.19,6bk.20,35s.22,sg.24,e8.23,lc.24,zk.24,fhts.24,o3k.22,ajgg.24,rcao.21,b28.20,3y8.22,4qo.22,2kg.24,74.23,e8.22,2dc.22,1kw.24,sg.23,3y8.21,o3k.23,2rk.22,35s.20,br40.24,sg.24,3cw.24,lc.24,e8.24,1kw.24,1kw.23,1vk.25,3k.24,3cw.24,sg.24,1kw.24,1z4.24,lc.23,268.31,268.24,1ds.24,zk.24,lc.24,e8.24,74.24,1s0.24,zk.24,16o.24,74.29,2yo.24,1kw.23,1s0.24,lc.25,74.24,74.24,e8.24,16o.24,e8.29,8.30,4.31,dw.24,e8.23,4cg.24,lc.24,lc.24,16o.30,4.32,onb0.23,e8.24,lc.24,3cw.24,sg.24,3bbe.31,sfzq.19,6bk.20,35s.21,1kw.22,740.22,sg.19,6bk.18,1kjcw.16,4wzk0.16,18y68.22,cycjk.19,19ts.21,22ku8.17,23uo.18,94ow.21,1ekg.18,46ark.14,5m9s.13,xpmo.14,15o6io.14,85f5s.22,5cohs.20,228sg0.22,35s.24,8uyv4.12,jz6rk.12,18y68.12,2l91c.24,74.24,moe8.24,e8.24,e8.24,50qo.21,6bk.18,17nk.24,74.24,e8.24,mo74.22,1kw.22,36rk0.16,l2io.13,1dqy2o.24,sg.24,e8.23,e8.24,2tfy8.18,129mgw.11,3t5a8.24,lc.23,sg.24,16o.24,lc.24,zk.23,e8.24,aozy8.22,12k2kg.15,47pc.16,j8hz4.13,s3cw.14,xpmo.15,3if4.19,740.23,sg.22,g74.23,e8.22,9urk.15,mh34.15,2t4w.15,jny8.15,5m9s.15,47wg.24,e8.24,74.24,3y8.21,22o.25,hs.24,lc.24,1z4.23,1s0.24,74.23,sg.23,17s.29,rc.24,e8.24,1pc.29,w.29,dc.29,w.29,4g.27,8w.29,w.29,dc.29,w.29,4g.28,g.30,13k.24,4gg.30,r6.31,12.32,3b.32,hn.31,2i.30,1q.31,1e.31,1i.31,2.31,12.31,2.30,4.31,4.31,8.30,4.31,g.31,g.30,4.31,3s4.24,hkw.24,e8.24,zk.24,16o.24,zk.24,e8.22,dfk.24,b28.22,1kw.22,3yh.32,2.32,1.32,w.32,7v8.22,1s0.25,4jk.20,35s.21,1kw.28,sg.22,8w0.24,1ds.22,2rk.23,934.23,jr4.22,7b4.24,21c.28,xdww.22,1z4.23,16o.22,2dc.20,yxvk.24,74.25,3k.26,3k.26,74.26,11c.26,1s.26,25k74.13,mh34.15,ciz28.23,16o.24,c8w.24,1v5s.24,22xvk.13,b8jk.14,6bk0.17,re2o.18,18y68.14,b8jk.16,5m9s.14,5m9s.13,gutc.14,xpmo.15,2t4w.16,8feo.15,5m9s.14,i9ds.16,47pc.14,9tz4.16,47pc.15,2t4w.15,47pc.28,1kw.21,1kw.20,g74.24,134.26,3k.23,sg.22,sg.24,1v5s.24,16o.24,16o.22,1kw.22,2dc.23,sg.22,1jb4.15,2i2m80.24,obnk.21,2ahvk.24,sg.24,4pxc0.20,44jk.24,2etq8.24,e8.23,e8.23,b9c.24,bj3eo.24,ggrnk.18,qlmo.20,3ykn4.20,bkl9s.28,og.28,w.28,w.28,k0.28,w.28,1s.28,w.28,g.28,w.28,4w.29,o.29,o.27,40.28,1s.28,28.28,1c.28,evlyo.22,brcow.19,r1fk.20,4e0w.19,44tts.24,e8.24,o7h1c.18,sg00.18,y29s.18,pa8.18,23uo0.17,er7cw.22,5b1reo.22,sg.21,6bk.21,1kw.22,5j4.22,sg.22,sg.23,sg.21,1kw.22,5c0.24,45c.21,n2q68.12,9w2yo.23,4jk.24,740.24,sg.24,cg0.24,12bk.22,5gxs.24,74.23,zk.24,sg.24,2kg.22,xds.24,zk.24,sg.24,2ljwg.21,2dc0.23,16o.23,505q8.13,xpmo.12,182ha8.24,lc.24,74.24,e8.24,3yxog.32,3.32,8.32,1.32,3.32,1.30,4.32,3.32,1.30,4.31,l.32,1.31,2.32,3.32,1.31,4.32,3.32,1.29,8.32,ksdko.14,3yml1c.23,42yups.22,5j4.23,iyo.22,sg.23,sg.22,4qo.22,sg.23,sg.21,gzk.23,vev40.23,e8.22,sg.21,1z4.24,ryj28.24,2ge03k.24,2nw.30,1pg.29,w.29,68.29,1cw.23,e8.24,6bk.24,hg.31,i4.24,e8.24,lc.24,lc.24,1kw.24,2dc.24,74.24,lc.24,1ds.24,5c0.24,74.24,zk.24,c8w.24,74.24,zk.24,74.24,sg.24,e8.24,sg.23,e8.24,e8.23,1z4.23,y03k.24,1z4.24,64em8.24,35s.24,13vda8.20,6bk.19,6bk.19,6bk.20,fsw.20,35s.18,1p5gjk.18,pa8.18,dce8.19,9hc.20,35s.19,9hc.21,1kw.22,1ds.24,6br4.18,c8ydc.22,1lczr4.24,10hv5s.24,9hw5c.24,74.22,4cg.24,268.24,74.23,lc.24,bqwow.16,g7gn4.21,4qo.22,w0.25,74.25,29glmo.18,cn4.17,pa8.16,4n5kw.11,224f0g.24,4fda8.24,1jey9s.22,sg.23,e8.24,dd3wg.22,1cdiww.24,5tc00.18,akuf4.24,2yo.21,1kw.24,2zy0w.24,dudxc.19,6nsw0.23,xhq8.20,7tmv4.21,22x7uo.21,1kw.22,16o.23,m874.24,64g.22,35s.22,2dc.22,1r9q8.24,6io.21";
 function awsUse1List(){let prev=0;return AWS_USE1.split(",").map(tok=>{const p=tok.split(".");const a=prev+parseInt(p[0],36);prev=a;return((a>>>24)&255)+"."+((a>>>16)&255)+"."+((a>>>8)&255)+"."+(a&255)+"/"+p[1]})}
@@ -277,12 +279,18 @@ const city=d=>String(d.description||"").split(",")[0].trim();
 const dur=s=>{s=Math.max(0,Math.round(Number(s)||0));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")};
 function photoAgeSec(){if(!state.data)return null;const d=parseDate(state.data.measuredAt);return d?Math.floor((Date.now()-d)/1000):null}
 function ageText(){const sec=photoAgeSec();if(sec==null)return"";if(sec<0)return"photo heure à vérifier";if(sec<5)return"photo à l'instant";if(sec<60)return"photo il y a "+sec+" s";if(sec<3600)return"photo il y a "+Math.floor(sec/60)+" min "+String(sec%60).padStart(2,"0")+" s";if(sec<86400)return"photo il y a "+Math.floor(sec/3600)+" h "+String(Math.floor(sec%3600/60)).padStart(2,"0")+" min";return"photo il y a "+Math.floor(sec/86400)+" j"}
-function headerAgeText(){const sec=photoAgeSec();if(sec==null||sec<0)return"";return"· il y a "+Math.floor(sec/60)+" min"}
-function freshBadgeText(){const d=state.data;if(!d)return"";return"Photo mesurée à "+hms(parseDate(d.measuredAt))+" · "+ageText().replace(/^photo /,"âge ")+" · en direct via Vercel"}
+function headerAgeText(){const t=ageText();return t?"· "+t.replace(/^photo /,""):""}
+function freshBadgeText(){const d=state.data;if(!d)return"";const base="Photo mesurée à "+hmsOf(d.measuredAt)+" · "+ageText().replace(/^photo /,"âge ");if(state.error)return base+" · échec du rafraîchissement";return base+(photoStale()?" · photo ancienne":" · en direct via Vercel")}
 function freshBadgeHTML(){if(!state.data)return"";return'<span class="freshbadge'+(photoStale()?" stale":"")+'" id="fresh-badge"><span class="fdot"></span><span id="fresh-badge-text">'+esc(freshBadgeText())+"</span></span>"}
-function photoStale(){const sec=photoAgeSec();if(sec==null||sec<0)return true;const t=Number(state.thresholds&&state.thresholds.age);const maxMin=isFinite(t)&&t>0?t:10;return sec>maxMin*60}
-function headerStatus(){const d=state.data;if(!d)return state.error?"Injoignable":"Lecture…";if(!d||!d.account||!d.account.registered)return"Hors ligne";return photoStale()?"Photo ancienne":"En ligne"}
+/* Fraîcheur (Lot C) : le seuil d'âge sert à ne jamais afficher
+   « En ligne » sur une photo vieillissante. Défaut 5 min = deux
+   cycles de rafraîchissement (2 min) manqués + marge; réglable
+   dans Admin → Alertes (seuil « âge »). Un échec de fetch force
+   aussi « Photo ancienne », même si la photo est encore jeune. */
+function photoStale(){const sec=photoAgeSec();if(sec==null||sec<0)return true;const t=Number(state.thresholds&&state.thresholds.age);const maxMin=isFinite(t)&&t>0?t:5;return sec>maxMin*60}
+function headerStatus(){const d=state.data;if(!d)return state.error?"Injoignable":"Lecture…";if(!d.account||!d.account.registered)return"Hors ligne";if(state.error)return"Photo ancienne";return photoStale()?"Photo ancienne":"En ligne"}
 /* */
+const SS_PWD="goodone.adminPassword";
 const LS_MASK="goodone.mask",LS_REFRESH="goodone.refreshSec",LS_THRESH="goodone.thresholds",LS_NOTES="goodone.notes",LS_AUDIT="goodone.audit",LS_PIN="goodone.pinHash",LS_PHOTOS="goodone.photos",LS_SNAP="goodone.snapshotCache";
 const lsGet=k=>{try{return typeof localStorage!=="undefined"?localStorage.getItem(k):null}catch(e){return null}};
 const lsSet=(k,v)=>{try{if(typeof localStorage!=="undefined")localStorage.setItem(k,v)}catch(e){}if(typeof scheduleTableauPush==="function"&&(k===LS_MASK||k===LS_REFRESH||k===LS_THRESH||k===LS_NOTES||k===LS_AUDIT))scheduleTableauPush()};
@@ -292,7 +300,7 @@ const ssGet=k=>{try{return typeof sessionStorage!=="undefined"?sessionStorage.ge
 const ssSet=(k,v)=>{try{if(typeof sessionStorage!=="undefined")sessionStorage.setItem(k,v)}catch(e){}};
 const ssDel=k=>{try{if(typeof sessionStorage!=="undefined")sessionStorage.removeItem(k)}catch(e){}};
 let state={data:null,view:"apercu",period:"tout",chart:"solde",selected:null,loading:false,error:false,mask:lsGet(LS_MASK)==="1",refreshSec:[15,30,60,0].includes(Number(lsGet(LS_REFRESH)))?Number(lsGet(LS_REFRESH)):30,lastFetch:null,lastFetchMs:null,lastStatus:null,lastError:"",testResult:"",adminMsg:"",
-thresholds:Object.assign({balance:5,age:10,rate:20},lsJSON(LS_THRESH,{})),notes:lsJSON(LS_NOTES,{}),audit:lsJSON(LS_AUDIT,[]),
+thresholds:Object.assign({balance:5,age:5,rate:20},lsJSON(LS_THRESH,{})),notes:lsJSON(LS_NOTES,{}),audit:lsJSON(LS_AUDIT,[]),
 adminFilter:{q:"",status:"tout",direction:"tout"},cF:{q:"",direction:"all",status:"all",period:"today"},cP:1,cD:null,cL:false,cM:"",cE:"",selectedCall:null,compareA:0,compareB:null,imported:false,liveBackup:null,importMsg:"",importFileName:"",
 pinHash:lsGet(LS_PIN)||"",localPhotos:lsJSON(LS_PHOTOS,[]),pinUnlocked:false,pinMsg:"",storageEst:null,storageAsked:false,adminSection:"vue-ensemble",
 voipms:{status:null,cdr:null,msg:"",error:"",missing:[],busy:false,egressIp:"",smsHist:null,voicemails:null,vmMessages:null,recordings:null,transactions:null,directory:null,ipStatus:null,ipCheckedAt:0}};
@@ -345,7 +353,7 @@ state.cM="local";state.cL=false;render()}
 let callsLoadInFlight=false;
 function reloadCalls(){if(callsLoadInFlight)return;callsLoadInFlight=true;loadCalls().catch(()=>{}).then(()=>{callsLoadInFlight=false})}
 async function loadCalls(){
-let pwd="";try{pwd=ssGet("goodone.adminPassword")||""}catch(e){}
+let pwd="";try{pwd=ssGet(SS_PWD)||""}catch(e){}
 if(!pwd){state.cE="";applyLocalCalls();return}
 state.cL=true;state.cE="";render();
 const f=state.cF,now=new Date(),to=callsDayStr(now);let from=to;
@@ -412,7 +420,8 @@ function photos(){/* Archive: seuls les horodatages sont co */const ps=HISTORY_T
 function measuredPhotos(ps){return ps.filter(p=>!p.archive)}
 function archiveCount(ps){return ps.filter(p=>p.archive).length}
 function periodPhotos(){const ps=photos();if(state.period==="tout"||!ps.length)return ps;const latest=parseDate(ps[ps.length-1].measuredAt);const span=state.period==="1h"?3600e3:6*3600e3;return ps.filter(p=>latest-parseDate(p.measuredAt)<=span)}
-function stats(allPs){const ps=measuredPhotos(allPs);if(!ps.length)return{disp:0,min:0,max:0,delta:null,callDelta:null,total:0,rate:0,measured:0,reg:0};const bals=ps.map(p=>p.balance),last=ps[ps.length-1],first=ps[0];const multi=ps.length>1;const dayKey=p=>{const s=String(p.measuredAt||"");if(/^\d{4}-\d{2}-\d{2}/.test(s))return s.slice(0,10);const d=parseDate(p.measuredAt);return d?d.getFullYear()+"-"+d.getMonth()+"-"+d.getDate():""};const dayPs=ps.filter(p=>dayKey(p)===dayKey(last));const callDelta=dayPs.length>1?last.calls-dayPs[0].calls:null;return{disp:ps.filter(p=>p.registered).length/ps.length*100,min:Math.min(...bals),max:Math.max(...bals),delta:multi?last.balance-first.balance:null,callDelta:callDelta,total:last.calls,rate:last.calls?last.answered/last.calls*100:0,measured:ps.length,reg:ps.filter(p=>p.registered).length}}
+const dayKeyOf=p=>{const s=String(p.measuredAt||"");if(/^\d{4}-\d{2}-\d{2}/.test(s))return s.slice(0,10);const d=parseDate(p.measuredAt);return d?d.getFullYear()+"-"+d.getMonth()+"-"+d.getDate():""};
+function stats(allPs){const ps=measuredPhotos(allPs);if(!ps.length)return{disp:0,min:0,max:0,delta:null,callDelta:null,total:0,rate:0,measured:0,reg:0};const bals=ps.map(p=>p.balance),last=ps[ps.length-1],first=ps[0];const multi=ps.length>1;const dayPs=ps.filter(p=>dayKeyOf(p)===dayKeyOf(last));const callDelta=dayPs.length>1?last.calls-dayPs[0].calls:null;const byDay={};ps.forEach(p=>{if(p.calls==null)return;const k=dayKeyOf(p);if(!byDay[k]||p.calls>byDay[k][0])byDay[k]=[p.calls,p.answered||0]});let aggT=0,aggA=0;for(const k in byDay){aggT+=byDay[k][0];aggA+=byDay[k][1]}return{disp:ps.filter(p=>p.registered).length/ps.length*100,min:Math.min(...bals),max:Math.max(...bals),delta:multi?last.balance-first.balance:null,callDelta:callDelta,total:last.calls,rate:aggT?aggA/aggT*100:0,measured:ps.length,reg:ps.filter(p=>p.registered).length}}
 function segPeriod(){return '<div class="seg" role="group" aria-label="Période">'+[["1h","1 h"],["6h","6 h"],["tout","Tout"]].map(([v,l])=>'<button data-period="'+v+'" class="'+(state.period===v?"active":"")+'" aria-pressed='+(state.period===v)+'>'+l+'</button>').join("")+"</div>"}
 const ST=(l,v,s)=>'<div class="inner stat"><div class="label">'+l+'</div><div class="v">'+v+'</div>'+(s!=null?'<div class="d">'+s+"</div>":"")+"</div>";
 const SEC='<section class="card admin-section"><h2>',SC='<section class="card"><h2>',LF='<label class="flabel" for="',BB='<button class="btn" data-admin="',BBS='<button class="btn secondary"';
@@ -427,7 +436,7 @@ function statsBlock(ps){const s=stats(ps);const arch=archiveCount(ps);const sign
 +ST("Solde",s.measured?money(s.min)+" → "+money(s.max):"—","Delta "+(s.delta==null?"—":state.mask?"•••":sign(s.delta)+" $"))
 +ST("Appels",sign(s.callDelta),s.measured?s.total+" au dernier relevé mesuré":"aucun relevé mesuré")
 +ST("Taux répondu",pct(s.rate),"répondus / total")+"</div>"}
-function chartSVG(allPs,mode){const ps=measuredPhotos(allPs);if(!ps.length)return'<p '+M13+';margin:.6rem 0">Aucune valeur mesurée conservée pour cette période.</p>';const vals=ps.map(p=>mode==="solde"?p.balance:p.calls);const W=340,H=190,L=44,R=10,T=14,B=26;let min=Math.min(...vals),max=Math.max(...vals);if(min===max){min-=mode==="solde"?.5:5;max+=mode==="solde"?.5:5}const x=i=>ps.length<2?L+(W-L-R)/2:L+i*(W-L-R)/(ps.length-1);const y=v=>T+(max-v)/(max-min)*(H-T-B);const pts=vals.map((v,i)=>x(i).toFixed(1)+","+y(v).toFixed(1)).join(" ");const fmt=v=>mode==="solde"?(state.mask?"•••":nf.format(v)):String(Math.round(v));let g="";[0,.5,1].forEach(f=>{const yy=T+f*(H-T-B);g+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+yy+'" y2="'+yy+'" stroke="#1d3461" stroke-dasharray="3 4"/><text x="'+(L-5)+'" y="'+(yy+3)+'" text-anchor="end">'+fmt(max-f*(max-min))+"</text>"});const times=ps.length?[ps[0],ps[Math.floor((ps.length-1)/2)],ps[ps.length-1]]:[];const tx=[L,(L+W-R)/2,W-R];const anchors=["start","middle","end"];let tl=times.map((p,i)=>'<text x="'+tx[i]+'" y="'+(H-6)+'" text-anchor="'+anchors[i]+'">'+hm(parseDate(p.measuredAt))+"</text>").join("");const area=ps.length?'<polygon points="'+x(0)+","+(H-B)+" "+pts+" "+x(ps.length-1)+","+(H-B)+'" fill="url(#areaG)"/>':"";const dots=vals.map((v,i)=>'<circle cx="'+x(i)+'" cy="'+y(v)+'" r="'+(i===vals.length-1?4.5:2.2)+'" fill="'+(i===vals.length-1?"#2dd4bf":"#60a5fa")+'"/>').join("");
+function chartSVG(allPs,mode){const ps=measuredPhotos(allPs);if(!ps.length)return'<p '+M13+';margin:.6rem 0">Aucune valeur mesurée conservée pour cette période.</p>';const vals=ps.map(p=>mode==="solde"?p.balance:p.calls);const W=340,H=190,L=44,R=10,T=14,B=26;let min=Math.min(...vals),max=Math.max(...vals);if(min===max){min-=mode==="solde"?.5:5;max+=mode==="solde"?.5:5}const x=i=>ps.length<2?L+(W-L-R)/2:L+i*(W-L-R)/(ps.length-1);const y=v=>T+(max-v)/(max-min)*(H-T-B);const pts=vals.map((v,i)=>x(i).toFixed(1)+","+y(v).toFixed(1)).join(" ");const fmt=v=>mode==="solde"?(state.mask?"•••":nf.format(v)):String(Math.round(v));let g="";[0,.5,1].forEach(f=>{const yy=T+f*(H-T-B);g+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+yy+'" y2="'+yy+'" stroke="#1d3461" stroke-dasharray="3 4"/><text x="'+(L-5)+'" y="'+(yy+3)+'" text-anchor="end">'+fmt(max-f*(max-min))+"</text>"});const times=ps.length?[ps[0],ps[Math.floor((ps.length-1)/2)],ps[ps.length-1]]:[];const tx=[L,(L+W-R)/2,W-R];const anchors=["start","middle","end"];let tl=times.map((p,i)=>'<text x="'+tx[i]+'" y="'+(H-6)+'" text-anchor="'+anchors[i]+'">'+hmOf(p.measuredAt)+"</text>").join("");const area=ps.length?'<polygon points="'+x(0)+","+(H-B)+" "+pts+" "+x(ps.length-1)+","+(H-B)+'" fill="url(#areaG)"/>':"";const dots=vals.map((v,i)=>'<circle cx="'+x(i)+'" cy="'+y(v)+'" r="'+(i===vals.length-1?4.5:2.2)+'" fill="'+(i===vals.length-1?"#2dd4bf":"#60a5fa")+'"/>').join("");
 return '<svg class="chart" viewBox="0 0 340 190" role="img" aria-label="Graphique '+(mode==="solde"?"solde":"appels")+'"><defs><linearGradient id="areaG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b82f6" stop-opacity=".5"/><stop offset="1" stop-color="#3b82f6" stop-opacity=".02"/></linearGradient><linearGradient id="lineG" x1="0" x2="1"><stop offset="0" stop-color="#3b82f6"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>'+g+area+'<polyline points="'+pts+'" fill="none" stroke="url(#lineG)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>'+dots+tl+"</svg>"}
 function numberCard(d){const ok=state.data.account.registered&&d.smsEnabled;return '<button class="card numcard" data-number="'+esc(d.number)+'">'+AO+''+icon("hash")+'</span><span>'+NM+''+esc(maskNum(d.number))+'</span>'+MT+''+esc(city(d))+" · "+(d.smsEnabled?"SMS actif":"SMS inactif")+'</span></span><span class="chev">'+icon("chev")+"</span></button>"}
 function billingShort(s){const d=parseDate(s);return d?new Intl.DateTimeFormat("fr-CA",{day:"numeric",month:"short"}).format(d):"—"}
@@ -437,17 +446,17 @@ function viewApercu(){const d=state.data,a=d.account,ps=periodPhotos(),all=photo
 const flow=[["cloud","VoIP.ms","API"],["bot","Vercel","en direct"],["camera","Photo","snapshot"],["dashboard","Ici","ce tableau"]];
 let h='<section class="card"><div class="flow">'+flow.map((f,i)=>(i?'<span class="flowarrow">'+icon("arrow")+"</span>":"")+'<div class="flowstep"><div class="flowtile'+(i===3?" last":"")+'">'+icon(f[0])+"</div><b>"+f[1]+"</b><span>"+f[2]+"</span></div>").join("")+'</div><p class="flowtext">Données récupérées en direct via Vercel, sans redéploiement.</p>'+ES+'';
 h+='<section class="card"><div class="statehead"><div><div class="big"><span class="dot '+(a.registered?"on":"off")+'"></span>'+(a.registered?"Enregistré":"Non enregistré")+'</div><div class="muted" style="margin-top:.4rem;font-size:14px">'+esc(a.server)+" · POP "+esc(a.pop)+" · "+esc(a.protocol)+'</div><div '+M14+'">Compte '+esc(maskAcct(a.sipAccount))+" · "+esc(a.clientApp)+'</div></div></div>'
-+'<div class="spread" style="align-items:flex-end;margin-top:.6rem"><div><div class="timerline">'+icon("timer")+'<span>Prochain renouvellement</span></div><div class="countdown" id="countdown">—</div></div><div class="mono muted" style="font-size:13px;text-align:right">photo<br>'+esc(hms(parseDate(d.measuredAt)))+'</div></div><div class="progress"><i id="regbar" style="width:0%"></i></div>'+ES+'';
++'<div style="margin-top:.6rem"><div class="timerline">'+icon("timer")+'<span>Prochain renouvellement</span></div><div class="countdown" id="countdown">—</div></div><div class="progress"><i id="regbar" style="width:0%"></i></div><div class="muted" style="font-size:13px;margin-top:.55rem">Photo : '+esc(hmsOf(d.measuredAt))+'</div>'+freshBadgeHTML()+ES+'';
 h+='<section class="card">'+statsBlock(ps)+"</section>";
 h+='<div class="grid2"><section class="card"><div class="row muted">'+icon("wallet")+'<span class="label">Solde</span></div><div '+MF+'32px;font-weight:700;margin-top:.5rem">'+money(d.balance)+'</div><div '+M13+';margin-top:.3rem">Facturation '+esc(billingShort(nextBilling))+'</div><div class="muted" style="font-size:12.5px;line-height:1.5;margin-top:.45rem">'+esc(forecastText())+'</div>'+ES+''
 +'<button class="card" data-view="appels"><div class="label">Appels aujourd\'hui</div><div '+MF+'32px;font-weight:700;margin-top:.5rem">'+esc(d.cdr.total)+'</div><div '+M13+';margin-top:.3rem">'+esc(d.cdr.outbound)+(Number(d.cdr.outbound)===1?" sortant":" sortants")+'</div></button></div>';
-const mode=state.chart;const mps=measuredPhotos(ps);const dayKeyA=p=>{const s=String(p.measuredAt||"");if(/^\d{4}-\d{2}-\d{2}/.test(s))return s.slice(0,10);const d=parseDate(p.measuredAt);return d?d.getFullYear()+"-"+d.getMonth()+"-"+d.getDate():""};const dPs=(mode==="appels"&&mps.length)?mps.filter(p=>dayKeyA(p)===dayKeyA(mps[mps.length-1])):mps;const vals=dPs.map(p=>mode==="solde"?p.balance:p.calls);const delta=vals.length>1?vals[vals.length-1]-vals[0]:null;
+const mode=state.chart;const mps=measuredPhotos(ps);const dPs=(mode==="appels"&&mps.length)?mps.filter(p=>dayKeyOf(p)===dayKeyOf(mps[mps.length-1])):mps;const vals=dPs.map(p=>mode==="solde"?p.balance:p.calls);const delta=vals.length>1?vals[vals.length-1]-vals[0]:null;
 h+='<section class="card"><div class="spread" style="flex-wrap:wrap"><div><div class="label">Solde total</div><div '+MF+'28px;font-weight:700;margin-top:.3rem">'+money(d.balance)+'</div></div><div class="seg" role="group" aria-label="Série">'+[["solde","Solde"],["appels","Appels"]].map(([v,l])=>'<button data-chart="'+v+'" class="'+(mode===v?"active":"")+'" aria-pressed='+(mode===v)+'>'+l+"</button>").join("")+'</div></div>'
 +'<div '+M13+';margin:.5rem 0">Delta sur la période : '+(delta==null?"— (moins de deux photos mesurées)":(delta>0?"+":"")+(mode==="solde"?money(delta):nf.format(delta)))+"</div>"+chartSVG(ps,mode)
-+'<div '+M12+';margin-top:.4rem">1 point = 1 photo mesurée'+(mps.length?" · "+hm(parseDate(mps[0].measuredAt))+" → "+hm(parseDate(mps[mps.length-1].measuredAt)):"")+(archiveCount(ps)?" · horodatages d'archive exclus, valeurs non conservées":"")+"</div></section>";
++'<div '+M12+';margin-top:.4rem">1 point = 1 photo mesurée'+(mps.length?" · "+hmOf(mps[0].measuredAt)+" → "+hmOf(mps[mps.length-1].measuredAt):"")+(archiveCount(ps)?" · horodatages d'archive exclus, valeurs non conservées":"")+"</div></section>";
 const dispAll=stats(all).disp;const measuredAll=measuredPhotos(all).length;
 h+='<div class="grid2"><button class="card" data-view="sante"><div class="row muted">'+icon("heart")+'<span class="label">Santé</span></div><div '+MF+'20px;font-weight:700;margin-top:.5rem">'+pct(dispAll)+' en ligne</div><div '+M13+';margin-top:.3rem">sur '+measuredAll+' photo'+(measuredAll===1?"":"s")+' mesurée'+(measuredAll===1?"":"s")+'</div></button>'
-+'<button class="card" data-view="historique"><div class="row muted">'+icon("clock")+'<span class="label">Historique</span></div><div '+MF+'20px;font-weight:700;margin-top:.5rem">'+all.length+' horodatages</div><div '+M13+';margin-top:.3rem">depuis '+(all.length?hm(parseDate(all[0].measuredAt)):"—")+' · valeurs d\'archive non conservées</div></button></div>';
++'<button class="card" data-view="historique"><div class="row muted">'+icon("clock")+'<span class="label">Historique</span></div><div '+MF+'20px;font-weight:700;margin-top:.5rem">'+all.length+' horodatages</div><div '+M13+';margin-top:.3rem">depuis '+(all.length?hmOf(all[0].measuredAt):"—")+' · valeurs d\'archive non conservées</div></button></div>';
 h+='<div class="spread" style="margin:.4rem 0 .8rem"><h2 style="margin:0">Tes numéros · '+d.dids.length+'</h2><button class="linkbtn" data-view="numeros">Tout voir</button></div>'+(d.dids.length?d.dids.map(numberCard).join(""):'<section class="card"><p class="muted" style="margin:0;font-size:14px">Aucun numéro dans la dernière photo.</p>'+ES+'');
 return h}
 function statusPill(dis){const u=String(dis||"").toUpperCase();if(u.includes("ANSWER")&&!u.includes("NO"))return'<span class="pill ok">Répondu</span>';if(u.includes("NO ANSWER"))return'<span class="pill amber">Sans réponse</span>';if(u.includes("BUSY"))return'<span class="pill amber">Occupé</span>';if(u.includes("CANCEL"))return'<span class="pill gray">Annulé</span>';if(u.includes("FAIL"))return'<span class="pill rose">Échoué</span>';return'<span class="pill gray">'+esc(dis||"—")+"</span>"}
@@ -455,7 +464,7 @@ function statusPill(dis){const u=String(dis||"").toUpperCase();if(u.includes("AN
 function viewAppels(){const d=state.data,c=d.cdr,ps=periodPhotos(),all=photos();const s=stats(ps);
 let h="<h1>Appels</h1><p class=\"sub\">Le détail vient du CDR du jour, photo par photo. Rien n'est estimé.</p>";
 h+='<section class="card">'+statsBlock(ps)+"</section>";
-h+='<section class="card"><div class="label">Appels aujourd\'hui — dernière photo</div><div '+MF+'44px;font-weight:700;line-height:1.15">'+esc(c.total)+'</div><div '+M13+'">'+esc(hms(parseDate(d.measuredAt)))+" · "+esc(ageText())+" · delta "+(s.callDelta==null?"— (moins de deux photos mesurées)":(s.callDelta>0?"+":"")+s.callDelta+" sur la période")+"</div></section>";
+h+='<section class="card"><div class="label">Appels aujourd\'hui — dernière photo</div><div '+MF+'44px;font-weight:700;line-height:1.15">'+esc(c.total)+'</div><div '+M13+'">'+esc(hmsOf(d.measuredAt))+" · "+esc(ageText())+" · delta "+(s.callDelta==null?"— (moins de deux photos mesurées)":(s.callDelta>0?"+":"")+s.callDelta+" sur la période")+"</div></section>";
 const bar=(l,v,col)=>'<div class="bar-row"><div class="spread" style="font-size:14px"><span>'+l+'</span><b class="mono">'+esc(v)+'</b></div><div class="bar-track"><i style="width:'+(c.total?Math.min(100,v/c.total*100):0)+'%;background:'+col+'"></i></div></div>';
 h+=''+SC+'Détail du CDR</h2>'+bar("Répondus",c.answered,"var(--teal)")+bar("Sans réponse",c.noAnswer,"var(--amber)")+(c.busy?bar("Occupés",c.busy,"var(--amber)"):"")+bar("Échoués",c.failed,"var(--accent)")
 +'<div class="stats">'+ST("Taux répondu",pct(c.total?c.answered/c.total*100:0))
@@ -484,7 +493,7 @@ h+=srcP+'CDR serveur VoIP.ms · du '+esc(cd.from||"")+" au "+esc(cd.to||"")+(cd.
 h+=srcP+'Session admin inactive : journal local (dernière photo, aujourd\'hui seulement).'+(state.cE?" "+esc(state.cE):"")+"</p>";
 }
 h+='<p '+M13+';margin:.5rem 0 0">'+cd.total+" appel"+(cd.total===1?"":"s")+" — page "+cd.page+" de "+Math.max(cd.pages,1)+"</p>";
-h+=cd.items.length?cd.items.map(call=>{const inbound=callIsInbound(call);const other=inbound?maskNum(String(call.callerid||"").replace(/\D/g,"")):maskNum(call.destination);const when=(cd.from!==cd.to?dayLabel(parseDate(call.date))+" · ":"")+hm(parseDate(call.date));return '<div class="call"><span class="avatar '+(inbound?"in":"out")+'">'+icon(inbound?"downleft":"upright")+'</span><div style="min-width:0">'+NM+''+esc(other)+"</span> "+statusPill(call.disposition)+'<div class="meta">'+(inbound?"Entrant · de ":"Sortant · vers ")+esc(other)+" · "+esc(when)+" · "+dur(call.durationSeconds)+'</div><div class="desc">'+esc(call.description)+'</div></div><div class="right mono" style="font-weight:700">'+money4(call.total)+"</div></div>"}).join(""):'<p '+M14+';margin:.6rem 0">Aucun appel pour ces filtres.</p>';
+h+=cd.items.length?cd.items.map(call=>{const inbound=callIsInbound(call);const other=inbound?maskNum(String(call.callerid||"").replace(/\D/g,"")):maskNum(call.destination);const when=(cd.from!==cd.to?dayLabel(parseDate(call.date))+" · ":"")+hmOf(call.date);return '<div class="call"><span class="avatar '+(inbound?"in":"out")+'">'+icon(inbound?"downleft":"upright")+'</span><div style="min-width:0">'+NM+''+esc(other)+"</span> "+statusPill(call.disposition)+'<div class="meta">'+(inbound?"Entrant · de ":"Sortant · vers ")+esc(other)+" · "+esc(when)+" · "+dur(call.durationSeconds)+'</div><div class="desc">'+esc(call.description)+'</div></div><div class="right mono" style="font-weight:700">'+money4(call.total)+"</div></div>"}).join(""):'<p '+M14+';margin:.6rem 0">Aucun appel pour ces filtres.</p>';
 h+=''+FR+''+BBS+' data-calls-page="-1"'+(cd.page<=1||state.cL?" disabled":"")+">Précédent</button>"
 +''+BBS+' data-calls-page="1"'+(cd.page>=cd.pages||state.cL?" disabled":"")+">Suivant</button></div>"
 +''+BBS+' data-export-calls'+(cd.items.length?"":" disabled")+">Exporter les appels affichés (CSV)</button>"
@@ -492,8 +501,8 @@ h+=''+FR+''+BBS+' data-calls-page="-1"'+(cd.page<=1||state.cL?" disabled":"")+">
 }
 h+="</section>";
 const last16=measuredPhotos(all).slice(-16);const maxC=Math.max(...last16.map(p=>p.calls||0),1);
-h+=''+SC+'Appels par photo mesurée</h2><div '+M13+'">'+(last16.length?"Les "+last16.length+" dernières photos mesurées":"Aucune photo mesurée conservée")+(archiveCount(all)?" · horodatages d'archive exclus, valeurs non conservées":"")+'</div><div class="bars">'+last16.map(p=>'<i style="height:'+Math.max(4,(p.calls||0)/maxC*100)+'%" title="'+esc(hm(parseDate(p.measuredAt)))+" : "+(p.calls==null?"non conservés":p.calls)+'"></i>').join("")+"</div></section>";
-h+=''+SC+'Relevés par photo</h2>'+all.slice(-20).reverse().map(p=>'<div class="relrow"><span><span class="mono" style="font-weight:700">'+hm(parseDate(p.measuredAt))+'</span> <span class="muted">'+esc(dayLabel(parseDate(p.measuredAt)))+'</span></span><span class="muted">'+(p.archive?"archive — valeurs non conservées":(p.calls==null?"appels non conservés pour cette photo":p.calls+" appels · "+p.answered+" répondus")+(p.minutes!=null?" · "+nf.format(p.minutes)+" min · "+money4(p.cost):""))+"</span></div>").join("")+"</section>";
+h+=''+SC+'Appels par photo mesurée</h2><div '+M13+'">'+(last16.length?"Les "+last16.length+" dernières photos mesurées":"Aucune photo mesurée conservée")+(archiveCount(all)?" · horodatages d'archive exclus, valeurs non conservées":"")+'</div><div class="bars">'+last16.map(p=>'<i style="height:'+Math.max(4,(p.calls||0)/maxC*100)+'%" title="'+esc(hmOf(p.measuredAt))+" : "+(p.calls==null?"non conservés":p.calls)+'"></i>').join("")+"</div></section>";
+h+=''+SC+'Relevés par photo</h2>'+all.slice(-20).reverse().map(p=>'<div class="relrow"><span><span class="mono" style="font-weight:700">'+hmOf(p.measuredAt)+'</span> <span class="muted">'+esc(dayLabel(parseDate(p.measuredAt)))+'</span></span><span class="muted">'+(p.archive?"archive — valeurs non conservées":(p.calls==null?"appels non conservés pour cette photo":p.calls+" appels · "+p.answered+" répondus")+(p.minutes!=null?" · "+nf.format(p.minutes)+" min · "+money4(p.cost):""))+"</span></div>").join("")+"</section>";
 return h}
 function healthOf(d){return state.data.account.registered&&d.smsEnabled}
 /* --- Views — Numéros --- */
@@ -507,7 +516,7 @@ const pns=perNumberStats();
 h+=''+SC+'Stats par numéro</h2><p class="sub" style="margin-bottom:.4rem">Calculées sur les '+(d.recentCalls||[]).length+' appels du journal affiché, pas sur tout le CDR du jour.</p><div class="tablewrap"><table class="minitable"><thead><tr><th>Numéro</th><th>Appels</th><th>Répondus</th><th>Minutes</th><th>Coût</th></tr></thead><tbody>'
 +pns.map(r=>"<tr><td class=\"mono\">"+(r.number?esc(maskNum(r.number)):"Autre / non rattaché")+"</td><td>"+r.calls+"</td><td>"+r.answered+"</td><td>"+nf.format(r.minutes)+"</td><td>"+money4(r.cost)+"</td></tr>").join("")
 +"</tbody></table></div></section>";
-h+='<p '+M13+';line-height:1.55">SMS reçus sur le compte SIP et par courriel. Dernière photo : '+esc(hms(parseDate(d.measuredAt)))+".</p>";
+h+='<p '+M13+';line-height:1.55">SMS reçus sur le compte SIP et par courriel. Dernière photo : '+esc(hmsOf(d.measuredAt))+".</p>";
 return h}
 /* --- Views — Détail numéro --- */
 function viewDetail(){const d=state.data,a=d.account;const x=d.dids.find(n=>n.number===state.selected)||d.dids[0];if(!x)return viewNumeros();const ok=healthOf(x),rej=x.twoFactorStatus==="rejected";const acct=String(x.routing||"").split(":").pop();
@@ -515,7 +524,7 @@ function viewDetail(){const d=state.data,a=d.account;const x=d.dids.find(n=>n.nu
 const regNext=parseDate(a.registerNext);const regNextText=regNext&&regNext>Date.now()?hms(regNext):"En attente de la prochaine photo";
 let h='<button class="backpill" data-view="numeros">← Tous les numéros</button>';
 h+='<section class="card"><div '+MF+'30px;font-weight:700">'+esc(maskNum(x.number))+'</div><div class="muted" style="margin-top:.35rem">'+esc(city(x))+" · routé au compte "+esc(maskAcct(acct))+'</div><div class="row" style="margin-top:.7rem"><span class="dot '+(ok?"on":"off")+'"></span><b>'+(ok?"En santé":"À vérifier")+'</b></div><p class="muted" style="line-height:1.55;font-size:14px;margin:.7rem 0 0">'+(ok?"La ligne est enregistrée et les SMS sont actifs sur ce numéro.":"Quelque chose demande une vérification sur ce numéro : enregistrement ou SMS.")+"</p></section>";
-h+=''+SC+'Ligne</h2>'+kv("Enregistrement SIP",a.registered?"Enregistré":"Non enregistré")+kv("Serveur POP",esc(a.server)+" · POP "+esc(x.pop||a.pop))+kv("Protocole",esc(a.protocol))+kv("Application",esc(a.clientApp))+kv("Renouvellement",esc(regNextText))+kv("Dernière photo",esc(hms(parseDate(d.measuredAt))))+"</section>";
+h+=''+SC+'Ligne</h2>'+kv("Enregistrement SIP",a.registered?"Enregistré":"Non enregistré")+kv("Serveur POP",esc(a.server)+" · POP "+esc(x.pop||a.pop))+kv("Protocole",esc(a.protocol))+kv("Application",esc(a.clientApp))+kv("Renouvellement",esc(regNextText))+kv("Dernière photo",esc(hmsOf(d.measuredAt)))+"</section>";
 h+=''+SC+'SMS et vérification</h2>'+kv("SMS",x.smsEnabled?"Actif":"Inactif")+kv("Canaux",x.smsChannels?esc(x.smsChannels):"Compte SIP et courriel")+kv("2FA",rej?'<span style="color:var(--rose);font-weight:700">Rejeté comme VoIP</span>':"Non testé")
 +(rej?'<p class="muted" style="line-height:1.55;font-size:14px;margin:.8rem 0 0">Credit Karma a rejeté ce numéro parce que le transporteur actuel est détecté comme VoIP, même si le bloc d\'origine ne l\'était pas. Ça ne veut pas dire que la ligne est brisée : appels et SMS fonctionnent, c\'est la vérification qui refuse ce type de numéro.</p>':"")+"</section>";
 const own=perNumberStats().find(r=>r.number===x.number)||{calls:0,answered:0,minutes:0,cost:0};
@@ -528,7 +537,7 @@ function viewHistorique(){const ps=periodPhotos();const mps=measuredPhotos(ps);c
 let h="<h1>Historique</h1><p class=\"sub\">Chaque ligne = une photo mesurée et vérifiée. Aucune interpolation.</p>";
 h+='<section class="card">'+statsBlock(ps)+"</section>";
 h+=''+SC+'Solde sur la période</h2><div '+M13+';margin-bottom:.5rem">'+(bals.length?"Min "+money(min)+" · Max "+money(max)+" · Moyenne "+money(moy)+" · Delta "+(delta==null?"— (moins de deux photos mesurées)":(delta>0?"+":"")+money(delta)):"Aucune valeur mesurée conservée pour cette période.")+"</div>"+chartSVG(ps,"solde")+"</section>";
-h+=''+SC+'Relevés — '+ps.length+' horodatages · '+mps.length+' photo'+(mps.length===1?"":"s")+' mesurée'+(mps.length===1?"":"s")+'</h2><div class="timeline">'+ps.slice().reverse().map(p=>p.archive?'<div class="tl archive"><div class="spread"><span><span class="mono" style="font-weight:700">'+hm(parseDate(p.measuredAt))+'</span> <span '+M12+'">'+esc(dayLabel(parseDate(p.measuredAt)))+'</span></span><span '+M13+'">archive</span></div><div '+M12+';margin-top:.2rem">valeurs non conservées</div></div>':'<div class="tl '+(p.registered?"ok":"off")+'"><div class="spread"><span><span class="mono" style="font-weight:700">'+hm(parseDate(p.measuredAt))+'</span> <span '+M12+'">'+esc(dayLabel(parseDate(p.measuredAt)))+'</span></span><span '+MF+'13px">'+money(p.balance)+" · "+(p.calls==null?"appels non conservés":p.calls+" appels")+'</span></div><div '+M12+';margin-top:.2rem">'+(p.answered==null?"":p.answered+" répondus · ")+(p.registered?"Enregistré":"Non enregistré")+"</div></div>").join("")+"</div></section>";
+h+=''+SC+'Relevés — '+ps.length+' horodatages · '+mps.length+' photo'+(mps.length===1?"":"s")+' mesurée'+(mps.length===1?"":"s")+'</h2><div class="timeline">'+ps.slice().reverse().map(p=>p.archive?'<div class="tl archive"><div class="spread"><span><span class="mono" style="font-weight:700">'+hmOf(p.measuredAt)+'</span> <span '+M12+'">'+esc(dayLabel(parseDate(p.measuredAt)))+'</span></span><span '+M13+'">archive</span></div><div '+M12+';margin-top:.2rem">valeurs non conservées</div></div>':'<div class="tl '+(p.registered?"ok":"off")+'"><div class="spread"><span><span class="mono" style="font-weight:700">'+hmOf(p.measuredAt)+'</span> <span '+M12+'">'+esc(dayLabel(parseDate(p.measuredAt)))+'</span></span><span '+MF+'13px">'+money(p.balance)+" · "+(p.calls==null?"appels non conservés":p.calls+" appels")+'</span></div><div '+M12+';margin-top:.2rem">'+(p.answered==null?"":p.answered+" répondus · ")+(p.registered?"Enregistré":"Non enregistré")+"</div></div>").join("")+"</div></section>";
 return h}
 /* --- Views — Santé --- */
 function uptime(){const E=parseDate(state.data.measuredAt);if(!E)return null;const ps=photos().filter(p=>p.registered!=null).map(p=>[parseDate(p.measuredAt),p.registered]).filter(r=>r[0]&&r[0]<=E);if(ps.length<2)return null;const W=h=>{const w=E-h*36e5;let u=0,c=0,d=0,f=0;ps.forEach((r,i)=>{const a=Math.max(r[0],w),b=Math.min(i+1<ps.length?ps[i+1][0]:E,E);if(i&&ps[i-1][1]&&!r[1]&&r[0]>w)f++;if(b>a){c+=b-a;r[1]?u+=b-a:d+=b-a}});return c<h*18e5?null:{p:u/c*100,d:d,f:f}};let l=null;ps.forEach((r,i)=>{if(i&&ps[i-1][1]&&!r[1]){let d=null;for(let j=i+1;j<ps.length;j++)if(ps[j][1]){d=ps[j][0]-r[0];break}l={t:r[0],d:d}}});return{w24:W(24),w7:W(168),l:l}}
@@ -552,7 +561,7 @@ const ct=costTrends();h+=''+SC+'Coûts et projection du solde</h2><div class="st
 const expl=[["Enregistré = ta ligne est branchée","Quand le compte SIP est enregistré sur le serveur, ton application peut recevoir et passer des appels. Le renouvellement se refait tout seul, photo après photo."],["Répondus = les appels qui ont abouti","Le taux répondu compare les appels répondus au total du jour. Les échoués incluent souvent des numéros testés ou injoignables, pas forcément un problème de ligne."],["2FA rejeté ≠ ligne brisée","Un service comme Credit Karma peut refuser un numéro détecté comme VoIP. Ça parle de sa vérification, pas de la santé de ta ligne : appels et SMS continuent de fonctionner."]];
 h+=expl.map(e=>''+SC+''+e[0]+'</h2><p class="muted" style="line-height:1.55;font-size:14px;margin:0">'+e[1]+"</p></section>").join("");
 h+='<h2 style="margin:.4rem 0 .8rem">Par numéro</h2>'+(d.dids.length?d.dids.map(numberCard).join(""):'<section class="card"><p class="muted" style="margin:0;font-size:14px">Aucun numéro dans la dernière photo.</p>'+ES+'');
-h+='<div class="banner">⚠ L\'accès API temporaire de VoIP.ms, autorisé par adresse IP, devra être retiré quand le rafraîchissement aux 2 minutes ne sera plus nécessaire. Dernière photo : '+esc(hms(parseDate(d.measuredAt)))+".</div>";
+h+='<div class="banner">⚠ L\'accès API temporaire de VoIP.ms, autorisé par adresse IP, devra être retiré quand le rafraîchissement aux 2 minutes ne sera plus nécessaire. Dernière photo : '+esc(hmsOf(d.measuredAt))+".</div>";
 return h}
 
 /* */
@@ -592,13 +601,13 @@ async function voipmsFetchEgressIp(pwd){
    repli local honnête sur les messages déjà chargés sinon. */
 let smsF={did:"",q:"",days:90,page:1};
 function loadSms(){const v=state.voipms;
-if(!(ssGet("goodone.adminPassword")||fieldVal("voipms-password"))){const src=v.smsLocalAll||(v.smsHist&&v.smsHist.sms)||[];if(!src.length){v.msg="Session admin inactive : connecte-toi pour charger les SMS.";render();return}
+if(!(ssGet(SS_PWD)||fieldVal("voipms-password"))){const src=v.smsLocalAll||(v.smsHist&&v.smsHist.sms)||[];if(!src.length){v.msg="Session admin inactive : connecte-toi pour charger les SMS.";render();return}
 v.smsLocalAll=src;const q=smsF.q.trim().toLowerCase(),cut=Date.now()-smsF.days*864e5,f=src.filter(s=>(!smsF.did||String(s.did||"")===smsF.did)&&(!q||(String(s.message||"")+" "+String(s.contact||"")).toLowerCase().includes(q))&&(!parseDate(s.date)||parseDate(s.date)>=cut)),pages=Math.max(1,Math.ceil(f.length/20));smsF.page=Math.min(Math.max(1,smsF.page),pages);v.smsHist={sms:f.slice((smsF.page-1)*20,smsF.page*20),total:f.length,page:smsF.page,pages:pages,local:true,from:v.smsHist?v.smsHist.from:"",to:v.smsHist?v.smsHist.to:""};render();return}
 voipmsCall("sms",Object.assign({days:smsF.days,query:smsF.q,page:smsF.page,pageSize:20},smsF.did?{did:smsF.did}:{})).then(r=>{if(r){v.smsHist=r;v.smsLocalAll=null;v.msg="Historique SMS chargé."}render()})}
 function vLoad(action,params,key,msg){voipmsCall(action,params).then(r=>{if(r){state.voipms[key]=r;state.voipms.msg=msg}render()})}
 async function voipmsCall(action,params){
-  const pwd=fieldVal("voipms-password")||ssGet("goodone.adminPassword")||"";
-  if(pwd)ssSet("goodone.adminPassword",pwd);
+  const pwd=fieldVal("voipms-password")||ssGet(SS_PWD)||"";
+  if(pwd)ssSet(SS_PWD,pwd);
   state.voipms.busy=true;state.voipms.msg="";state.voipms.error="";render();
   try{
     const r=await fetch("./api/admin",{method:"POST",headers:{"Content-Type":"application/json","X-Admin-Password":pwd},body:JSON.stringify({action:action,params:params||{}})});
@@ -626,7 +635,7 @@ let ipAutoTried=false;
 function maybeAutoIpStatus(){
   if(state.view!=="admin"||state.adminSection!=="whitelist")return;
   if(ipAutoTried||state.voipms.busy||state.voipms.ipStatus)return;
-  let pwd="";try{pwd=ssGet("goodone.adminPassword")||""}catch(e){}
+  let pwd="";try{pwd=ssGet(SS_PWD)||""}catch(e){}
   if(!pwd)return;
   ipAutoTried=true;
   voipmsCall("ip_status",{}).then(r=>{if(r){state.voipms.ipStatus=r;state.voipms.ipCheckedAt=Date.now();state.voipms.msg="État de la liste blanche vérifié automatiquement."}render()});
@@ -636,12 +645,12 @@ let tableauTimer=null,tableauPulled=false,tableauApplying=false;
 function scheduleTableauPush(){
   if(tableauApplying)return;
   let absent=false;try{absent=state.tableauServer==="absent"}catch(e){return}
-  if(absent||!ssGet("goodone.adminPassword"))return;
+  if(absent||!ssGet(SS_PWD))return;
   if(tableauTimer)clearTimeout(tableauTimer);
   tableauTimer=setTimeout(tableauPush,900);
 }
 async function tApi(action,params){
-  const pwd=ssGet("goodone.adminPassword")||"";if(!pwd)return{status:0,payload:null};
+  const pwd=ssGet(SS_PWD)||"";if(!pwd)return{status:0,payload:null};
   try{
     const r=await fetch("./api/admin",{method:"POST",headers:{"Content-Type":"application/json","X-Admin-Password":pwd},body:JSON.stringify({action:action,params:params||{}})});
     let payload=null;try{payload=await r.json()}catch(e){}
@@ -668,7 +677,7 @@ async function tableauPull(){
       try{
         if(typeof data.mask==="boolean"){state.mask=data.mask;lsSet(LS_MASK,data.mask?"1":"0")}
         if([0,15,30,60].includes(data.refreshSec)){state.refreshSec=data.refreshSec;lsSet(LS_REFRESH,String(data.refreshSec))}
-        if(data.thresholds&&typeof data.thresholds==="object"){state.thresholds=Object.assign({balance:5,age:10,rate:20},data.thresholds);lsSet(LS_THRESH,JSON.stringify(state.thresholds))}
+        if(data.thresholds&&typeof data.thresholds==="object"){state.thresholds=Object.assign({balance:5,age:5,rate:20},data.thresholds);lsSet(LS_THRESH,JSON.stringify(state.thresholds))}
         if(data.notes&&typeof data.notes==="object"){state.notes=data.notes;lsSet(LS_NOTES,JSON.stringify(state.notes))}
         if(Array.isArray(data.audit))state.audit=data.audit.slice(0,100);
       }finally{tableauApplying=false}
@@ -742,10 +751,10 @@ function voipmsSection(){
     +''+LF+'voipms-sms-msg">Message (320 max)</label><textarea '+FD+'voipms-sms-msg" maxlength="320" rows="3"></textarea>'
     +''+BB+'voipms-send"'+BD(v)+'>Envoyer le SMS</button>';
     h+=''+ES+''+SEC+'Historique SMS</h2>'
-    +''+LF+'voipms-sms-hist-did">Numéro</label><select '+FD+'voipms-sms-hist-did"><option value="">Tous les numéros</option>'
-    +dids.map(x=>'<option value="'+esc(x.did||"")+'"'+'>'+esc(maskNum(x.did||""))+'</option>').join("")+'</select>'
-    +''+LF+'voipms-sms-q">Recherche</label><input '+FD+'voipms-sms-q" type="search" placeholder="Recherche">'
-    +''+LF+'voipms-sms-days">Période</label><select '+FD+'voipms-sms-days">'+[[90,"90 jours"],[30,"30 jours"],[7,"7 jours"]].map(([n,l])=>'<option value="'+n+'">'+l+"</option>").join("")+'</select>'
+    +''+LF+'voipms-sms-hist-did">Numéro</label><select '+FD+'voipms-sms-hist-did"><option value=""'+(smsF.did?"":" selected")+'>Tous les numéros</option>'
+    +dids.map(x=>'<option value="'+esc(x.did||"")+'"'+(smsF.did===String(x.did||"")?" selected":"")+'>'+esc(maskNum(x.did||""))+'</option>').join("")+'</select>'
+    +''+LF+'voipms-sms-q">Recherche</label><input '+FD+'voipms-sms-q" type="search" placeholder="Recherche" value="'+esc(smsF.q)+'">'
+    +''+LF+'voipms-sms-days">Période</label><select '+FD+'voipms-sms-days">'+[[90,"90 jours"],[30,"30 jours"],[7,"7 jours"]].map(([n,l])=>'<option value="'+n+'"'+(smsF.days===n?" selected":"")+'>'+l+"</option>").join("")+'</select>'
     +''+BB+'voipms-sms-history"'+BD(v)+'>Charger et filtrer les SMS</button>';
     if(v.smsHist){
       const srows=Array.isArray(v.smsHist.sms)?v.smsHist.sms:[];
@@ -816,16 +825,15 @@ const costPerMin=c.minutes?c.cost/c.minutes:0;
 const smsCount=(d.dids||[]).filter(x=>x.smsEnabled).length;
 const sections={};ADMIN_SECTIONS.forEach(([id])=>sections[id]="");let sec="voipms";const flush=next=>{sections[sec]=h;h="";sec=next};
 h+=voipmsSection();flush("vue-ensemble");
-const kpi=(l,v,sub)=>'<div class="inner stat"><div class="label">'+l+'</div><div class="v">'+v+'</div><div class="d">'+sub+"</div></div>";
 h+=''+SEC+'Vue d\'ensemble admin</h2><div class="kpis">'
-+kpi("Solde",money(d.balance),"mesure "+esc(hm(parseDate(d.measuredAt))))
-+kpi("Appels",esc(c.total),esc(c.inbound)+" entrant · "+esc(c.outbound)+" sortants")
-+kpi("Taux répondu",pct(rate),esc(c.answered)+" / "+esc(c.total))
-+kpi("Coût / min moyen",state.mask?"•••":money4(costPerMin),"coût du jour "+money4(c.cost))
-+kpi("Minutes",nf.format(c.minutes||0),"au CDR du jour")
-+kpi("Numéros SMS",smsCount+" / "+(d.dids||[]).length,"SMS actifs")
-+kpi("Âge des données",age==null?"—":age<0?"heure à vérifier":nf.format(age)+" min",esc(ageText()))
-+kpi("Disponibilité",measuredPhotos(all).length?pct(stats(all).disp):"—",measuredPhotos(all).length+" photo(s) mesurée(s)"+(archiveCount(all)?" · "+archiveCount(all)+" horodatages d'archive exclus":""))
++ST("Solde",money(d.balance),"mesure "+esc(hmOf(d.measuredAt)))
++ST("Appels",esc(c.total),esc(c.inbound)+" entrant · "+esc(c.outbound)+" sortants")
++ST("Taux répondu",pct(rate),esc(c.answered)+" / "+esc(c.total))
++ST("Coût / min moyen",state.mask?"•••":money4(costPerMin),"coût du jour "+money4(c.cost))
++ST("Minutes",nf.format(c.minutes||0),"au CDR du jour")
++ST("Numéros SMS",smsCount+" / "+(d.dids||[]).length,"SMS actifs")
++ST("Âge des données",age==null?"—":age<0?"heure à vérifier":nf.format(age)+" min",esc(ageText()))
++ST("Disponibilité",measuredPhotos(all).length?pct(stats(all).disp):"—",measuredPhotos(all).length+" photo(s) mesurée(s)"+(archiveCount(all)?" · "+archiveCount(all)+" horodatages d'archive exclus":""))
 +"</div></section>";
 h+=''+SEC+'Sections</h2>'
 +[["voipms","Compte VoIP.ms","Routage · SMS · POP · sous-comptes · CDR live","cloud"],["whitelist","Liste blanche IP (API VoIP.ms)","IP de sortie Vercel, état d'autorisation, marche à suivre portail","check"],["analyse","Analyse des appels","Top destinations, statuts, heures, recherche","dashboard"],["alertes","Alertes locales","Seuils solde / âge / taux répondu","heart"],["notes","Notes par numéro","Notes locales, visibles dans le détail","hash"],["confidentialite","Confidentialité — masquage","Numéros, solde, coûts, compte SIP","check"],["securite","Verrou NIP local","Haché SHA-256, session seulement","gear"],["exports","Exports","Appels CSV · données JSON · historique CSV","download"],["comparaison","Comparaison + photos locales","Comparer deux photos, supprimer les copies locales","history"],["audit","Journal d\\'audit local","Actions admin de ce navigateur","clock"],["diagnostics","Diagnostics","Fraîcheur, pipeline, payload, stockage","sliders"],["import","Import","Aperçu local d\\'un data.json exporté","download"],["reglages","Données / suppression","Rafraîchissement, lien public, suppression locale","gear"]].map(([id,label,sub,ic])=>'<a class="hublink" href="#/admin/'+id+'"><span class="admin-ic">'+icon(ic)+'</span><span class="txt">'+label+'<small>'+sub+'</small></span><span class="chev">'+icon("chev")+'</span></a>').join("")+"</section>";
@@ -837,13 +845,13 @@ h+=''+SEC+'Liste blanche IP — API VoIP.ms</h2>'
 +''+BB+'voipms-ip-status"'+(state.voipms.busy?" disabled":"")+'>'+(state.voipms.ipStatus?"Revérifier l'IP de sortie":"Vérifier l'IP de sortie")+'</button>';
 const ips=state.voipms.ipStatus;
 if(state.voipms.busy)h+='<p '+M13+';margin:.6rem 0 0">Vérification en cours…</p>';
-if(!ips&&!state.voipms.busy){let hasPwd=false;try{hasPwd=!!ssGet("goodone.adminPassword")}catch(e){}
+if(!ips&&!state.voipms.busy){let hasPwd=false;try{hasPwd=!!ssGet(SS_PWD)}catch(e){}
 h+=hasPwd?'<p '+M13+';margin:.6rem 0 0">La vérification démarre automatiquement quand la section s\'ouvre; le bouton ci-dessus la relance à la demande.</p>':'<p '+M13+';margin:.6rem 0 0">Entre ton mot de passe admin (section « Compte VoIP.ms ») : la vérification partira automatiquement.</p>';}
 if(ips){
 h+='<div style="margin-top:.8rem">'+kv("IP de sortie Vercel (vue par VoIP.ms)",ips.egressIp?'<span class="mono">'+esc(ips.egressIp)+'</span>':"—")
 +kv("État dans la liste blanche",ips.allowed===true?'<span style="color:var(--ok);font-weight:700">Autorisée — les appels API passent</span>':ips.allowed===false?'<span style="color:var(--rose);font-weight:700">Non autorisée (ip_not_enabled)</span>':"Indéterminé"+(ips.balanceError?" ("+esc(ips.balanceError)+")":""))
 +(state.voipms.ipCheckedAt?kv("Test effectué à",esc(hms(new Date(state.voipms.ipCheckedAt)))):"")
-+kv("Dernier appel API réussi",esc(hm(parseDate(d.measuredAt)))+(age!=null?" — photo mesurée il y a "+(age<1?"moins d'1":nf.format(Math.round(age)))+" min":""))+"</div>"
++kv("Dernier appel API réussi",esc(hmOf(d.measuredAt))+(age!=null?" — photo mesurée il y a "+(age<1?"moins d'1":nf.format(Math.round(age)))+" min":""))+"</div>"
 +(ips.egressIp?''+BB2+'ip-copy" data-ip="'+esc(ips.egressIp)+'">Copier l\'IP</button>':"");
 }
 h+='<h2 style="font-size:15px;margin-top:1.1rem">Couverture en place</h2>'
@@ -885,7 +893,7 @@ h+='<h2 style="font-size:15px;margin-top:1.2rem">Recherche dans le journal</h2>'
 +'<p '+M13+';margin:.8rem 0 0" aria-live="polite">'+results.length+" résultat"+(results.length===1?"":"s")+" sur "+calls.length+"</p>";
 if(!results.length)h+='<p '+M14+';margin:.8rem 0 0">'+(calls.length?"Aucun appel ne correspond à cette recherche. Essaie un autre texte ou réinitialise les filtres.":"Aucun appel au journal pour l\'instant.")+"</p>";
 h+=results.slice(0,50).map(({call,index})=>{const inbound=call.direction==="inbound";const other=maskNum(callOther(call));
-return '<button class="call callbtn" data-call-index="'+index+'"><span class="avatar '+(inbound?"in":"out")+'">'+icon(inbound?"downleft":"upright")+'</span><span style="min-width:0">'+NM+''+esc(other)+"</span> "+statusPill(call.disposition)+''+MT+''+(inbound?"Entrant":"Sortant")+" · "+esc(hm(parseDate(call.date)))+" · "+dur(call.durationSeconds)+'</span><span class="desc" style="display:block">'+esc(call.description)+'</span></span><span class="right mono" style="font-weight:700">'+money4(call.total)+"</span></button>"}).join("");
+return '<button class="call callbtn" data-call-index="'+index+'"><span class="avatar '+(inbound?"in":"out")+'">'+icon(inbound?"downleft":"upright")+'</span><span style="min-width:0">'+NM+''+esc(other)+"</span> "+statusPill(call.disposition)+''+MT+''+(inbound?"Entrant":"Sortant")+" · "+esc(hmOf(call.date))+" · "+dur(call.durationSeconds)+'</span><span class="desc" style="display:block">'+esc(call.description)+'</span></span><span class="right mono" style="font-weight:700">'+money4(call.total)+"</span></button>"}).join("");
 if(results.length>50)h+='<p '+M13+'">50 premiers résultats affichés — affine la recherche pour voir les autres.</p>';
 if(state.selectedCall!=null&&calls[state.selectedCall]){const call=calls[state.selectedCall];
 h+='<div class="inner" style="margin-top:1rem"><div class="label">Détail de l\'appel</div>'
@@ -896,7 +904,7 @@ h+="</section>";
 flush("comparaison");
 const idxA=Math.min(Math.max(0,state.compareA||0),Math.max(0,all.length-1));
 const idxB=state.compareB==null?all.length-1:Math.min(Math.max(0,state.compareB),Math.max(0,all.length-1));
-const photoOpts=sel=>all.map((p,i)=>'<option value="'+i+'"'+(i===sel?" selected":"")+">"+esc(hm(parseDate(p.measuredAt)))+" · "+esc(dayLabel(parseDate(p.measuredAt)))+(p.archive?" · archive, valeurs non conservées":" · mesurée")+"</option>").join("");
+const photoOpts=sel=>all.map((p,i)=>'<option value="'+i+'"'+(i===sel?" selected":"")+">"+esc(hmOf(p.measuredAt))+" · "+esc(dayLabel(parseDate(p.measuredAt)))+(p.archive?" · archive, valeurs non conservées":" · mesurée")+"</option>").join("");
 const pa=all[idxA],pb=all[idxB];
 const deltaRow=(l,a,b,fmt)=>{const has=a!=null&&b!=null;const dv=has?b-a:null;return"<tr><td>"+l+"</td><td>"+(a==null?"—":fmt(a))+"</td><td>"+(b==null?"—":fmt(b))+"</td><td>"+(has?(dv>0?"+":"")+fmt(dv):"—")+"</td></tr>"};
 h+=''+SEC+'Comparaison de photos</h2>'+FR+'<div>'+LF+'cmp-a">Photo A</label><select '+FD+'cmp-a">'+photoOpts(idxA)+'</select></div>'
@@ -911,7 +919,7 @@ if(pa&&pb)h+='<div class="tablewrap"><table class="minitable" style="margin-top:
 
 const localPs=(Array.isArray(state.localPhotos)?state.localPhotos:[]).slice().reverse();
 h+='<h2 style="font-size:15px;margin-top:1.2rem">Photos locales ('+localPs.length+')</h2><p '+M13+';line-height:1.5;margin:0">Chaque mesure vue par ce navigateur est gardée localement (200 max) pour comparer pour vrai. Supprimer enlève seulement la copie locale — les horodatages d\'archive et les données serveur ne sont pas touchés.</p>'
-+(localPs.length?localPs.slice(0,10).map(x=>'<div class="spread" style="padding:.45rem 0;border-bottom:1px solid var(--border)"><span '+MF+'12px">'+esc(hms(parseDate(x.measuredAt)))+" · "+esc(dayLabel(parseDate(x.measuredAt)))+'</span><button class="btn danger" style="width:auto;margin:0;padding:.4rem .7rem" data-admin="photo-delete" data-photo-at="'+esc(x.measuredAt)+'">Supprimer</button></div>').join("")+(localPs.length>10?'<p '+M13+'">10 plus récentes affichées.</p>':"")+'<button class="btn danger" data-admin="photos-clear">Supprimer toutes les photos locales</button>':'<p '+M14+'">Aucune photo locale pour l\'instant — elles s\'accumulent à chaque mesure reçue.</p>');
++(localPs.length?localPs.slice(0,10).map(x=>'<div class="spread" style="padding:.45rem 0;border-bottom:1px solid var(--border)"><span '+MF+'12px">'+esc(hmsOf(x.measuredAt))+" · "+esc(dayLabel(parseDate(x.measuredAt)))+'</span><button class="btn danger" style="width:auto;margin:0;padding:.4rem .7rem" data-admin="photo-delete" data-photo-at="'+esc(x.measuredAt)+'">Supprimer</button></div>').join("")+(localPs.length>10?'<p '+M13+'">10 plus récentes affichées.</p>':"")+'<button class="btn danger" data-admin="photos-clear">Supprimer toutes les photos locales</button>':'<p '+M14+'">Aucune photo locale pour l\'instant — elles s\'accumulent à chaque mesure reçue.</p>');
 h+="</section>";
 flush("notes");
 h+=''+SEC+'Notes par numéro</h2><p '+M13+';line-height:1.5;margin:0">Notes locales à ce navigateur; elles s\'affichent aussi dans le détail du numéro.</p>'
@@ -926,7 +934,7 @@ h+=''+SEC+'Import</h2><p '+M13+';line-height:1.5;margin:0">Charge un fichier dat
 +(state.importMsg?'<div class="adminmsg" aria-live="polite">'+esc(state.importMsg)+"</div>":"")+"</section>"
 +''+SEC+'État actuel</h2>'
 +kv("Source affichée",state.imported?"aperçu importé (fichier local)":"dernière photo (data.json)")
-+kv("Photo mesurée à",hms(parseDate(d.measuredAt)))
++kv("Photo mesurée à",hmsOf(d.measuredAt))
 +kv("Âge de la photo",ageText().replace(/^photo /,"")||"—")
 +kv("Appels dans la photo",String((d.recentCalls||[]).length))
 +kv("Numéros dans la photo",String((d.dids||[]).length))
@@ -939,7 +947,7 @@ h+=''+SEC+'Exports</h2><p '+M13+';line-height:1.5;margin:0">Les fichiers contien
 +''+BB+'export-history">'+icon("download")+' Historique des photos (CSV)</button>'+ES+'';
 flush("audit");
 h+=''+SEC+'Journal d\'audit local</h2><p '+M13+';line-height:1.5;margin:0">Actions admin faites dans ce navigateur (100 dernières, gardées localement).</p>';
-h+=state.audit.length?state.audit.slice(0,30).map(e=>'<div class="auditrow"><span class="mono muted" style="font-size:12px">'+esc(hms(parseDate(e.at)))+" · "+esc(dayLabel(parseDate(e.at)))+'</span><br><b>'+esc(e.action)+"</b>"+(e.detail?' <span class="muted">— '+esc(e.detail)+"</span>":"")+"</div>").join(""):'<p '+M14+'">Aucune action enregistrée pour l\'instant.</p>';
+h+=state.audit.length?state.audit.slice(0,30).map(e=>'<div class="auditrow"><span class="mono muted" style="font-size:12px">'+esc(hmsOf(e.at))+" · "+esc(dayLabel(parseDate(e.at)))+'</span><br><b>'+esc(e.action)+"</b>"+(e.detail?' <span class="muted">— '+esc(e.detail)+"</span>":"")+"</div>").join(""):'<p '+M14+'">Aucune action enregistrée pour l\'instant.</p>';
 if(state.audit.length>30)h+='<p '+M13+'">30 dernières affichées; l\'export contient les '+state.audit.length+".</p>";
 h+=''+BB+'audit-export">'+icon("download")+' Journal d\'audit (CSV)</button><button class="btn danger" data-admin="audit-clear">Effacer le journal</button>'+ES+'';
 flush("securite");
@@ -964,7 +972,7 @@ try{if(typeof localStorage!=="undefined"){for(let i=0;i<localStorage.length;i++)
 const dataBytes=JSON.stringify(d).length;
 h+=''+SEC+'Diagnostics</h2>'
 +kv("Statut des données",esc(d.status||"—"))
-+kv("Mesure",esc(hms(parseDate(d.measuredAt)))+" · "+esc(ageText()))
++kv("Mesure",esc(hmsOf(d.measuredAt))+" · "+esc(ageText()))
 +kv("Mesure (brut)",'<span '+MF+'12px">'+esc(d.measuredAt)+"</span>")
 +kv("Source affichée",state.imported?"aperçu importé":"data.json (photo)")
 +kv("Numéros",(d.dids||[]).length)+kv("Appels au journal",calls.length)+kv("Historique",all.length+" horodatages · "+measuredPhotos(all).length+" photo(s) mesurée(s)")
@@ -1014,7 +1022,7 @@ if(!d){app.innerHTML='<div class="center">Lecture…</div>';return}
 app.innerHTML=importBanner+{apercu:viewApercu,appels:viewAppels,numeros:viewNumeros,detail:viewDetail,historique:viewHistorique,sante:viewSante,admin:viewAdmin}[state.view]();
 tick();restoreFocus();if(state.view==="appels"&&!state.cD&&!state.cL)reloadCalls()}
 /* */
-function tick(){const age=byId("age");if(age)age.textContent=headerAgeText();const fb=byId("fresh-badge"),fbt=byId("fresh-badge-text");if(fb&&fbt){fbt.textContent=freshBadgeText();fb.className="freshbadge"+(photoStale()?" stale":"")}const ol=byId("online-label");if(ol)ol.textContent=headerStatus();const od=byId("online-dot");if(od)od.className="dot "+(headerStatus()==="En ligne"?"on":"off");const cd=byId("countdown");if(!cd||!state.data)return;const next=parseDate(state.data.account.registerNext);const bar=byId("regbar");if(!next){cd.textContent="En attente de la prochaine photo";cd.style.fontSize="18px";return}const diff=next-Date.now();if(diff<=0){cd.textContent="En attente de la prochaine photo";cd.style.fontSize="18px";if(bar)bar.style.width="100%";return}cd.style.fontSize="";const sec=Math.ceil(diff/1000);cd.textContent=Math.floor(sec/60)+" : "+String(sec%60).padStart(2,"0");if(bar){const total=300;bar.style.width=Math.min(100,Math.max(0,(1-sec/total)*100))+"%"}}
+function tick(){const age=byId("age");if(age)age.textContent=headerAgeText();const fb=byId("fresh-badge"),fbt=byId("fresh-badge-text");if(fb&&fbt){fbt.textContent=freshBadgeText();fb.className="freshbadge"+(photoStale()?" stale":"")}const ol=byId("online-label");if(ol)ol.textContent=headerStatus();const od=byId("online-dot");if(od)od.className="dot "+(headerStatus()==="En ligne"?"on":"off");const cd=byId("countdown");if(!cd||!state.data)return;const next=parseDate(state.data.account.registerNext);const bar=byId("regbar");const wait=()=>{cd.textContent="En attente de la prochaine photo";cd.style.fontSize="18px";cd.style.whiteSpace="normal"};if(!next){wait();return}const diff=next-Date.now();if(diff<=0){wait();if(bar)bar.style.width="100%";return}cd.style.fontSize="";cd.style.whiteSpace="nowrap";const sec=Math.ceil(diff/1000);cd.textContent=Math.floor(sec/60)+" : "+String(sec%60).padStart(2,"0");if(bar){const total=300;bar.style.width=Math.min(100,Math.max(0,(1-sec/total)*100))+"%"}}
 async function fetchSnapshot(url,timeoutMs,cacheMode){const ctl=typeof AbortController!=="undefined"?new AbortController():null;const timer=ctl?setTimeout(()=>{try{ctl.abort()}catch(_){}},timeoutMs||6000):null;try{const r=await fetch(url,{cache:cacheMode||"no-store",signal:ctl?ctl.signal:undefined});state.lastStatus=r.status;if(!r.ok)throw new Error("HTTP "+r.status);const fresh=normalizeData(await r.json());const problem=validateImport(fresh);if(problem)throw new Error(problem);return fresh}finally{if(timer)clearTimeout(timer)}}
 /* Resolve with the first fulfilled promi */
 function firstSuccess(promises){return new Promise((resolve,reject)=>{let left=promises.length,lastErr;if(!left)reject(new Error("aucune source"));promises.forEach(p=>{p.then(resolve).catch(e=>{lastErr=e;if(--left===0)reject(lastErr)})})})}
@@ -1035,7 +1043,7 @@ let refreshTimer=null;
 function startRefreshTimer(){if(refreshTimer)clearInterval(refreshTimer);refreshTimer=null;if(state.refreshSec>0)refreshTimer=setInterval(load,state.refreshSec*1000)}
 /* */
 function fieldVal(id){const el=byId(id);return el?el.value:""}
-function clearAdminSettings(clearPin){[LS_MASK,LS_REFRESH,LS_THRESH].forEach(lsDel);state.mask=false;state.refreshSec=30;state.thresholds={balance:5,age:10,rate:20};if(clearPin){lsDel(LS_PIN);state.pinHash="";state.pinUnlocked=false}startRefreshTimer()}
+function clearAdminSettings(clearPin){[LS_MASK,LS_REFRESH,LS_THRESH].forEach(lsDel);state.mask=false;state.refreshSec=30;state.thresholds={balance:5,age:5,rate:20};if(clearPin){lsDel(LS_PIN);state.pinHash="";state.pinUnlocked=false}startRefreshTimer()}
 async function handlePin(act){
 if(act==="pin-unlock"){const pin=fieldVal("pin-unlock").trim();if(await hashPin(pin)===state.pinHash){state.pinUnlocked=true;state.pinMsg="";audit("Déverrouillage admin","")}else{state.pinMsg="NIP incorrect."}render();return}
 if(act==="pin-forgot"){if(typeof confirm!=="undefined"&&!confirm("Effacer le NIP et les réglages admin de ce navigateur ?"))return;clearAdminSettings(true);state.pinMsg="";state.adminMsg="NIP et réglages admin effacés de ce navigateur.";audit("Réinitialisation (NIP oublié)","");render();return}
@@ -1068,7 +1076,7 @@ else if(act==="photo-delete"){const at=adm.dataset.photoAt;state.localPhotos=(st
 else if(act==="photos-clear"){if(typeof confirm!=="undefined"&&!confirm("Supprimer toutes les photos locales de ce navigateur ?"))return;state.localPhotos=[];lsSet(LS_PHOTOS,"[]");state.adminMsg="Photos locales supprimées.";audit("Photos locales supprimées","");render()}
 else if(act==="audit-clear"){state.audit=[];lsSet(LS_AUDIT,"[]");state.adminMsg="Journal d'audit effacé.";render()}
 else if(act==="import-live"){state.imported=false;state.importMsg="";if(state.liveBackup){state.data=state.liveBackup;state.liveBackup=null;render()}audit("Retour à la dernière photo","");load(true)}
-else if(act==="voipms-disconnect"){ssDel("goodone.adminPassword");ipAutoTried=false;state.voipms={status:null,cdr:null,msg:"Mot de passe oublié pour cette session.",error:"",missing:[],busy:false,egressIp:"",smsHist:null,voicemails:null,vmMessages:null,recordings:null,transactions:null,directory:null,ipStatus:null,ipCheckedAt:0};audit("VoIP.ms admin","déconnexion session");render()}
+else if(act==="voipms-disconnect"){ssDel(SS_PWD);ipAutoTried=false;state.voipms={status:null,cdr:null,msg:"Mot de passe oublié pour cette session.",error:"",missing:[],busy:false,egressIp:"",smsHist:null,voicemails:null,vmMessages:null,recordings:null,transactions:null,directory:null,ipStatus:null,ipCheckedAt:0};audit("VoIP.ms admin","déconnexion session");render()}
 else if(act==="voipms-connect"){vLoad("status",{},"status","Compte VoIP.ms chargé.")}
 else if(act==="voipms-cdr"){vLoad("cdr",{},"cdr","CDR du jour chargé.")}
 else if(act==="voipms-sms-toggle"){const did=adm.dataset.did,enable=adm.dataset.enable==="1";
@@ -1120,12 +1128,12 @@ else if(id==="import-file"){const file=e.target.files&&e.target.files[0];if(file
 function handleImportFile(file){state.importFileName=file.name||"";
 file.text().then(txt=>{let obj;try{obj=JSON.parse(txt)}catch(err){state.importMsg="Fichier invalide : JSON illisible.";audit("Import refusé","JSON illisible");render();return}
 obj=normalizeData(obj);const problem=validateImport(obj);if(problem){state.importMsg="Fichier invalide : "+problem;audit("Import refusé",problem);render();return}
-if(!state.imported)state.liveBackup=state.data;state.data=obj;state.imported=true;state.selectedCall=null;state.importMsg="Aperçu importé : mesure du "+hms(parseDate(obj.measuredAt))+".";audit("Import de données","mesure "+obj.measuredAt);render()}).catch(err=>{state.importMsg="Lecture du fichier impossible.";render()})}
+if(!state.imported)state.liveBackup=state.data;state.data=obj;state.imported=true;state.selectedCall=null;state.importMsg="Aperçu importé : mesure du "+hmsOf(obj.measuredAt)+".";audit("Import de données","mesure "+obj.measuredAt);render()}).catch(err=>{state.importMsg="Lecture du fichier impossible.";render()})}
 document.addEventListener("dragover",e=>{if(e.target.closest&&e.target.closest(".filedrop"))e.preventDefault()});
 document.addEventListener("drop",e=>{const z=e.target.closest&&e.target.closest(".filedrop");if(!z)return;e.preventDefault();const file=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0];if(file)handleImportFile(file)});
 hydrateCachedSnapshot();applyRoute();load();startRefreshTimer();setInterval(tick,1000);
 if(typeof window!=="undefined"&&window.addEventListener)window.addEventListener("hashchange",applyRoute);
-if(typeof window!=="undefined"&&window.addEventListener){window.addEventListener("online",()=>{if(state.view==="admin")render()});window.addEventListener("offline",()=>{if(state.view==="admin")render()})}
+if(typeof window!=="undefined"&&window.addEventListener){window.addEventListener("online",()=>render());window.addEventListener("offline",()=>render())}
 try{if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){})})}}catch(e){}
 </script>
 </body>
