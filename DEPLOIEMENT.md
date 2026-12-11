@@ -10,7 +10,7 @@ repo. Chaque fichier servi y est listé avec ses canaux :
 |---|---|---|
 | `vercel` | Push Git sur `main` → Vercel déploie tout le repo (projet `good-one-live`) | Tous les fichiers du manifeste |
 | `script` | `deploy_vercel.py` (canal manuel de secours, via le connecteur Vercel) | Sous-ensemble marqué `script`, lu depuis le manifeste (repli sur la liste historique si le manifeste est absent) |
-| `pages` | GitHub Pages depuis la branche `gh-pages` (repli rapide), alimenté par le cron de synchro aux 30 min | **Seulement `index.html`, `admin.js`, `data.json`** — c'est tout ce que le cron sait pousser |
+| `pages` | GitHub Pages depuis la branche `gh-pages` (repli rapide), alimenté par le cron de synchro aux 30 min | **Seulement `index.html`, `admin.js`, `phone.js`, `data.json`** — c'est tout ce que le cron sait pousser |
 
 Le test `test_deploy_parity.py` (classe `ManifestParityTest`) vérifie
 à chaque run que le manifeste et le repo coïncident : fichier servi
@@ -35,7 +35,7 @@ seul endroit à mettre à jour, un test qui crie si on oublie.
 4. Pousser sur `main` (un commit regroupé, via le connecteur GitHub).
    Le canal Vercel est couvert automatiquement.
 5. **Si le fichier doit aussi vivre sur GitHub Pages** : le cron de
-   synchro ne connaît que `index.html`, `admin.js` et `data.json`.
+   synchro ne connaît que `index.html`, `admin.js`, `phone.js` et `data.json`.
    Il faut faire mettre le cron à jour — **à demander à
    Jean-Martin**, jamais modifier un cron en passant. Tant que le
    cron n'est pas à jour, NE PAS marquer le fichier `pages` au
