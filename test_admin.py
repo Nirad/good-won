@@ -946,6 +946,29 @@ class TestCalls(AdminTestCase):
         self.assertEqual(res["total"], 0)
         self.assertEqual(res["items"], [])
 
+    def test_query_tolerant_digits_and_accents(self):
+        # Chiffres espacés/ponctués : « 819 555 » doit trouver
+        # 8195550100 (callerid des lignes 1 et 4, destination de la 2).
+        base = {"from": "2026-12-09", "to": "2026-12-10"}
+        res = self.result(dict(base, query="819 555"))
+        self.assertEqual(res["total"], 3)
+        res = self.result(dict(base, query="819-555-01"))
+        self.assertEqual(res["total"], 3)
+        # Le DID de test (5145550100) contient « 514555 » : on cible le
+        # numéro complet de la ligne 3 pour isoler le repli chiffres.
+        res = self.result(dict(base, query="(514) 555-0199"))
+        self.assertEqual(res["total"], 1)
+        # Accents pliés des deux côtés de la comparaison.
+        self.responses["getCDR"] = {"status": "success", "cdr": [
+            {"date": "2026-12-10 12:00:00", "callerid": "8195550100",
+             "destination": DID, "description": "Appel Montréal",
+             "disposition": "ANSWERED", "seconds": "30", "total": "0.01"},
+        ]}
+        res = self.result(dict(base, query="montreal"))
+        self.assertEqual(res["total"], 1)
+        res = self.result(dict(base, query="MONTRÉAL"))
+        self.assertEqual(res["total"], 1)
+
     def test_pagination_and_bounds(self):
         base = {"from": "2026-12-09", "to": "2026-12-10", "pageSize": 2}
         res = self.result(dict(base, page=1))
@@ -1154,6 +1177,23 @@ class TestSmsFiltered(AdminTestCase):
         res = self.result({"did": DID, "query": "absent"})
         self.assertEqual(res["total"], 0)
         self.assertEqual(res["sms"], [])
+
+    def test_query_tolerant_digits_and_accents(self):
+        # « 819 555 » trouve le contact 8195550100 (lignes 1 et 3).
+        res = self.result({"did": DID, "query": "819 555"})
+        self.assertEqual([r["id"] for r in res["sms"]], ["1", "3"])
+        res = self.result({"did": DID, "query": "819-555-0100"})
+        self.assertEqual([r["id"] for r in res["sms"]], ["1", "3"])
+        # Accents pliés : « reunion » trouve « Réunion ».
+        self.responses["getSMS"] = {"status": "success", "sms": [
+            {"id": "9", "date": "2026-12-10 09:00:00", "type": "0",
+             "did": DID, "contact": "4385550100",
+             "message": "Réunion déplacée à demain"},
+        ]}
+        res = self.result({"did": DID, "query": "reunion"})
+        self.assertEqual([r["id"] for r in res["sms"]], ["9"])
+        res = self.result({"did": DID, "query": "RÉUNION"})
+        self.assertEqual([r["id"] for r in res["sms"]], ["9"])
 
     def test_pagination(self):
         res = self.result({"did": DID, "pageSize": 2, "page": 2})

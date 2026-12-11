@@ -14,6 +14,7 @@ import os
 import re
 import threading
 import time
+import unicodedata
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -280,6 +281,35 @@ def _parse_int_param(value, name, minimum, maximum, default):
     return number
 
 
+def _fold_search(text):
+    # Texte comparable pour la recherche : minuscules, accents retirés
+    # (« Montréal » rejoint « montreal »).
+    decomposed = unicodedata.normalize("NFKD", str(text or ""))
+    return "".join(
+        c for c in decomposed if not unicodedata.combining(c)).lower()
+
+
+def _search_digits(text):
+    return re.sub(r"\D", "", str(text or ""))
+
+
+def _query_matches(query, haystack, number_fields):
+    # Recherche tolérante, partagée appels/SMS : le texte plié (accents
+    # et casse ignorés) doit apparaître dans le texte plié, OU la suite
+    # de chiffres de la requête (≥ 3 chiffres, espaces et ponctuation
+    # ignorés) doit apparaître dans les chiffres d'un champ numéro —
+    # ainsi « 514 382 » trouve 5143828498 et « 819-555 » 8195550100.
+    if not query:
+        return True
+    if _fold_search(query) in _fold_search(haystack):
+        return True
+    digits = _search_digits(query)
+    if len(digits) >= 3:
+        return any(
+            digits in _search_digits(field) for field in number_fields)
+    return False
+
+
 def _filtered_calls(params):
     # Journal d'appels filtré côté serveur (lecture seule), partagé par
     # la pagination (do_calls) et l'export CSV complet (format="csv").
@@ -314,7 +344,7 @@ def _filtered_calls(params):
     if disp_filter not in ("all", "answered", "noanswer", "busy", "failed"):
         raise BadParams(
             "disposition doit valoir all, answered, noanswer, busy ou failed")
-    query = str(params.get("query", "") or "").strip().lower()
+    query = str(params.get("query", "") or "").strip()
     date_from = day_from.strftime("%Y-%m-%d")
     date_to = day_to.strftime("%Y-%m-%d")
     info = api_call("getDIDsInfo")
@@ -340,9 +370,11 @@ def _filtered_calls(params):
         if disp_filter != "all" and key != disp_filter:
             continue
         callerid = str(row.get("callerid", ""))
-        if query and query not in (
-            callerid + " " + destination + " " + description
-        ).lower():
+        if not _query_matches(
+            query,
+            callerid + " " + destination + " " + description,
+            (callerid, destination),
+        ):
             continue
         items.append({
             "date": str(row.get("date", "")),
@@ -948,7 +980,7 @@ def do_sms(params):
             for r in _rows(info.get("dids", []) if isinstance(info, dict) else [])
             if DID_RE.match(str(r.get("did", "")))
         ][:10]
-    query = str(params.get("query", "") or "").strip().lower()
+    query = str(params.get("query", "") or "").strip()
     merged = []
     for one in dids:
         resp = call_list("getSMS", "sms", ("no_sms",), did=one,
@@ -957,11 +989,13 @@ def do_sms(params):
     if query:
         merged = [
             row for row in merged
-            if query in (
+            if _query_matches(
+                query,
                 str(row.get("message", "")) + " " +
                 str(row.get("contact", "")) + " " +
-                str(row.get("did", ""))
-            ).lower()
+                str(row.get("did", "")),
+                (str(row.get("contact", "")), str(row.get("did", ""))),
+            )
         ]
     merged.sort(key=lambda r: str(r.get("date", "")), reverse=True)
     total = len(merged)
