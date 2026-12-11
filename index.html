@@ -229,6 +229,11 @@ select.field{appearance:none;-webkit-appearance:none;padding-right:2.4rem;backgr
 .vchip .vx{font-weight:800;opacity:.75;padding:.1rem .2rem}
 .navbdg{position:absolute;top:1px;right:calc(50% - 21px);background:var(--rose);color:#fff;border-radius:999px;font-size:10px;font-weight:800;line-height:1.35;padding:.02rem .34rem}
 .dimtab{opacity:.5}
+.sheetwrap{position:fixed;inset:0;z-index:40;display:flex;align-items:flex-end;justify-content:center}
+.sheetbg{position:absolute;inset:0;background:rgba(2,6,20,.72)}
+.sheet{position:relative;background:var(--card);border:1px solid var(--border);border-radius:18px 18px 0 0;padding:1.1rem;width:100%;max-width:560px;max-height:84vh;overflow:auto}
+.custrow{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.5rem 0;border-bottom:1px solid var(--border)}
+.custrow:last-child{border-bottom:none}
 </style>
 </head>
 <body>
@@ -311,7 +316,7 @@ const savedCF=lsJSON(LS_CALLSF,{});
 const voipmsInit=()=>({status:null,cdr:null,msg:"",error:"",missing:[],busy:false,egressIp:"",smsHist:null,voicemails:null,vmMessages:null,recordings:null,transactions:null,directory:null,ipStatus:null,ipCheckedAt:0});
 let state={data:null,view:"apercu",period:["1h","6h","tout"].includes(lsGet(LS_PERIOD))?lsGet(LS_PERIOD):"tout",chart:"solde",selected:null,loading:false,error:false,mask:lsGet(LS_MASK)==="1",refreshSec:[15,30,60,0].includes(Number(lsGet(LS_REFRESH)))?Number(lsGet(LS_REFRESH)):30,lastFetch:null,lastFetchMs:null,lastStatus:null,lastError:"",testResult:"",adminMsg:"",
 thresholds:Object.assign({balance:5,age:5,rate:20},lsJSON(LS_THRESH,{})),notes:lsJSON(LS_NOTES,{}),audit:lsJSON(LS_AUDIT,[]),
-adminFilter:{q:"",status:"tout",direction:"tout"},cF:Object.assign({q:"",direction:"all",status:"all",period:"today"},savedCF.f||{}),cP:1,cS:savedCF.s||20,cD:null,cL:false,cE:"",smsMeta:null,smsMetaBusy:false,smsMetaErr:false,selectedCall:null,compareA:0,compareB:null,imported:false,liveBackup:null,importMsg:"",importFileName:"",
+adminFilter:{q:"",status:"tout",direction:"tout"},cF:Object.assign({q:"",direction:"all",status:"all",period:"today"},savedCF.f||{}),cP:1,cS:savedCF.s||20,cD:null,cL:false,cE:"",smsMeta:null,smsMetaBusy:false,smsMetaErr:false,customize:false,selectedCall:null,compareA:0,compareB:null,imported:false,liveBackup:null,importMsg:"",importFileName:"",
 pinHash:lsGet(LS_PIN)||"",localPhotos:lsJSON(LS_PHOTOS,[]),pinUnlocked:false,pinMsg:"",storageEst:null,storageAsked:false,adminSection:"vue-ensemble",mode:lsGet(LS_MODE)==="complet"?"complet":"simple",views:lsJSON(LS_VIEWS,[]),cards:lsJSON(LS_CARDS,null),
 voipms:voipmsInit()};
 function audit(action,detail){state.audit.unshift({at:new Date().toISOString(),action:action,detail:detail||""});state.audit=state.audit.slice(0,100);lsSet(LS_AUDIT,JSON.stringify(state.audit))}
@@ -495,12 +500,24 @@ return ''+SC+'Messages — SMS</h2>'
 +(Array.isArray(m.byDid)?m.byDid.map(x=>'<div class="kv"><span class="k">'+esc(maskNum(x.did))+'</span><span class="v">'+esc(x.total)+" au total · "+esc(x.inbound)+" entrants · "+esc(x.outbound)+" sortants</span></div>").join(""):"")
 +(m.stale?'<p '+M13+';margin:.4rem 0 0">Serveur injoignable : dernière copie connue affichée.</p>':"")
 +'<p '+M12+';margin:.45rem 0 0">Compteurs seulement — le contenu des messages reste dans l\'Admin, derrière le mot de passe.</p>'+ES+''}
+/* --- Personnaliser l'Aperçu (Phase 2, P5) ---
+   Feuille d'interrupteurs, un par carte : appliqué dès le tap,
+   persisté en local seulement (goodone.cards) — un goût
+   personnel, jamais synchronisé au serveur. En Mode Simple,
+   seules les cartes client peuvent s'afficher (showCard). */
+function customizeSheetHTML(){
+const on=id=>!state.cards||state.cards.includes(id);
+return '<div class="sheetwrap"><div class="sheetbg" data-customize-close></div><div class="sheet" role="dialog" aria-modal="true" aria-label="Personnaliser l\'Aperçu">'
++'<div class="spread"><h2 style="margin:0">Personnaliser l\'Aperçu</h2><button class="linkbtn" data-customize-close>Fermer</button></div>'
++ALL_CARDS.map(id=>'<div class="custrow"><span style="font-size:14.5px">'+esc(CARD_LABELS[id]||id)+'</span><button class="switch'+(on(id)?" on":"")+'" data-card-toggle="'+id+'" role="switch" aria-checked="'+on(id)+'" aria-label="'+esc(CARD_LABELS[id]||id)+'"><i></i></button></div>').join("")
++'<p '+M13+';line-height:1.55;margin:.8rem 0 0">Appliqué tout de suite, gardé dans ce navigateur. En Mode Simple, seules les cartes client (état de la ligne, solde, messages, numéros) peuvent s\'afficher. Masquer l\'état de la ligne masque aussi le sélecteur Simple / Complet.</p>'
++"</div></div>"}
 /* --- 6. Views — Aperçu --- */
 function viewApercu(){const d=state.data,a=d.account,ps=periodPhotos(),all=photos(),s=stats(ps);const nextBilling=(d.dids[0]||{}).nextBilling;
 const flow=[["cloud","VoIP.ms","API"],["bot","Vercel","en direct"],["camera","Photo","snapshot"],["dashboard","Ici","ce tableau"]];
 let h=alertBandHTML()+(showCard("flow")?'<section class="card"><div class="flow">'+flow.map((f,i)=>(i?'<span class="flowarrow">'+icon("arrow")+"</span>":"")+'<div class="flowstep"><div class="flowtile'+(i===3?" last":"")+'">'+icon(f[0])+"</div><b>"+f[1]+"</b><span>"+f[2]+"</span></div>").join("")+'</div><p class="flowtext">Données récupérées en direct via Vercel, sans redéploiement.</p>'+ES+"":"");
 const known=a.registered?null:lastRegKnown(),rk=known||a,ds=a.registered?null:downSince(),regLine=regLineOf(rk);
-h+='<section class="card"><div class="statehead"><div><div class="big"><span class="dot '+(a.registered?"on":"off")+'"></span>'+(a.registered?"Enregistré":"Non enregistré")+'</div>'
+if(showCard("hero"))h+='<section class="card"><div class="statehead"><div><div class="big"><span class="dot '+(a.registered?"on":"off")+'"></span>'+(a.registered?"Enregistré":"Non enregistré")+'</div>'
 +(regLine?'<div class="muted" style="margin-top:.4rem;font-size:14px'+(known?";opacity:.55":"")+'">'+esc(regLine)+(known?' · <i>dernier état connu</i>':"")+'</div>':"")
 +'<div '+M14+'">Compte '+esc(maskAcct(a.sipAccount))+(rk.clientApp?" · "+esc(rk.clientApp):"")+'</div>'
 +(ds?'<div style="margin-top:.35rem;font-size:14px;color:var(--rose)"><b>Désenregistré depuis '+esc(hms(ds))+'</b></div>':"")
@@ -518,6 +535,8 @@ const dispAll=stats(all).disp;const measuredAll=measuredPhotos(all).length;
 if(showCard("sante"))h+='<div class="grid2"><button class="card" data-view="sante"><div class="row muted">'+icon("heart")+'<span class="label">Santé</span></div><div '+MF+'20px;font-weight:700;margin-top:.5rem">'+pct(dispAll)+' en ligne</div><div '+M13+';margin-top:.3rem">sur '+measuredAll+' photo'+(measuredAll===1?"":"s")+' mesurée'+(measuredAll===1?"":"s")+'</div></button>'
 +'<button class="card" data-view="historique"><div class="row muted">'+icon("clock")+'<span class="label">Historique</span></div><div '+MF+'20px;font-weight:700;margin-top:.5rem">'+all.length+' horodatages</div><div '+M13+';margin-top:.3rem">depuis '+(all.length?hmOf(all[0].measuredAt):"—")+' · valeurs d\'archive non conservées</div></button></div>';
 if(showCard("numeros"))h+='<div class="spread" style="margin:.4rem 0 .8rem"><h2 style="margin:0">Tes numéros · '+d.dids.length+'</h2><button class="linkbtn" data-view="numeros">Tout voir</button></div>'+(d.dids.length?d.dids.map(numberCard).join(""):'<section class="card"><p class="muted" style="margin:0;font-size:14px">Aucun numéro dans la dernière photo.</p>'+ES+'');
+h+='<div style="margin-top:1rem"><button class="btn secondary" data-customize>Personnaliser l\'Aperçu</button></div>';
+if(state.customize)h+=customizeSheetHTML();
 return h}
 function statusPill(dis){const u=String(dis||"").toUpperCase();if(u.includes("ANSWER")&&!u.includes("NO"))return'<span class="pill ok">Répondu</span>';if(u.includes("NO ANSWER"))return'<span class="pill amber">Sans réponse</span>';if(u.includes("BUSY"))return'<span class="pill amber">Occupé</span>';if(u.includes("CANCEL"))return'<span class="pill gray">Annulé</span>';if(u.includes("FAIL"))return'<span class="pill rose">Échoué</span>';return'<span class="pill gray">'+esc(dis||"—")+"</span>"}
 /* --- Views — Appels --- */
@@ -712,7 +731,11 @@ const svv=e.target.closest("[data-sview]");if(svv){const vw=state.views[Number(s
 const svb=e.target.closest("[data-save-view]");if(svb){const nm=typeof prompt!=="undefined"?(prompt("Nom de la vue :")||"").trim():"";if(nm){if(svb.dataset.saveView==="sms"&&window.GWAdmin&&window.GWAdmin.smsViewFilters)state.views.push({n:nm,c:"sms",f:window.GWAdmin.smsViewFilters()});else state.views.push({n:nm,c:"calls",f:Object.assign({},state.cF),s:state.cS});lsSet(LS_VIEWS,JSON.stringify(state.views));render()}return}
 const callBtn=e.target.closest("[data-call-index]");if(callBtn){state.selectedCall=Number(callBtn.dataset.callIndex);render();return}
 const rs=e.target.closest("[data-refreshsec]");if(rs){state.refreshSec=Number(rs.dataset.refreshsec);lsSet(LS_REFRESH,String(state.refreshSec));startRefreshTimer();state.adminMsg=state.refreshSec?"Rafraîchissement auto : "+state.refreshSec+" s.":"Rafraîchissement auto arrêté.";audit("Réglage modifié","rafraîchissement "+(state.refreshSec?state.refreshSec+" s":"arrêté"));render();return}
-const num=e.target.closest("[data-number]");if(num){navigate("#/numeros/"+encodeURIComponent(num.dataset.number));return}const md=e.target.closest("[data-mode]");if(md){state.mode=md.dataset.mode;lsSet(LS_MODE,state.mode);render();return}const per=e.target.closest("[data-period]");if(per){state.period=per.dataset.period;lsSet(LS_PERIOD,state.period);render();return}const ch=e.target.closest("[data-chart]");if(ch){state.chart=ch.dataset.chart;render();return}if(e.target.closest("[data-refresh]")){if(state.imported){state.imported=false;state.liveBackup=null;audit("Retour à la dernière photo","rafraîchissement manuel")}load(true);return}const v=e.target.closest("[data-view]");if(v){navigate(v.dataset.route||"#/"+v.dataset.view)}});
+const num=e.target.closest("[data-number]");if(num){navigate("#/numeros/"+encodeURIComponent(num.dataset.number));return}
+if(e.target.closest("[data-customize]")){state.customize=true;render();return}
+if(e.target.closest("[data-customize-close]")){state.customize=false;render();return}
+const ctg=e.target.closest("[data-card-toggle]");if(ctg){const cid=ctg.dataset.cardToggle;const cur=state.cards?state.cards.slice():ALL_CARDS.slice();const ix=cur.indexOf(cid);if(ix>=0)cur.splice(ix,1);else cur.push(cid);state.cards=cur;lsSet(LS_CARDS,JSON.stringify(state.cards));audit("Personnalisation","carte "+cid+" "+(ix>=0?"masquée":"affichée"));render();return}
+const md=e.target.closest("[data-mode]");if(md){state.mode=md.dataset.mode;lsSet(LS_MODE,state.mode);render();return}const per=e.target.closest("[data-period]");if(per){state.period=per.dataset.period;lsSet(LS_PERIOD,state.period);render();return}const ch=e.target.closest("[data-chart]");if(ch){state.chart=ch.dataset.chart;render();return}if(e.target.closest("[data-refresh]")){if(state.imported){state.imported=false;state.liveBackup=null;audit("Retour à la dernière photo","rafraîchissement manuel")}load(true);return}const v=e.target.closest("[data-view]");if(v){navigate(v.dataset.route||"#/"+v.dataset.view)}});
 document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.id==="pin-unlock"){if(window.GWAdmin)window.GWAdmin.handlePin("pin-unlock");else ensureAdmin().then(()=>{if(window.GWAdmin)window.GWAdmin.handlePin("pin-unlock")}).catch(()=>{})}});
 document.addEventListener("input",e=>{if(e.target.id==="call-q"){state.adminFilter.q=e.target.value;state.selectedCall=null;render()}});
 document.addEventListener("change",e=>{const id=e.target.id;

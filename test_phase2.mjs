@@ -108,7 +108,7 @@ function makeApercu(state, ls, photosList) {
     (v) => Number(v).toFixed(2) + " $", { format: (v) => String(Math.round(v)) }, (v) => v + " %",
     (v) => String(v == null ? "" : v), lsSet, lsJSON, "goodone.lastReg",
     () => photosList, () => photosList, () => ({ disp: 100 }), (ps) => ps.filter((p) => !p.archive), () => 0, () => "2026-12-11",
-    () => "", () => false, () => "", () => "", () => "",
+    () => "", (id) => id === "hero", () => "", () => "", () => "",
     () => "10 déc.", () => "≈ 20 jours.", () => "", () => ""
   );
 }
@@ -343,6 +343,33 @@ test("vues SMS : smsViewFilters copie, applySmsView applique et recharge", () =>
   assert.equal(f.page, 1, "l'application d'une vue revient à la page 1");
   assert.equal(loads, 1, "loadSms relancé après application");
   assert.ok(lsCalls.some(([k]) => k === "goodone.smsF"), "filtres SMS persistés");
+});
+
+/* ============ Item 5 : feuille Personnaliser ============ */
+const custCode = consts + "\n" + slice("const SIMPLE_CARDS=", "function segModeHTML") + "\n" + slice("function customizeSheetHTML", "/* --- 6. Views");
+function makeCust(state) {
+  return new Function("state", "esc", custCode + ";return {customizeSheetHTML,showCard}")(state, esc);
+}
+
+test("Personnaliser : la feuille liste toutes les cartes avec leur état", () => {
+  const tout = makeCust({ mode: "complet", cards: null }).customizeSheetHTML();
+  for (const id of ["flow", "hero", "stats", "solde", "sms", "chart", "sante", "numeros"])
+    assert.ok(tout.includes('data-card-toggle="' + id + '"'), "interrupteur absent : " + id);
+  assert.ok(tout.includes("Messages — compteurs SMS"));
+  assert.equal((tout.match(/switch on/g) || []).length, 8, "sans préférence, tout est affiché");
+  const choisi = makeCust({ mode: "complet", cards: ["hero", "sms"] }).customizeSheetHTML();
+  assert.equal((choisi.match(/switch on/g) || []).length, 2, "seules les cartes choisies sont allumées");
+  assert.ok(choisi.includes("gardé dans ce navigateur"), "persistance locale annoncée");
+});
+
+test("Personnaliser : câblage — bouton, bascules persistées, héros conditionnel", () => {
+  const view = slice("function viewApercu()", "function statusPill");
+  assert.ok(view.includes('data-customize') && view.includes("customizeSheetHTML()"), "bouton/feuille absents de l'Aperçu");
+  assert.ok(view.includes('showCard("hero")'), "le héros n'est pas conditionnel");
+  assert.ok(html.includes("[data-card-toggle]"), "gestionnaire de bascule absent");
+  assert.ok(html.includes("LS_CARDS,JSON.stringify(state.cards)"), "persistance goodone.cards absente");
+  assert.ok(html.includes('cards:lsJSON(LS_CARDS,null)'), "restauration des cartes absente");
+  assert.ok(html.includes(".sheetwrap{"), "CSS de la feuille absent");
 });
 
 test("CSV admin : l'export transactions envoie format=csv et télécharge l'enveloppe", async () => {
