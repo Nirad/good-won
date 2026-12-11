@@ -782,7 +782,12 @@ def build_snapshot():
     pool = ThreadPoolExecutor(max_workers=5)
     try:
         f_balance = pool.submit(api_call, "getBalance")
-        f_dids = pool.submit(api_call, "getDIDsInfo")
+        # get_dids_info (cache 600 s) plutôt que l'appel direct : les
+        # reconstructions du snapshot — dont celles déclenchées par le
+        # réchauffement aux 2 minutes — ne repaient pas ~6 s de
+        # getDIDsInfo, et une panne VoIP.ms sur cette seule méthode ne
+        # tue plus le snapshot si une liste connue existe.
+        f_dids = pool.submit(get_dids_info)
         f_cdr = pool.submit(call_cdr, today, today, offset)
         f_reg = pool.submit(
             lambda: api_call("getRegistrationStatus", account=sip) if sip else {}

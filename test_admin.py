@@ -1524,3 +1524,39 @@ class TestCallsFallback(AdminTestCase):
         self.assertEqual(code, 400)
         self.assertEqual(payload["error"], "invalid_params")
         self.assertEqual(self.calls, [])
+
+
+class TestSnapshotDidCache(AdminTestCase):
+    """Le snapshot lit la liste DID via le cache partagé (Phase 1
+    perf) : reconstructions moins chères pour le réchauffement, et
+    une panne getDIDsInfo ne tue pas le snapshot si une liste connue
+    existe."""
+
+    def setUp(self):
+        super().setUp()
+        self.responses["getBalance"] = {
+            "status": "success", "balance": {"current_balance": "9.5"}}
+        self.responses["getDIDsInfo"] = {
+            "status": "success", "dids": [{"did": DID}]}
+        self.responses["getCDR"] = {"status": "success", "cdr": []}
+        self.responses["getRegistrationStatus"] = {
+            "status": "success", "registrations": []}
+
+    def did_fetches(self):
+        return len([m for m, _ in self.calls if m == "getDIDsInfo"])
+
+    def test_snapshot_reuses_cached_dids(self):
+        snap = admin.build_snapshot()
+        self.assertEqual([d["number"] for d in snap["dids"]], [DID])
+        self.assertEqual(self.did_fetches(), 1)
+        snap = admin.build_snapshot()
+        self.assertEqual([d["number"] for d in snap["dids"]], [DID])
+        self.assertEqual(self.did_fetches(), 1)
+
+    def test_snapshot_survives_did_failure_with_stale_list(self):
+        admin.get_dids_info()
+        admin._DID_CACHE.update(at=time.time() - admin.DID_CACHE_TTL - 1)
+        self.responses["getDIDsInfo"] = {"status": "ip_not_enabled"}
+        snap = admin.build_snapshot()
+        self.assertEqual(snap["status"], "ok")
+        self.assertEqual([d["number"] for d in snap["dids"]], [DID])
