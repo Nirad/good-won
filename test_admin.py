@@ -52,6 +52,9 @@ class AdminTestCase(unittest.TestCase):
         )
         urlopen_patch.start()
         self.addCleanup(urlopen_patch.stop)
+        # Les caches perf sont en processus : repartir à vide à chaque
+        # test, sinon une liste DID cachée fuirait d'un test à l'autre.
+        admin._reset_perf_caches()
 
     def _fake_urlopen(self, req, timeout=None):
         query = {
@@ -1314,3 +1317,80 @@ class TestCallsCsvExport(AdminTestCase):
         self.assertEqual(code, 400)
         self.assertEqual(payload["error"], "invalid_params")
         self.assertEqual(self.calls, [])
+
+
+class TestDidCache(AdminTestCase):
+    """Cache DID partagé (Phase 1 perf) : getDIDsInfo coûte ~6 s chez
+    VoIP.ms; calls/public_calls/sms ne doivent le payer qu'une fois
+    par TTL de 600 s, et un échec de rafraîchissement sert la dernière
+    liste connue plutôt que de faire échouer la vue."""
+
+    def setUp(self):
+        super().setUp()
+        self.responses["getDIDsInfo"] = {
+            "status": "success", "dids": [{"did": DID}]}
+        self.responses["getCDR"] = {
+            "status": "success", "cdr": list(TestCalls.ROWS)}
+        self.responses["getSMS"] = {"status": "no_sms"}
+
+    def did_fetches(self):
+        return len([m for m, _ in self.calls if m == "getDIDsInfo"])
+
+    def test_calls_and_sms_share_one_fetch(self):
+        code, _ = self.post("calls", {})
+        self.assertEqual(code, 200)
+        code, _ = self.post("public_calls", {"period": "7d"})
+        self.assertEqual(code, 200)
+        code, _ = self.post("sms", {})
+        self.assertEqual(code, 200)
+        code, _ = self.post("sms_history", {})
+        self.assertEqual(code, 200)
+        self.assertEqual(self.did_fetches(), 1)
+
+    def test_fresh_cache_hit_skips_api(self):
+        admin.get_dids_info()
+        self.assertEqual(self.did_fetches(), 1)
+        admin.get_dids_info()
+        self.assertEqual(self.did_fetches(), 1)
+        self.assertIsNotNone(admin.dids_cache_age())
+
+    def test_expired_cache_refetches(self):
+        admin.get_dids_info()
+        admin._DID_CACHE.update(at=time.time() - admin.DID_CACHE_TTL - 1)
+        self.responses["getDIDsInfo"] = {
+            "status": "success",
+            "dids": [{"did": DID}, {"did": "4385550100"}]}
+        info = admin.get_dids_info()
+        self.assertEqual(self.did_fetches(), 2)
+        self.assertEqual(len(info["dids"]), 2)
+
+    def test_stale_list_served_when_refresh_fails(self):
+        code, payload = self.post("calls", {"direction": "in"})
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["result"]["total"], 2)
+        admin._DID_CACHE.update(at=time.time() - admin.DID_CACHE_TTL - 1)
+        self.responses["getDIDsInfo"] = {"status": "ip_not_enabled"}
+        self.calls.clear()
+        code, payload = self.post(
+            "calls", {"direction": "in", "from": "2026-12-09",
+                      "to": "2026-12-10"})
+        self.assertEqual(code, 200, payload)
+        # La classification entrant repose toujours sur le DID caché.
+        self.assertEqual(payload["result"]["total"], 2)
+
+    def test_error_propagates_without_any_cache(self):
+        self.responses["getDIDsInfo"] = {"status": "ip_not_enabled"}
+        code, payload = self.post("calls", {})
+        self.assertEqual(code, 502)
+        self.assertEqual(payload["error"], "ip_not_enabled")
+
+    def test_set_sms_still_rereads_uncached(self):
+        # current_sms_delivery relit volontairement l'état frais avant
+        # une écriture : le cache ne doit pas court-circuiter cette
+        # relecture (les lignes DID de test sont incomplètes pour
+        # set_sms, on vérifie seulement que getDIDsInfo est rappelé).
+        admin.get_dids_info()
+        self.assertEqual(self.did_fetches(), 1)
+        with self.assertRaises(admin.SmsDeliveryStateUnknown):
+            admin.current_sms_delivery(DID)
+        self.assertEqual(self.did_fetches(), 2)

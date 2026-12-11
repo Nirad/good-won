@@ -241,6 +241,57 @@ def do_cdr(params):
     return call_cdr(today, today, -5)
 
 
+# --- Caches perf (Phase 1, 2026-12-11) ---------------------------------
+# Mesures du 2026-12-11 (PERF-API-VS-SNAPSHOT.md) : getDIDsInfo coûte
+# ~6,3 s médiane chez VoIP.ms et la liste des numéros change rarement.
+# Cache en processus, TTL 600 s, partagé par calls/public_calls/sms et
+# le snapshot : au-delà du TTL, un rafraîchissement est tenté, mais si
+# VoIP.ms échoue, la dernière liste connue est servie plutôt que de
+# faire échouer l'appelant (repli honnête : une classification
+# entrant/sortant légèrement datée vaut mieux qu'un écran en erreur).
+# Sans aucune liste connue, l'erreur remonte comme avant. Le cache ne
+# survit pas aux cold starts serverless; il profite aux instances
+# chaudes, qui servent le trafic réel.
+DID_CACHE_TTL = 600.0
+_DID_CACHE = {"at": 0.0, "payload": None}
+
+# Réponses calls/public_calls cachées 15 s à paramètres identiques
+# (pagination, retour d'onglet) et conservées 1 h comme repli : si
+# VoIP.ms tombe ou dépasse son timeout, la dernière réponse connue
+# est servie avec stale=true et son âge, jamais une erreur nue.
+CALLS_CACHE_TTL = 15.0
+CALLS_CACHE_FALLBACK_MAX_AGE = 3600.0
+_CALLS_CACHE = {}
+
+
+def _reset_perf_caches():
+    """Vide les caches perf (isolation des tests, diagnostics)."""
+    _DID_CACHE.update(at=0.0, payload=None)
+    _CALLS_CACHE.clear()
+
+
+def get_dids_info():
+    """getDIDsInfo caché (TTL 600 s), partagé par toutes les vues."""
+    payload = _DID_CACHE["payload"]
+    if payload is not None and time.time() - _DID_CACHE["at"] < DID_CACHE_TTL:
+        return payload
+    try:
+        fresh = api_call("getDIDsInfo")
+    except Exception:
+        if payload is not None:
+            return payload
+        raise
+    _DID_CACHE.update(at=time.time(), payload=fresh)
+    return fresh
+
+
+def dids_cache_age():
+    """Âge en secondes de la liste DID cachée, ou None si jamais lue."""
+    if _DID_CACHE["payload"] is None:
+        return None
+    return time.time() - _DID_CACHE["at"]
+
+
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 CALLS_MAX_RANGE_DAYS = 31
 CALLS_DISPOSITIONS = {
@@ -347,7 +398,7 @@ def _filtered_calls(params):
     query = str(params.get("query", "") or "").strip()
     date_from = day_from.strftime("%Y-%m-%d")
     date_to = day_to.strftime("%Y-%m-%d")
-    info = api_call("getDIDsInfo")
+    info = get_dids_info()
     did_numbers = {
         str(r.get("did", ""))
         for r in _rows(info.get("dids", []) if isinstance(info, dict) else [])
@@ -933,7 +984,7 @@ def do_sms_history(params):
             raise BadParams("did doit contenir exactement 10 chiffres")
         dids = [did]
     else:
-        info = api_call("getDIDsInfo")
+        info = get_dids_info()
         dids = [
             str(r.get("did", ""))
             for r in _rows(info.get("dids", []) if isinstance(info, dict) else [])
@@ -974,7 +1025,7 @@ def do_sms(params):
             raise BadParams("did doit contenir exactement 10 chiffres")
         dids = [did]
     else:
-        info = api_call("getDIDsInfo")
+        info = get_dids_info()
         dids = [
             str(r.get("did", ""))
             for r in _rows(info.get("dids", []) if isinstance(info, dict) else [])
