@@ -172,7 +172,9 @@ function makePhone(opts = {}) {
 }
 
 test("module : panneau délégué honnête (faits réels, aucun faux état temps réel)", () => {
-  const { GWPhone } = makePhone();
+  /* Le délégué n'est plus le défaut (l'intégré l'est depuis le
+     2026-12-11) : ce test l'épingle explicitement. */
+  const { GWPhone } = makePhone({ store: { "goodone.phone.adapter": "siperb" } });
   const out = GWPhone.viewPhone();
   for (const m of ["Téléphone délégué à Siperb", "via la passerelle Siperb", "589344_gwphone",
     "ca.voip.ms (POP 105)", "« VoIP.ms »", "Ouvrir le téléphone Siperb",
@@ -213,7 +215,7 @@ test("module : Mode Simple masque les réglages, Mode Complet les montre", () =>
 });
 
 test("adaptateur Siperb : délégué — ouvre leur téléphone, ne fabrique aucun événement", async () => {
-  const { GWPhone, opened } = makePhone();
+  const { GWPhone, opened } = makePhone({ store: { "goodone.phone.adapter": "siperb" } });
   const adapter = await GWPhone.init();
   assert.equal(adapter.id, "siperb");
   assert.equal(adapter.mode, "delegated");
@@ -340,7 +342,7 @@ test("état réel : le panneau affiche l'état Siperb fourni par le serveur", as
     assert.equal(action, "public_phone_state", "mauvaise action publique appelée");
     return { ...LIVE_OK };
   }, async () => {
-    const { GWPhone } = makePhone();
+    const { GWPhone } = makePhone({ store: { "goodone.phone.adapter": "siperb" } });
     const first = GWPhone.viewPhone();
     assert.ok(!first.includes("État en direct (Siperb)"),
       "un état est affiché avant même la réponse du serveur");
@@ -362,7 +364,7 @@ test("état réel : téléphone web fermé et repli stale signalés honnêtement
     ...LIVE_OK, phoneOpen: false, phoneExpiresAt: "2026-12-11T19:00:00.000Z",
     stale: true, cacheAgeSeconds: 125, staleReason: "http_500",
   }), async () => {
-    const { GWPhone } = makePhone();
+    const { GWPhone } = makePhone({ store: { "goodone.phone.adapter": "siperb" } });
     GWPhone.viewPhone();
     await flush(); await flush();
     const out = GWPhone.viewPhone();
@@ -380,7 +382,7 @@ test("état réel : non configuré côté serveur → mention discrète, panneau
     phoneExpiresAt: null, phoneLatencyMs: null,
     measuredAt: "2026-12-11T15:29:30-05:00",
   }), async () => {
-    const { GWPhone } = makePhone();
+    const { GWPhone } = makePhone({ store: { "goodone.phone.adapter": "siperb" } });
     GWPhone.viewPhone();
     await flush(); await flush();
     const out = GWPhone.viewPhone();
@@ -395,7 +397,7 @@ test("état réel : non configuré côté serveur → mention discrète, panneau
 
 test("état réel : serveur injoignable (publicAction → null) → mention discrète, rien d'inventé", async () => {
   await withPublicAction(async () => null, async () => {
-    const { GWPhone } = makePhone();
+    const { GWPhone } = makePhone({ store: { "goodone.phone.adapter": "siperb" } });
     GWPhone.viewPhone();
     await flush(); await flush();
     const out = GWPhone.viewPhone();
@@ -636,7 +638,7 @@ test("état réel : connexion introuvable chez Siperb → dit tel quel", async (
     ...LIVE_OK, connectionFound: false, connectionEnabled: false,
     registrar: null, sbc: null, sipAccount: null,
   }), async () => {
-    const { GWPhone } = makePhone();
+    const { GWPhone } = makePhone({ store: { "goodone.phone.adapter": "siperb" } });
     GWPhone.viewPhone();
     await flush(); await flush();
     const out = GWPhone.viewPhone();
@@ -645,4 +647,114 @@ test("état réel : connexion introuvable chez Siperb → dit tel quel", async (
     assert.ok(out.includes("Ouvert"),
       "l'état du téléphone web reste lu même sans connexion");
   });
+});
+
+/* --- Défaut = téléphone intégré (demande de Jean-Martin,
+   2026-12-11, après son premier appel intégré réussi) --- */
+test("défaut : sans aucun choix stocké, l'adaptateur est le téléphone intégré", async () => {
+  const { GWPhone } = makePhone();
+  assert.equal(GWPhone.settings().adapter, "siperb-native",
+    "le défaut stocké doit être l'intégré");
+  const adapter = await GWPhone.init();
+  assert.equal(adapter.id, "siperb-native");
+  assert.equal(adapter.mode, "native");
+  const out = GWPhone.viewPhone();
+  assert.ok(out.includes("Téléphone intégré"),
+    "le panneau intégré n'est pas celui affiché par défaut");
+  assert.ok(!out.includes("Téléphone délégué à Siperb"),
+    "le panneau délégué s'affiche par défaut");
+});
+
+test("défaut : un choix stocké explicitement (délégué) reste respecté", async () => {
+  const { GWPhone } = makePhone({ store: { "goodone.phone.adapter": "siperb" } });
+  assert.equal(GWPhone.settings().adapter, "siperb",
+    "le choix stocké a été écrasé par le nouveau défaut");
+  const adapter = await GWPhone.init();
+  assert.equal(adapter.id, "siperb");
+  assert.equal(adapter.mode, "delegated");
+  assert.ok(GWPhone.viewPhone().includes("Téléphone délégué à Siperb"),
+    "le panneau du choix stocké n'est pas affiché");
+});
+
+test("réglages : l'intégré est proposé en premier, le délégué en deuxième, libellés clairs", () => {
+  const { GWPhone } = makePhone({ mode: "complet" });
+  const out = GWPhone.viewPhone();
+  assert.ok(out.includes("Téléphone intégré (recommandé)"), "libellé de l'intégré absent");
+  assert.ok(out.includes("Téléphone Siperb (onglet externe)"), "libellé du délégué absent");
+  const iNative = out.indexOf('value="siperb-native"');
+  const iDelegated = out.indexOf('value="siperb"');
+  assert.ok(iNative >= 0 && iDelegated > iNative,
+    "l'intégré doit apparaître avant le délégué dans les réglages");
+  assert.ok(out.includes('<option value="siperb-native" selected>'),
+    "par défaut, l'option sélectionnée doit être l'intégré");
+});
+
+/* --- Délai de son (~5 s) : journal de minutage + préchauffage --- */
+test("minutage : chaque étape de la connexion et de l'appel est journalisée et affichée", async () => {
+  const ss = makeSessionStorage({ "goodone.adminPassword": "pw-admin" });
+  const sdk = makeFakeSdk();
+  await withNativeEnv({ ss, fetchImpl: bootFetch(BOOT_OK) }, async () => {
+    const fields = { "phone-number": { value: "5143828498" } };
+    const { GWPhone } = makePhone({ store: { ...NATIVE_STORE }, fields, winExtra: { phone: sdk } });
+    await GWPhone.init();
+    await GWPhone.handle("register");
+    sdk.emit("SipProviderStatus", "Registered");
+    await GWPhone.handle("call");
+    await flush();
+    sdk.emit("OnCallAnswered", { SessionId: "sdk-sess-1" });
+    sdk.emit("OnSessionTimer", { SessionId: "sdk-sess-1", Timer: 1 });
+    const labels = GWPhone.timingLog().map((e) => e.label).join(" | ");
+    for (const m of ["Connexion demandée", "Moteur chargé", "Amorce serveur reçue",
+      "Moteur initialisé", "Ligne prête", "Appel composé", "Composition envoyée au moteur",
+      "Appel répondu", "Premier relevé du compteur"])
+      assert.ok(labels.includes(m), "étape absente du journal de minutage : " + m);
+    const offsets = GWPhone.timingLog().map((e) => e.offsetSec);
+    assert.ok(offsets.every((v, i) => i === 0 || v >= offsets[i - 1]),
+      "les horodatages du journal ne sont pas croissants");
+    assert.ok(GWPhone.viewPhone().includes("Journal de minutage"),
+      "le journal n'est pas affiché dans le panneau");
+  });
+});
+
+test("minutage : une erreur média du moteur est journalisée, plus avalée en silence", async () => {
+  const ss = makeSessionStorage({ "goodone.adminPassword": "pw-admin" });
+  const sdk = makeFakeSdk();
+  await withNativeEnv({ ss, fetchImpl: bootFetch(BOOT_OK) }, async () => {
+    const { GWPhone } = makePhone({ store: { ...NATIVE_STORE }, winExtra: { phone: sdk } });
+    await GWPhone.init();
+    await GWPhone.handle("register");
+    sdk.emit("OnMediaError", { Type: "AudioOutputError", SessionId: "sdk-sess-1" });
+    assert.ok(GWPhone.timingLog().some((e) => e.label.includes("AudioOutputError")),
+      "l'erreur média n'apparaît pas dans le journal");
+  });
+});
+
+test("préchauffage : dès la ligne prête, le micro est demandé une fois puis relâché", async () => {
+  const ss = makeSessionStorage({ "goodone.adminPassword": "pw-admin" });
+  const sdk = makeFakeSdk();
+  let gumCalls = 0, stopped = 0;
+  const navDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { mediaDevices: { getUserMedia: async () => { gumCalls++; return { getTracks: () => [{ stop: () => { stopped++; } }] }; } } },
+  });
+  try {
+    await withNativeEnv({ ss, fetchImpl: bootFetch(BOOT_OK) }, async () => {
+      const { GWPhone } = makePhone({ store: { ...NATIVE_STORE }, winExtra: { phone: sdk } });
+      await GWPhone.init();
+      await GWPhone.handle("register");
+      sdk.emit("SipProviderStatus", "Registered");
+      await flush(); await flush();
+      assert.equal(gumCalls, 1, "getUserMedia doit être appelé exactement une fois au préchauffage");
+      assert.equal(stopped, 1, "la piste du micro préchauffé doit être relâchée aussitôt");
+      assert.ok(GWPhone.timingLog().some((e) => e.label.includes("Micro préchauffé")),
+        "le préchauffage du micro n'est pas journalisé");
+      sdk.emit("SipProviderStatus", "Registered");
+      await flush();
+      assert.equal(gumCalls, 1, "le préchauffage ne doit pas se répéter à chaque événement");
+    });
+  } finally {
+    if (navDesc) Object.defineProperty(globalThis, "navigator", navDesc);
+    else delete globalThis.navigator;
+  }
 });
