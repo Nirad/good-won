@@ -232,6 +232,127 @@ def do_cdr(params):
     return call_cdr(today, today, -5)
 
 
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+CALLS_MAX_RANGE_DAYS = 31
+CALLS_DISPOSITIONS = {
+    "ANSWERED": "answered",
+    "NO ANSWER": "noanswer",
+    "NOANSWER": "noanswer",
+    "BUSY": "busy",
+}
+
+
+def _parse_day(value, name):
+    text = str(value).strip()
+    if not DATE_RE.match(text):
+        raise BadParams(name + " doit être une date YYYY-MM-DD")
+    try:
+        return datetime.strptime(text, "%Y-%m-%d").date()
+    except ValueError:
+        raise BadParams(name + " doit être une date YYYY-MM-DD valide")
+
+
+def _parse_int_param(value, name, minimum, maximum, default):
+    if value is None:
+        return default
+    if isinstance(value, bool) or (
+        isinstance(value, float) and not value.is_integer()
+    ):
+        raise BadParams(name + " doit être un entier")
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        raise BadParams(name + " doit être un entier")
+    if number < minimum or (maximum is not None and number > maximum):
+        if maximum is None:
+            raise BadParams(name + " doit être ≥ " + str(minimum))
+        raise BadParams(
+            name + " doit être entre " + str(minimum) + " et " + str(maximum)
+        )
+    return number
+
+
+def do_calls(params):
+    # Journal d'appels paginé et filtré côté serveur (lecture seule).
+    # Direction et disposition normalisées EXACTEMENT comme
+    # build_snapshot : entrant si la description commence par « IN »
+    # ou si la destination est un de nos DID; disposition ANSWERED /
+    # NO ANSWER / BUSY reconnues, tout le reste tombe dans « failed ».
+    today = toronto_today()
+    day_from = _parse_day(params.get("from") or today, "from")
+    day_to = _parse_day(params.get("to") or today, "to")
+    if day_from > day_to:
+        raise BadParams("from doit être avant ou égal à to")
+    range_capped = False
+    if (day_to - day_from).days >= CALLS_MAX_RANGE_DAYS:
+        day_to = day_from + timedelta(days=CALLS_MAX_RANGE_DAYS - 1)
+        range_capped = True
+    direction = str(params.get("direction", "all") or "all").strip().lower()
+    if direction not in ("all", "in", "out"):
+        raise BadParams("direction doit valoir all, in ou out")
+    disp_filter = str(
+        params.get("disposition", "all") or "all").strip().lower()
+    if disp_filter not in ("all", "answered", "noanswer", "busy", "failed"):
+        raise BadParams(
+            "disposition doit valoir all, answered, noanswer, busy ou failed")
+    query = str(params.get("query", "") or "").strip().lower()
+    page = _parse_int_param(params.get("page"), "page", 1, None, 1)
+    page_size = _parse_int_param(
+        params.get("pageSize"), "pageSize", 1, 100, 20)
+    date_from = day_from.strftime("%Y-%m-%d")
+    date_to = day_to.strftime("%Y-%m-%d")
+    info = api_call("getDIDsInfo")
+    did_numbers = {
+        str(r.get("did", ""))
+        for r in _rows(info.get("dids", []) if isinstance(info, dict) else [])
+    }
+    resp = call_cdr(date_from, date_to, -5)
+    items = []
+    for row in _rows(resp.get("cdr", []) if isinstance(resp, dict) else []):
+        disposition = str(row.get("disposition", "")).upper()
+        key = CALLS_DISPOSITIONS.get(disposition, "failed")
+        destination = str(row.get("destination", ""))
+        description = str(row.get("description", ""))
+        is_inbound = (
+            description.upper().startswith("IN") or destination in did_numbers
+        )
+        if direction == "in" and not is_inbound:
+            continue
+        if direction == "out" and is_inbound:
+            continue
+        if disp_filter != "all" and key != disp_filter:
+            continue
+        callerid = str(row.get("callerid", ""))
+        if query and query not in (
+            callerid + " " + destination + " " + description
+        ).lower():
+            continue
+        items.append({
+            "date": str(row.get("date", "")),
+            "callerid": callerid,
+            "destination": destination,
+            "description": description,
+            "disposition": disposition or "UNKNOWN",
+            "durationSeconds": int(
+                _num(row.get("seconds", row.get("duration", 0)))),
+            "total": _num(row.get("total", 0)),
+        })
+    items.sort(key=lambda c: c["date"], reverse=True)
+    total = len(items)
+    pages = (total + page_size - 1) // page_size if total else 0
+    start = (page - 1) * page_size
+    return {
+        "total": total,
+        "page": page,
+        "pageSize": page_size,
+        "pages": pages,
+        "rangeCapped": range_capped,
+        "from": date_from,
+        "to": date_to,
+        "items": items[start:start + page_size],
+    }
+
+
 # getDIDsInfo field names for SMS delivery are not documented in this repo
 # (only sms_enabled is used locally). Accept the plausible aliases, but
 # require a complete, unambiguous current state before writing: setSMS
@@ -842,6 +963,7 @@ ACTIONS = {
     "ip_status": do_ip_status,
     "status": do_status,
     "cdr": do_cdr,
+    "calls": do_calls,
     "set_sms": do_set_sms,
     "set_routing": do_set_routing,
     "set_pop": do_set_pop,

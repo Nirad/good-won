@@ -799,3 +799,159 @@ class TestSnapshotEdgeCacheHeaders(unittest.TestCase):
                                return_value=(200, {"ok": True})):
             h.do_POST()
         self.assertEqual(sent["headers"].get("Cache-Control"), "no-store")
+
+
+class TestCalls(AdminTestCase):
+    """Action calls : journal paginé et filtré côté serveur."""
+
+    ROWS = [
+        {"date": "2026-12-10 11:42:26", "callerid": "8195550100",
+         "destination": DID, "description": "Inbound DID",
+         "disposition": "NO ANSWER", "seconds": "0", "total": "0"},
+        {"date": "2026-12-10 10:00:00", "callerid": DID,
+         "destination": "8195550100", "description": "Outbound",
+         "disposition": "ANSWERED", "seconds": "120", "total": "0.018"},
+        {"date": "2026-12-09 09:00:00", "callerid": "4385550100",
+         "destination": "5145550199", "description": "Outbound MTL",
+         "disposition": "BUSY", "seconds": "0", "total": "0"},
+        {"date": "2026-12-09 08:00:00", "callerid": "8195550100",
+         "destination": DID, "description": "Inbound DID",
+         "disposition": "FAILED", "seconds": "0", "total": "0"},
+    ]
+
+    def setUp(self):
+        super().setUp()
+        self.responses["getDIDsInfo"] = {"status": "success",
+                                         "dids": [{"did": DID}]}
+        self.responses["getCDR"] = {"status": "success",
+                                    "cdr": list(self.ROWS)}
+
+    def result(self, params=None):
+        code, payload = self.post("calls", params or {})
+        self.assertEqual(code, 200, payload)
+        return payload["result"]
+
+    def test_defaults_today_shape_and_sort(self):
+        res = self.result()
+        self.assertEqual(res["total"], 4)
+        self.assertEqual(res["page"], 1)
+        self.assertEqual(res["pageSize"], 20)
+        self.assertEqual(res["pages"], 1)
+        self.assertFalse(res["rangeCapped"])
+        today = admin.toronto_today()
+        self.assertEqual(res["from"], today)
+        self.assertEqual(res["to"], today)
+        dates = [i["date"] for i in res["items"]]
+        self.assertEqual(dates, sorted(dates, reverse=True))
+        self.assertEqual(
+            set(res["items"][0]),
+            {"date", "callerid", "destination", "description",
+             "disposition", "durationSeconds", "total"})
+        self.assertEqual(res["items"][1]["durationSeconds"], 120)
+        self.assertEqual(res["items"][1]["total"], 0.018)
+        sent = [q for m, q in self.calls if m == "getCDR"]
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0]["date_from"], today)
+        self.assertEqual(sent[0]["date_to"], today)
+        self.assertEqual(sent[0]["timezone"], "-5")
+        self.assertEqual(sent[0]["answered"], "1")
+        self.assertEqual(sent[0]["noanswer"], "1")
+        self.assertEqual(sent[0]["busy"], "1")
+        self.assertEqual(sent[0]["failed"], "1")
+
+    def test_direction_filters_use_snapshot_criterion(self):
+        # Entrant : description « In… » OU destination = un de nos DID.
+        res = self.result({"direction": "in",
+                           "from": "2026-12-09", "to": "2026-12-10"})
+        self.assertEqual(res["total"], 2)
+        self.assertEqual([i["disposition"] for i in res["items"]],
+                         ["NO ANSWER", "FAILED"])
+        res = self.result({"direction": "out",
+                           "from": "2026-12-09", "to": "2026-12-10"})
+        self.assertEqual(res["total"], 2)
+        self.assertEqual([i["disposition"] for i in res["items"]],
+                         ["ANSWERED", "BUSY"])
+
+    def test_disposition_filters(self):
+        base = {"from": "2026-12-09", "to": "2026-12-10"}
+        for value, expected in (("answered", 1), ("noanswer", 1),
+                                ("busy", 1), ("failed", 1)):
+            res = self.result(dict(base, disposition=value))
+            self.assertEqual(res["total"], expected, value)
+        res = self.result(dict(base, disposition="answered"))
+        self.assertEqual(res["items"][0]["callerid"], DID)
+
+    def test_query_case_insensitive_substring(self):
+        base = {"from": "2026-12-09", "to": "2026-12-10"}
+        res = self.result(dict(base, query="inbound did"))
+        self.assertEqual(res["total"], 2)
+        res = self.result(dict(base, query="8195550100"))
+        self.assertEqual(res["total"], 3)
+        res = self.result(dict(base, query="OUTBOUND MTL"))
+        self.assertEqual(res["total"], 1)
+        res = self.result(dict(base, query="zzz-absent"))
+        self.assertEqual(res["total"], 0)
+        self.assertEqual(res["items"], [])
+
+    def test_pagination_and_bounds(self):
+        base = {"from": "2026-12-09", "to": "2026-12-10", "pageSize": 2}
+        res = self.result(dict(base, page=1))
+        self.assertEqual(res["total"], 4)
+        self.assertEqual(res["pages"], 2)
+        self.assertEqual([i["date"] for i in res["items"]],
+                         ["2026-12-10 11:42:26", "2026-12-10 10:00:00"])
+        res = self.result(dict(base, page=2))
+        self.assertEqual([i["date"] for i in res["items"]],
+                         ["2026-12-09 09:00:00", "2026-12-09 08:00:00"])
+        res = self.result(dict(base, page=3))
+        self.assertEqual(res["items"], [])
+        self.assertEqual(res["total"], 4)
+        self.assertEqual(res["pages"], 2)
+        self.assertEqual(res["page"], 3)
+
+    def test_no_cdr_is_empty_not_error(self):
+        self.responses["getCDR"] = {"status": "no_cdr"}
+        res = self.result()
+        self.assertEqual(res["total"], 0)
+        self.assertEqual(res["items"], [])
+        self.assertEqual(res["pages"], 0)
+
+    def test_range_capped_at_31_days(self):
+        res = self.result({"from": "2026-10-01", "to": "2026-12-10"})
+        self.assertTrue(res["rangeCapped"])
+        self.assertEqual(res["from"], "2026-10-01")
+        self.assertEqual(res["to"], "2026-10-31")
+        sent = [q for m, q in self.calls if m == "getCDR"]
+        self.assertEqual(sent[0]["date_from"], "2026-10-01")
+        self.assertEqual(sent[0]["date_to"], "2026-10-31")
+        # Exactement 31 jours inclusifs : pas de plafond.
+        res = self.result({"from": "2026-11-09", "to": "2026-12-09"})
+        self.assertFalse(res["rangeCapped"])
+        self.assertEqual(res["to"], "2026-12-09")
+
+    def test_invalid_params_400_no_api_call(self):
+        bad_params = [
+            {"from": "2026-13-01"},
+            {"from": "10/12/2026"},
+            {"to": "pas-une-date"},
+            {"from": "2026-12-10", "to": "2026-12-09"},
+            {"pageSize": 0},
+            {"pageSize": 101},
+            {"pageSize": "abc"},
+            {"page": 0},
+            {"page": -2},
+            {"direction": "sideways"},
+            {"disposition": "weird"},
+        ]
+        for params in bad_params:
+            self.calls.clear()
+            code, payload = self.post("calls", params)
+            self.assertEqual(code, 400, params)
+            self.assertEqual(payload["error"], "invalid_params")
+            self.assertTrue(payload["message"])
+            self.assertEqual(self.calls, [], params)
+
+    def test_requires_auth(self):
+        code, _ = self.post("calls", {}, password="wrong")
+        self.assertEqual(code, 401)
+        self.assertEqual(self.calls, [])
