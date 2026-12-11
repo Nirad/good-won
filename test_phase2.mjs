@@ -409,6 +409,48 @@ test("pagination SMS : goto borne la page et persiste", () => {
   assert.equal(smsF.page, 4, "jamais au-delà de la dernière page connue");
 });
 
+/* ============ Item 7 : recherche Numéros ============ */
+const numerosCode = consts + "\n" + slice("function healthOf", "function viewDetail");
+function makeNumeros(state) {
+  return new Function(
+    "state", "esc", "icon", "maskNum", "city", "hmsOf", "perNumberStats", "numberCard",
+    numerosCode + ";return viewNumeros"
+  )(state, esc, () => "", (n) => String(n || ""), (d) => String(d.description || "").split(",")[0].trim(),
+    () => "13 h 00 min 00 s", () => [], (d) => "CARTE:" + d.number);
+}
+const numerosData = () => ({
+  measuredAt: "2026-12-11T13:00:00-05:00",
+  account: { registered: true },
+  dids: [
+    { number: "4388208491", description: "Montreal, QC", routing: "account:589344", smsEnabled: true, twoFactorStatus: "rejected" },
+    { number: "5143828498", description: "Montréal, QC", routing: "account:589344", smsEnabled: true },
+    { number: "8734730882", description: "Amos, QC", routing: "account:589344", smsEnabled: false },
+  ],
+  recentCalls: [],
+});
+
+test("Numéros : sans recherche, tout s'affiche; le champ est présent", () => {
+  const out = makeNumeros({ data: numerosData(), numQ: "" })();
+  assert.ok(out.includes('id="num-q"'), "champ de recherche absent");
+  for (const n of ["4388208491", "5143828498", "8734730882"]) assert.ok(out.includes(n), n);
+});
+
+test("Numéros : tolérance au formatage et aux accents", () => {
+  const parNumero = makeNumeros({ data: numerosData(), numQ: "(438) 820-84" })();
+  assert.ok(parNumero.includes("4388208491") && !parNumero.includes("5143828498"), "recherche par chiffres formatés");
+  const parVille = makeNumeros({ data: numerosData(), numQ: "montreal" })();
+  assert.ok(parVille.includes("4388208491") && parVille.includes("5143828498"), "« montreal » sans accent trouve Montréal");
+  assert.ok(!parVille.includes("8734730882"));
+  const parRoutage = makeNumeros({ data: numerosData(), numQ: "589344" })();
+  assert.ok(parRoutage.includes("4388208491"), "recherche par routage");
+});
+
+test("Numéros : aucune correspondance = message honnête, pas de liste vide muette", () => {
+  const out = makeNumeros({ data: numerosData(), numQ: "zzz" })();
+  assert.ok(out.includes("Aucun numéro ne correspond à « zzz »"), out);
+  assert.ok(!out.includes("CARTE:"), "aucune carte ne doit s'afficher");
+});
+
 test("CSV admin : l'export transactions envoie format=csv et télécharge l'enveloppe", async () => {
   const state = { voipms: { msg: "" }, data: null, audit: [] };
   const { fn, calls, downloads } = makeHandler(state, { did: "", q: "", days: 90, page: 1, size: 20 }, {
