@@ -19,6 +19,7 @@ Cloudflare Workers (`cloudflare/`, voir son README).
 | `test_autorun.py` | Tests hors-ligne du calcul CDR. |
 | `build_snapshot_payload.py` | Construit le payload `importsnapshot` (Good one) depuis les réponses API brutes, types garantis du premier coup. |
 | `test_build_snapshot_payload.py` | Tests hors-ligne du payload (cas tordus : disposition `0`, durées en string, champs manquants). |
+| `test_deploy_parity.py` | Garde-fou : le canal par fichiers de `deploy_vercel.py` doit déployer exactement la même structure que le canal inline (même liste de fichiers, même `vercel.json`, fonction `api/admin.py` routée à l'identique, aucun split `app.css`/`app.js`). |
 | `Dockerfile` / `Procfile` | Démarrage prêt pour un hébergeur public (Docker ou plateforme type Render/Railway/Fly). |
 | `api/admin.py` | Fonction serveur Vercel : snapshot live public assaini (CORS `*`, cache 60 s) + vraie admin POST protégée par `ADMIN_PASSWORD`. Identifiants en variables d'environnement seulement. |
 | `api/autorun.py`, `api/data.py` | Variantes serveur du polling / des données. |
@@ -261,7 +262,7 @@ Le script est en lecture seule : aucun credential lu, `data.json` et
 
 ```sh
 python3 -m py_compile autorun.py server.py build_snapshot_payload.py api/admin.py
-python3 -m unittest test_autorun test_admin test_build_snapshot_payload -v
+python3 -m unittest test_autorun test_admin test_build_snapshot_payload test_deploy_parity -v
 node --test cloudflare/test/worker.test.mjs
 python3 autorun.py --once   # sans identifiants : doit sortir proprement
 ```
@@ -317,4 +318,25 @@ la photo précédente. Vérification :
 `curl https://<ton-projet>.vercel.app/api/admin?action=snapshot`
 → `status:"ok"` et `measuredAt` frais.
 
-<!-- test déploiement auto sur push main — 2026-12-11 -->
+## Module Téléphone (phone.js)
+
+Le téléphone est un module autonome et débranchable : un seul fichier
+(`phone.js`), chargé à la demande, un seul point d'accroche dans
+`index.html`. Le retirer ramène le tableau exactement comme avant.
+Deux adaptateurs derrière la même interface :
+
+- **Délégué Siperb** (défaut) : ouvre le téléphone web de Siperb et
+  affiche l'état réel de la connexion via l'action publique
+  `public_phone_state` (liste blanche stricte, aucun secret exposé).
+- **Siperb intégré** : un vrai téléphone HTML5 dans le navigateur —
+  notre interface (clavier, états d'appel, DTMF, muet) pilotant le
+  moteur headless de Siperb en mode Proxy, donc le mot de passe SIP
+  du compte ne touche jamais le navigateur. L'amorce
+  (`phone_bootstrap`) est protégée par le mot de passe admin du
+  tableau : le jeton de session Siperb vaut une clé d'API, il n'est
+  remis qu'au navigateur du propriétaire, en mémoire seulement.
+
+Configuration serveur (variables d'environnement Vercel, Production) :
+`SIPERB_PAT` (jeton d'accès personnel Siperb) et `SIPERB_DEVICE_TOKEN`
+(appareil de type Script en mode Proxy). Aucun secret dans le code,
+la page ou le dépôt.
