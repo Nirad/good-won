@@ -1451,3 +1451,76 @@ class TestCallsCache(AdminTestCase):
         self.assertEqual(payload["result"]["total"], 0)
         self.assertEqual(self.cdr_fetches(), 2)
         self.assertNotIn("cacheAgeSeconds", payload["result"])
+
+
+class TestCallsFallback(AdminTestCase):
+    """Repli honnête calls/public_calls (Phase 1 perf) : si VoIP.ms
+    échoue alors qu'une réponse connue existe pour les mêmes
+    paramètres, la servir marquée stale avec son âge; sinon l'erreur
+    remonte comme avant. Un paramètre invalide reste un 400."""
+
+    def setUp(self):
+        super().setUp()
+        self.responses["getDIDsInfo"] = {
+            "status": "success", "dids": [{"did": DID}]}
+        self.responses["getCDR"] = {
+            "status": "success", "cdr": list(TestCalls.ROWS)}
+
+    def age_entries(self, seconds):
+        for entry in admin._CALLS_CACHE.values():
+            entry["at"] -= seconds
+
+    def test_stale_served_on_voipms_error(self):
+        code, first = self.post("public_calls", {"period": "30d"},
+                                password="")
+        self.assertEqual(code, 200, first)
+        self.age_entries(60)  # expiré pour le TTL 15 s, frais pour le repli
+        self.responses["getCDR"] = {"status": "ip_not_enabled"}
+        code, payload = self.post("public_calls", {"period": "30d"},
+                                  password="")
+        self.assertEqual(code, 200, payload)
+        result = payload["result"]
+        self.assertTrue(result["stale"])
+        self.assertEqual(result["staleReason"], "ip_not_enabled")
+        self.assertGreaterEqual(result["cacheAgeSeconds"], 59)
+        self.assertEqual(result["total"], first["result"]["total"])
+        self.assertEqual(result["totalCost"], first["result"]["totalCost"])
+
+    def test_stale_served_on_timeout_error(self):
+        code, _ = self.post("calls", {})
+        self.assertEqual(code, 200)
+        self.age_entries(30)
+        self.responses["getCDR"] = {"status": "success", "cdr": []}
+        with mock.patch.object(
+                admin, "call_cdr",
+                side_effect=TimeoutError("temps dépassé")):
+            code, payload = self.post("calls", {})
+        self.assertEqual(code, 200, payload)
+        self.assertTrue(payload["result"]["stale"])
+        self.assertEqual(payload["result"]["staleReason"], "TimeoutError")
+
+    def test_error_without_cache_stays_502(self):
+        self.responses["getCDR"] = {"status": "ip_not_enabled"}
+        code, payload = self.post("calls", {})
+        self.assertEqual(code, 502)
+        self.assertEqual(payload["error"], "ip_not_enabled")
+
+    def test_ancient_entry_not_served(self):
+        code, _ = self.post("calls", {})
+        self.assertEqual(code, 200)
+        self.age_entries(admin.CALLS_CACHE_FALLBACK_MAX_AGE + 1)
+        self.responses["getCDR"] = {"status": "ip_not_enabled"}
+        code, payload = self.post("calls", {})
+        self.assertEqual(code, 502)
+        self.assertEqual(payload["error"], "ip_not_enabled")
+
+    def test_bad_params_never_falls_back(self):
+        code, _ = self.post("calls", {})
+        self.assertEqual(code, 200)
+        self.age_entries(60)
+        self.responses["getCDR"] = {"status": "ip_not_enabled"}
+        self.calls.clear()
+        code, payload = self.post("calls", {"direction": "sideways"})
+        self.assertEqual(code, 400)
+        self.assertEqual(payload["error"], "invalid_params")
+        self.assertEqual(self.calls, [])

@@ -493,7 +493,25 @@ def do_calls(params):
         result = dict(entry["result"])
         result["cacheAgeSeconds"] = round(now - entry["at"], 1)
         return result
-    result = _do_calls_compute(params, fmt, page, page_size)
+    try:
+        result = _do_calls_compute(params, fmt, page, page_size)
+    except BadParams:
+        raise  # un paramètre invalide reste un 400, jamais un repli
+    except Exception as exc:
+        # Repli honnête : VoIP.ms lent (timeout 30 s de api_call) ou en
+        # erreur — si une réponse connue existe pour ces paramètres,
+        # la servir avec son âge explicite plutôt qu'une erreur nue.
+        # Au-delà d'une heure, ou sans rien en cache, l'erreur remonte.
+        if entry is not None and (
+                now - entry["at"] < CALLS_CACHE_FALLBACK_MAX_AGE):
+            stale = dict(entry["result"])
+            stale["stale"] = True
+            stale["cacheAgeSeconds"] = round(now - entry["at"], 1)
+            stale["staleReason"] = (
+                exc.code if isinstance(exc, VoipmsError)
+                else type(exc).__name__)
+            return stale
+        raise
     if len(_CALLS_CACHE) > 128:
         _CALLS_CACHE.clear()
     _CALLS_CACHE[key] = {"at": now, "result": result}
