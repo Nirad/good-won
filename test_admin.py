@@ -330,6 +330,17 @@ class TestPublicSnapshot(AdminTestCase):
         self.assertNotIn(ENV["ADMIN_PASSWORD"], blob)
         self.assertNotIn("api_password", blob)
 
+    def test_snapshot_no_cdr_is_empty_day_not_502(self):
+        # VoIP.ms répond "no_cdr" les jours sans appel : état vide
+        # normal, le snapshot doit sortir en 200 avec un CDR à zéro.
+        self.responses["getCDR"] = {"status": "no_cdr"}
+        code, payload = admin.handle_request(
+            "GET", {}, b"", "/api/admin?action=snapshot")
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["status"], "ok")
+        self.assertEqual(payload["cdr"]["total"], 0)
+        self.assertEqual(payload["recentCalls"], [])
+
     def test_snapshot_cached_60s(self):
         admin.handle_request("GET", {}, b"", "/api/admin?action=snapshot")
         first = list(self.methods_called())

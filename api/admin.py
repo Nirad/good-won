@@ -159,6 +159,24 @@ def call_subaccounts():
     return part
 
 
+def call_cdr(date_from, date_to, tz):
+    # getCDR répond status "no_cdr" quand il n'y a aucun appel dans la
+    # période (état vide normal, fréquent juste après minuit) au lieu de
+    # success + liste vide. Le normaliser ici seulement : sans ça,
+    # l'endpoint snapshot public retournait 502 les jours sans appel,
+    # après plusieurs secondes d'attente, et le tableau restait figé
+    # sur son repli. Tout autre statut reste une erreur.
+    try:
+        return api_call(
+            "getCDR", date_from=date_from, date_to=date_to, answered=1,
+            noanswer=1, busy=1, failed=1, timezone=tz,
+        )
+    except VoipmsError as exc:
+        if exc.code == "no_cdr":
+            return {"status": "success", "cdr": []}
+        raise
+
+
 def do_status(params):
     sip = env("VOIPMS_SIP_ACCOUNT")
     result = {
@@ -182,16 +200,7 @@ def do_status(params):
 
 def do_cdr(params):
     today = toronto_today()
-    return api_call(
-        "getCDR",
-        date_from=today,
-        date_to=today,
-        answered=1,
-        noanswer=1,
-        busy=1,
-        failed=1,
-        timezone=-5,
-    )
+    return call_cdr(today, today, -5)
 
 
 # getDIDsInfo field names for SMS delivery are not documented in this repo
@@ -384,10 +393,7 @@ def build_snapshot():
     sip = env("VOIPMS_SIP_ACCOUNT")
     balance_resp = api_call("getBalance")
     dids_resp = api_call("getDIDsInfo")
-    cdr_resp = api_call(
-        "getCDR", date_from=today, date_to=today, answered=1,
-        noanswer=1, busy=1, failed=1, timezone=offset,
-    )
+    cdr_resp = call_cdr(today, today, offset)
     reg_resp = (
         api_call("getRegistrationStatus", account=sip) if sip else {}
     )
