@@ -310,15 +310,20 @@ const lsGet=k=>{try{return typeof localStorage!=="undefined"?localStorage.getIte
 const lsSet=(k,v)=>{try{if(typeof localStorage!=="undefined")localStorage.setItem(k,v)}catch(e){}if(typeof scheduleTableauPush==="function"&&(k===LS_MASK||k===LS_REFRESH||k===LS_THRESH||k===LS_NOTES||k===LS_AUDIT))scheduleTableauPush()};
 const lsDel=k=>{try{if(typeof localStorage!=="undefined")localStorage.removeItem(k)}catch(e){}};
 function lsJSON(k,fallback){try{const v=lsGet(k);return v?JSON.parse(v):fallback}catch(e){return fallback}}
+/* Lecture tolérante de tableau : une valeur stockée qui n'est pas un
+   tableau (forme héritée, écriture partielle, autre version) retombe
+   sur le repli au lieu de planter le rendu — les entrées valides d'un
+   vrai tableau sont conservées telles quelles, rien n'est effacé. */
+function lsArr(k,fallback){const v=lsJSON(k,fallback);return Array.isArray(v)?v:fallback}
 const ssGet=k=>{try{return typeof sessionStorage!=="undefined"?sessionStorage.getItem(k):null}catch(e){return null}};
 const ssSet=(k,v)=>{try{if(typeof sessionStorage!=="undefined")sessionStorage.setItem(k,v)}catch(e){}};
 const ssDel=k=>{try{if(typeof sessionStorage!=="undefined")sessionStorage.removeItem(k)}catch(e){}};
 const savedCF=lsJSON(LS_CALLSF,{});
 const voipmsInit=()=>({status:null,cdr:null,msg:"",error:"",missing:[],busy:false,egressIp:"",smsHist:null,voicemails:null,vmMessages:null,recordings:null,transactions:null,directory:null,ipStatus:null,ipCheckedAt:0});
 let state={data:null,view:"apercu",period:["1h","6h","tout"].includes(lsGet(LS_PERIOD))?lsGet(LS_PERIOD):"tout",chart:"solde",selected:null,loading:false,error:false,mask:lsGet(LS_MASK)==="1",refreshSec:[15,30,60,0].includes(Number(lsGet(LS_REFRESH)))?Number(lsGet(LS_REFRESH)):30,lastFetch:null,lastFetchMs:null,lastStatus:null,lastError:"",testResult:"",adminMsg:"",
-thresholds:Object.assign({balance:5,age:5,rate:20},lsJSON(LS_THRESH,{})),notes:lsJSON(LS_NOTES,{}),audit:lsJSON(LS_AUDIT,[]),
+thresholds:Object.assign({balance:5,age:5,rate:20},lsJSON(LS_THRESH,{})),notes:lsJSON(LS_NOTES,{}),audit:lsArr(LS_AUDIT,[]),
 adminFilter:{q:"",status:"tout",direction:"tout"},cF:Object.assign({q:"",direction:"all",status:"all",period:"today"},savedCF.f||{}),cP:1,cS:savedCF.s||20,cD:null,cL:false,cE:"",aTab:["appels","activite"].includes(lsGet(LS_ATAB))?lsGet(LS_ATAB):"appels",actF:Object.assign({kind:"all"},lsJSON(LS_ACTF,{})),actD:null,actL:false,actE:"",actWin:null,freshReq:null,freshBusy:false,hqcD:null,hqcL:false,hqcE:"",smsMeta:null,smsMetaBusy:false,smsMetaErr:false,customize:false,numQ:"",selectedCall:null,compareA:0,compareB:null,imported:false,liveBackup:null,importMsg:"",importFileName:"",
-pinHash:lsGet(LS_PIN)||"",localPhotos:lsJSON(LS_PHOTOS,[]),pinUnlocked:false,pinMsg:"",storageEst:null,storageAsked:false,adminSection:"vue-ensemble",mode:lsGet(LS_MODE)==="complet"?"complet":"simple",views:lsJSON(LS_VIEWS,[]),cards:lsJSON(LS_CARDS,null),
+pinHash:lsGet(LS_PIN)||"",localPhotos:lsArr(LS_PHOTOS,[]),pinUnlocked:false,pinMsg:"",storageEst:null,storageAsked:false,adminSection:"vue-ensemble",mode:lsGet(LS_MODE)==="complet"?"complet":"simple",views:lsArr(LS_VIEWS,[]),cards:lsArr(LS_CARDS,null),
 voipms:voipmsInit()};
 function audit(action,detail){state.audit.unshift({at:new Date().toISOString(),action:action,detail:detail||""});state.audit=state.audit.slice(0,100);lsSet(LS_AUDIT,JSON.stringify(state.audit))}
 function recordPhoto(d){if(!d||!parseDate(d.measuredAt))return;const c=d.cdr||{};const rec={measuredAt:d.measuredAt,balance:Number(d.balance)||0,calls:c.total||0,answered:c.answered||0,registered:!!(d.account||{}).registered,minutes:c.minutes,cost:c.cost};const list=Array.isArray(state.localPhotos)?state.localPhotos:[];const i=list.findIndex(x=>x.measuredAt===rec.measuredAt);if(i>=0)list[i]=rec;else list.push(rec);list.sort((x,y)=>parseDate(x.measuredAt)-parseDate(y.measuredAt));state.localPhotos=list.slice(-200);lsSet(LS_PHOTOS,JSON.stringify(state.localPhotos))}
@@ -336,13 +341,13 @@ const SIMPLE_CARDS=["hero","solde","sms","numeros"];
 const ALL_CARDS=["flow","hero","stats","solde","sms","chart","sante","numeros"];
 const CARD_LABELS={flow:"Pipeline technique",hero:"État de la ligne",stats:"Statistiques et période",solde:"Solde et appels du jour",sms:"Messages — compteurs SMS",chart:"Graphique solde / appels",sante:"Santé et historique",numeros:"Tes numéros"};
 function isSimple(){return state.mode!=="complet"}
-function showCard(id){const uni=isSimple()?SIMPLE_CARDS:ALL_CARDS;if(!uni.includes(id))return false;return!state.cards||state.cards.includes(id)}
+function showCard(id){const uni=isSimple()?SIMPLE_CARDS:ALL_CARDS;if(!uni.includes(id))return false;return!Array.isArray(state.cards)||state.cards.includes(id)}
 function segModeHTML(){return '<div style="margin-top:.7rem"><span class="seg" role="group" aria-label="Mode d\'affichage">'+[["simple","Simple"],["complet","Complet"]].map(([v,l])=>'<button data-mode="'+v+'" class="'+(state.mode===v?"active":"")+'" aria-pressed='+(state.mode===v)+">"+l+"</button>").join("")+"</span></div>"}
 function missedCount(){const seen=Number(lsGet(LS_SEEN)||0);if(!seen||!state.data)return 0;return (state.data.recentCalls||[]).filter(c=>{const k=callStatusKey(c);if(k!=="noanswer"&&k!=="failed"&&k!=="busy")return false;const dt=parseDate(c.date);return dt&&dt.getTime()>seen}).length}
 function alertBandHTML(){const a=alertList().find(x=>x.key==="balance");if(!a||a.ok)return"";return '<div class="banner" role="alert">⚠ <b>Solde bas</b> — '+esc(a.text)+".<br>"+esc(forecastText())+"</div>"}
 function accountHealthLine(){const d=state.data;if(!d)return"";const f=balanceForecast(),s=stats(photos()),failed=(d.cdr||{}).failed||0;return "Solde "+money(d.balance)+(f?" · ≈ "+(f.days<1?nf.format(Math.round(f.days*24))+" h":new Intl.NumberFormat("fr-CA",{maximumFractionDigits:1}).format(f.days)+" j")+" de réserve":"")+" · ligne en ligne "+pct(s.disp)+" ("+s.measured+" photos) · "+(failed?failed+" appel(s) échoué(s) aujourd'hui":"aucun incident aujourd'hui")}
 function chipsHTML(items,attr){return '<div class="chiprow">'+items.map(it=>'<button class="vchip" data-'+attr+'="'+it.v+'">'+esc(it.label)+(it.x?'<span class="vx" data-'+attr+'-x="'+it.v+'" aria-label="Supprimer">×</span>':"")+"</button>").join("")+"</div>"}
-function savedViewsHTML(ctx){const items=[];(state.views||[]).forEach((v,i)=>{if(v.c===ctx)items.push({label:v.n,v:i,x:true})});return (items.length?chipsHTML(items,ctx==="calls"?"cview":ctx==="sms"?"sview":"aview"):"")+'<button class="btn secondary" style="margin:0 0 .7rem" data-save-view="'+ctx+'">☆ Enregistrer la vue</button>'}
+function savedViewsHTML(ctx){const items=[];(Array.isArray(state.views)?state.views:[]).forEach((v,i)=>{if(v.c===ctx)items.push({label:v.n,v:i,x:true})});return (items.length?chipsHTML(items,ctx==="calls"?"cview":ctx==="sms"?"sview":"aview"):"")+'<button class="btn secondary" style="margin:0 0 .7rem" data-save-view="'+ctx+'">☆ Enregistrer la vue</button>'}
 function callStatusKey(call){const u=String(call.disposition||"").toUpperCase();if(u.includes("NO ANSWER"))return"noanswer";if(u.includes("ANSWER"))return"answered";if(u.includes("BUSY"))return"busy";if(u.includes("CANCEL"))return"cancelled";if(u.includes("FAIL"))return"failed";return"other"}
 function callOther(call){return call.direction==="inbound"?String(call.callerid||"").replace(/\D/g,""):String(call.destination||"")}
 function filteredCalls(filter){const calls=(state.data&&state.data.recentCalls)||[];const f=filter||state.adminFilter;const q=f.q.trim().toLowerCase();return calls.map((call,index)=>({call,index})).filter(({call})=>{
@@ -606,7 +611,7 @@ return ''+SC+'Messages — SMS</h2>'
    personnel, jamais synchronisé au serveur. En Mode Simple,
    seules les cartes client peuvent s'afficher (showCard). */
 function customizeSheetHTML(){
-const on=id=>!state.cards||state.cards.includes(id);
+const on=id=>!Array.isArray(state.cards)||state.cards.includes(id);
 return '<div class="sheetwrap"><div class="sheetbg" data-customize-close></div><div class="sheet" role="dialog" aria-modal="true" aria-label="Personnaliser l\'Aperçu">'
 +'<div class="spread"><h2 style="margin:0">Personnaliser l\'Aperçu</h2><button class="linkbtn" data-customize-close>Fermer</button></div>'
 +ALL_CARDS.map(id=>'<div class="custrow"><span style="font-size:14.5px">'+esc(CARD_LABELS[id]||id)+'</span><button class="switch'+(on(id)?" on":"")+'" data-card-toggle="'+id+'" role="switch" aria-checked="'+on(id)+'" aria-label="'+esc(CARD_LABELS[id]||id)+'"><i></i></button></div>').join("")
@@ -825,7 +830,7 @@ return h+ES}
    toutes seules » est là (≥ 3 chutes sur 7 jours) : une piste, une
    fois, avec mémoire — pas une alerte de plus par chute. */
 function dropRuns(){const out=[];let cur=null;localSeries().forEach(r=>{const t=parseDate(r.measuredAt);if(!t)return;if(!r.registered){if(!cur)cur={from:t.toISOString(),to:null}}else if(cur){cur.to=t.toISOString();out.push(cur);cur=null}});if(cur)out.push(cur);return out}
-function knownDrops(){const seen={};(lsJSON(LS_DROPS,[])||[]).forEach(d=>{if(d&&d.from)seen[d.from]={from:d.from,to:d.to||null}});dropRuns().forEach(d=>{const prev=seen[d.from];seen[d.from]={from:d.from,to:d.to||(prev?prev.to:null)}});const list=Object.keys(seen).sort().map(k=>seen[k]);lsSet(LS_DROPS,JSON.stringify(list.slice(-80)));return list}
+function knownDrops(){const seen={};lsArr(LS_DROPS,[]).forEach(d=>{if(d&&d.from)seen[d.from]={from:d.from,to:d.to||null}});dropRuns().forEach(d=>{const prev=seen[d.from];seen[d.from]={from:d.from,to:d.to||(prev?prev.to:null)}});const list=Object.keys(seen).sort().map(k=>seen[k]);lsSet(LS_DROPS,JSON.stringify(list.slice(-80)));return list}
 function drops7d(){const cut=Date.now()-7*864e5;return knownDrops().filter(d=>{const t=parseDate(d.from);return t&&t.getTime()>=cut})}
 function dropLogHTML(list){
 let h=''+SC+'Carnet de chutes — 7 derniers jours</h2>';

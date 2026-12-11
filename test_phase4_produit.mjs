@@ -245,10 +245,11 @@ const dropCode = slice(script, "function dropRuns", "const GUIDE_ITEMS");
 function makeDrops(series, stored) {
   const store = { v: stored || null, writes: [] };
   const lsJSON = (k, dflt) => (store.v != null ? store.v : dflt);
+  const lsArr = (k, dflt) => { const v = lsJSON(k, dflt); return Array.isArray(v) ? v : dflt; };
   const lsSet = (k, v) => { store.writes.push([k, v]); store.v = JSON.parse(v); };
-  const api = new Function("localSeries", "lsJSON", "lsSet", "parseDate",
+  const api = new Function("localSeries", "lsJSON", "lsArr", "lsSet", "parseDate",
     "const LS_DROPS='goodone.dropLog';" + dropCode + ";return {dropRuns, knownDrops, drops7d}")(
-    () => series, lsJSON, lsSet, parseDate);
+    () => series, lsJSON, lsArr, lsSet, parseDate);
   return { api, store };
 }
 const T = (h, m) => "2026-12-11T" + String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0") + ":00-05:00";

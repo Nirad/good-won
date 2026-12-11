@@ -368,7 +368,7 @@ test("Personnaliser : câblage — bouton, bascules persistées, héros conditio
   assert.ok(view.includes('showCard("hero")'), "le héros n'est pas conditionnel");
   assert.ok(html.includes("[data-card-toggle]"), "gestionnaire de bascule absent");
   assert.ok(html.includes("LS_CARDS,JSON.stringify(state.cards)"), "persistance goodone.cards absente");
-  assert.ok(html.includes('cards:lsJSON(LS_CARDS,null)'), "restauration des cartes absente");
+  assert.ok(html.includes('cards:lsArr(LS_CARDS,null)'), "restauration des cartes absente");
   assert.ok(html.includes(".sheetwrap{"), "CSS de la feuille absent");
 });
 
