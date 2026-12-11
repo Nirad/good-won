@@ -44,7 +44,7 @@ test("P1 : filtres Appels restaurés et persistés (goodone.callsF)", () => {
     "persistance des filtres Appels absente");
 });
 test("P1 : filtres SMS restaurés (goodone.smsF) et période persistée", () => {
-  assert.ok(mod.includes('Object.assign({did:"",q:"",days:90,page:1},lsJSON(LS_SMSF,{}))'),
+  assert.ok(mod.includes('Object.assign({did:"",q:"",days:90,page:1,size:20},lsJSON(LS_SMSF,{}))'),
     "restauration smsF absente du module Admin");
   assert.ok(html.includes("lsSet(LS_PERIOD,state.period)"), "persistance période absente");
 });

@@ -372,6 +372,43 @@ test("Personnaliser : câblage — bouton, bascules persistées, héros conditio
   assert.ok(html.includes(".sheetwrap{"), "CSS de la feuille absent");
 });
 
+/* ============ Item 6 : pagination SMS alignée sur les Appels ============ */
+test("pagination SMS : sélecteur de taille, compteur X–Y sur Z, boutons première/dernière page", () => {
+  const sec = sliceMod("function voipmsSection()", "function viewAdminImpl()");
+  assert.ok(sec.includes('id="voipms-sms-size"') || sec.includes("voipms-sms-size"), "sélecteur Par page absent");
+  assert.ok(sec.includes('voipms-sms-goto" data-page="1"'), "bouton première page absent");
+  assert.ok(sec.includes("«") && sec.includes("»"), "boutons « » absents");
+  assert.ok(sec.includes("sur \"+tot"), "compteur X–Y sur Z absent");
+  assert.ok(mod.includes('act==="voipms-sms-goto"'), "gestionnaire goto absent");
+});
+
+test("pagination SMS : le repli local découpe selon la taille choisie", () => {
+  const decl = sliceMod("let smsF=", "\n");
+  const fns = sliceMod("function loadSms", "function vLoad");
+  const msgs = Array.from({ length: 30 }, (_, i) => ({ did: "4388208491", contact: "5145550000", message: "m" + i, date: "2026-12-11 10:00:00" }));
+  const state = { voipms: { smsHist: null, smsLocalAll: msgs, msg: "" } };
+  const api = new Function(
+    "state", "ssGet", "SS_PWD", "fieldVal", "parseDate", "render", "voipmsCall", "lsSet", "LS_SMSF", "lsJSON",
+    decl + "\n" + fns + ";return {get:()=>smsF,set:(f)=>{smsF=f},loadSms}"
+  )(state, () => null, "goodone.adminPassword", () => "", parseDate, () => {}, async () => null, () => {}, "goodone.smsF", (k, fb) => fb);
+  api.set({ did: "", q: "", days: 3650, page: 2, size: 10 });
+  api.loadSms();
+  assert.equal(state.voipms.smsHist.pages, 3, "30 messages à 10 par page = 3 pages");
+  assert.equal(state.voipms.smsHist.sms.length, 10);
+  assert.equal(state.voipms.smsHist.sms[0].message, "m10", "page 2 = messages 11 à 20");
+  assert.equal(state.voipms.smsHist.total, 30);
+});
+
+test("pagination SMS : goto borne la page et persiste", () => {
+  const state = { voipms: { msg: "", smsHist: { pages: 4 } }, data: null, audit: [] };
+  const smsF = { did: "", q: "", days: 90, page: 1, size: 25 };
+  const { fn } = makeHandler(state, smsF, {});
+  fn("voipms-sms-goto", { dataset: { page: "4" } });
+  assert.equal(smsF.page, 4);
+  fn("voipms-sms-goto", { dataset: { page: "99" } });
+  assert.equal(smsF.page, 4, "jamais au-delà de la dernière page connue");
+});
+
 test("CSV admin : l'export transactions envoie format=csv et télécharge l'enveloppe", async () => {
   const state = { voipms: { msg: "" }, data: null, audit: [] };
   const { fn, calls, downloads } = makeHandler(state, { did: "", q: "", days: 90, page: 1, size: 20 }, {
