@@ -386,6 +386,15 @@ def toronto_now():
         return datetime.now(timezone.utc)
 
 
+# Statuts 2FA vérifiés par Jean-Martin (rejetés par Credit Karma le
+# 2026-12-10 après assignation VoIP.ms); tout autre DID reste "unknown".
+TWO_FACTOR_STATUS = {
+    "4388208491": "rejected",
+    "5143828498": "rejected",
+    "8734730882": "unknown",
+}
+
+
 def build_snapshot():
     now = toronto_now()
     today = now.strftime("%Y-%m-%d")
@@ -406,7 +415,8 @@ def build_snapshot():
             "pop": str(d.get("pop", "")),
             "smsEnabled": _truthy(d.get("sms_enabled", 0)),
             "nextBilling": str(d.get("next_billing", "")),
-            "twoFactorStatus": "unknown",
+            "twoFactorStatus": TWO_FACTOR_STATUS.get(
+                str(d.get("did", "")), "unknown"),
         }
         for d in _rows(dids_resp.get("dids", []))
     ]
@@ -451,8 +461,10 @@ def build_snapshot():
             "registered": _truthy(reg.get("registered", reg_resp.get("registered", "no"))),
             "server": str(reg.get("server_hostname", reg.get("server", ""))),
             "pop": str(reg.get("server_pop", reg.get("pop", ""))),
-            "clientApp": str(reg.get("useragent", "")),
-            "protocol": str(reg.get("transport", reg.get("protocol", ""))),
+            "clientApp": str(reg.get("register_useragent", reg.get(
+                "useragent", reg.get("user_agent", reg.get("agent", ""))))),
+            "protocol": str(reg.get("register_transport", reg.get(
+                "transport", reg.get("protocol", reg.get("proto", ""))))),
             "registerNext": str(reg.get("register_next", "")),
         },
         "balance": _num(bal.get("current_balance", balance_resp.get("current_balance", 0))),
