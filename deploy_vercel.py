@@ -1,0 +1,612 @@
+#!/usr/bin/env python3
+"""Deploy good-one-live via the Vercel connector CLI.
+
+The connector only accepts the deployment payload as a CLI argument
+(--arguments-json), and Linux caps a single argument at ~128 KiB
+(MAX_ARG_STRLEN). The raw files now exceed that, so the copies sent to
+Vercel are minified at send time only; the sources in this repo are
+never modified:
+
+- data.json: recentCalls/dids become positional rows (field order
+  shared with normalizeData() in index.html, which also accepts the
+  original object form, so sync_dev_data.py/cron output and local
+  serving are unchanged), repeated strings move to a "_s" dictionary,
+  call dates on the measuredAt day keep only their time, and trailing
+  zero duration/total are dropped. The transform is accepted only if
+  decoding it reproduces the original object exactly; otherwise the
+  compact re-serialization is sent. vercel.json: compact JSON.
+- index.html: the single inline <style>/<script> are minified with
+  bun (JS full minify in an IIFE, which keeps the
+  original "use strict" scope and does not leak globals), and the
+  whitespace between skeleton tags is dropped. If bun is missing or
+  fails, the original block is sent unchanged. Then, on the assembled
+  document: repeated inline styles adjacent to a class attribute move
+  to generated utility classes (!important, to keep inline precedence),
+  CSS variable names are shortened (plus a --bd border shorthand), and
+  CSS class names are shortened only when every occurrence in the
+  document sits in a class context (style selector, class/className
+  attribute, querySelector, or bare quoted string) so the rename is
+  provably consistent; ambiguous names are denylisted.
+- api/admin.py: docstrings/comments dropped via ast.unparse, then
+  tokens are re-joined with minimal spacing and 1-space indent, and
+  consecutive simple statements share a line via ";". The result is
+  accepted only if its AST is identical to the original AST minus
+  docstrings; otherwise the unparsed (then original) source is used.
+
+The payload JSON itself uses compact separators and ensure_ascii=False
+(the CLI argument is UTF-8; escaping every non-ASCII char as \\uXXXX
+cost ~2.5 KB).
+
+Usage: deploy_vercel.py [--dry-run]
+  --dry-run prints file/payload sizes and exits without deploying.
+"""
+import ast
+import io
+import json
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import tokenize
+
+ROOT = pathlib.Path(__file__).resolve().parent
+FILES = ["index.html", "data.json", "vercel.json", "api/admin.py"]
+# Target from the task; a payload between WARN and MAX still fits the
+# ~128 KiB single-argument limit, so warn but deploy. At/above MAX the
+# exec would fail with "Argument list too long", so refuse up front.
+WARN_PAYLOAD = 120_000
+MAX_PAYLOAD = 126_000
+
+
+def compact_json(text):
+    obj = json.loads(text)
+    out = json.dumps(obj, separators=(",", ":"), ensure_ascii=False)
+    if json.loads(out) != obj:
+        raise ValueError("JSON round-trip mismatch")
+    return out
+
+
+# Field order shared with normalizeData() in index.html. The front end
+# accepts both these positional rows and the original object form.
+CALL_FIELDS = [
+    "date", "callerid", "destination", "description", "disposition",
+    "direction", "durationSeconds", "total",
+]
+DID_FIELDS = [
+    "number", "description", "routing", "pop", "smsEnabled",
+    "nextBilling", "twoFactorStatus",
+]
+CALL_DICT_COLS = (1, 2, 3, 4, 5)
+DID_DICT_COLS = (1, 2, 3, 5, 6)
+_TIME_ONLY = re.compile(r"\d{2}:\d{2}:\d{2}")
+
+
+def _decode_data(obj):
+    """Mirror of normalizeData() in index.html, for round-trip checks."""
+    out = json.loads(json.dumps(obj))
+    dictionary = out.pop("_s", None)
+
+    def decode(rows, fields, cols):
+        if not isinstance(rows, list):
+            return rows
+        result = []
+        for row in rows:
+            if not isinstance(row, list):
+                result.append(row)
+                continue
+            item = {}
+            for i, field in enumerate(fields):
+                value = row[i] if i < len(row) else None
+                if (
+                    dictionary is not None
+                    and i in cols
+                    and isinstance(value, int)
+                    and not isinstance(value, bool)
+                ):
+                    value = dictionary[value]
+                item[field] = value
+            if len(row) <= 6 and "durationSeconds" in fields:
+                item["durationSeconds"] = 0
+            if len(row) <= 7 and "total" in fields:
+                item["total"] = 0
+            result.append(item)
+        return result
+
+    if "recentCalls" in out:
+        out["recentCalls"] = decode(
+            out["recentCalls"], CALL_FIELDS, CALL_DICT_COLS
+        )
+        measured = out.get("measuredAt")
+        if isinstance(measured, str) and len(measured) >= 10:
+            prefix = measured[:10] + " "
+            for call in out["recentCalls"]:
+                if isinstance(call, dict) and isinstance(
+                    call.get("date"), str
+                ) and _TIME_ONLY.fullmatch(call["date"]):
+                    call["date"] = prefix + call["date"]
+    if "dids" in out:
+        out["dids"] = decode(out["dids"], DID_FIELDS, DID_DICT_COLS)
+    return out
+
+
+def compact_data(text):
+    obj = json.loads(text)
+    if not isinstance(obj, dict):
+        return compact_json(text)
+
+    def encodable(rows, fields):
+        return isinstance(rows, list) and all(
+            isinstance(r, dict) and set(r) == set(fields) for r in rows
+        )
+
+    calls_ok = encodable(obj.get("recentCalls"), CALL_FIELDS)
+    dids_ok = encodable(obj.get("dids"), DID_FIELDS)
+    if not calls_ok and not dids_ok:
+        return compact_json(text)
+    out = json.loads(text)
+    call_rows = (
+        [[r[f] for f in CALL_FIELDS] for r in obj["recentCalls"]]
+        if calls_ok else None
+    )
+    did_rows = (
+        [[r[f] for f in DID_FIELDS] for r in obj["dids"]]
+        if dids_ok else None
+    )
+    measured = obj.get("measuredAt")
+    if call_rows is not None and isinstance(measured, str) \
+            and len(measured) >= 10:
+        prefix = measured[:10] + " "
+        for row in call_rows:
+            value = row[0]
+            if isinstance(value, str) and value.startswith(prefix) \
+                    and _TIME_ONLY.fullmatch(value[len(prefix):]):
+                row[0] = value[len(prefix):]
+    counts = {}
+    for rows, cols in (
+        (call_rows, CALL_DICT_COLS), (did_rows, DID_DICT_COLS)
+    ):
+        if rows:
+            for row in rows:
+                for col in cols:
+                    if isinstance(row[col], str):
+                        counts[row[col]] = counts.get(row[col], 0) + 1
+
+    def saving(s, n):
+        size = len(json.dumps(s, ensure_ascii=False))
+        return n * (size - 1) - (size + 1)
+
+    dictionary = sorted(
+        (s for s, n in counts.items() if n >= 2 and saving(s, n) > 0),
+        key=lambda s: -saving(s, counts[s]),
+    )
+    index = {s: i for i, s in enumerate(dictionary)}
+    for rows, cols in (
+        (call_rows, CALL_DICT_COLS), (did_rows, DID_DICT_COLS)
+    ):
+        if rows:
+            for row in rows:
+                for col in cols:
+                    if isinstance(row[col], str) and row[col] in index:
+                        row[col] = index[row[col]]
+    if call_rows is not None:
+        for row in call_rows:
+            while len(row) > 6 and row[-1] == 0 \
+                    and not isinstance(row[-1], bool):
+                row.pop()
+        out["recentCalls"] = call_rows
+    if did_rows is not None:
+        out["dids"] = did_rows
+    if dictionary:
+        out["_s"] = dictionary
+    sent = json.dumps(out, separators=(",", ":"), ensure_ascii=False)
+    if _decode_data(json.loads(sent)) != obj:
+        return compact_json(text)
+    return sent
+
+
+def bun_minify(source, suffix, extra_args):
+    """Return bun-minified source, or None if bun is unavailable/fails."""
+    bun = shutil.which("bun")
+    if not bun:
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        src = pathlib.Path(tmp) / ("input" + suffix)
+        dst = pathlib.Path(tmp) / ("output" + suffix)
+        src.write_text(source)
+        r = subprocess.run(
+            [bun, "build", str(src), *extra_args,
+             "--outfile", str(dst)],
+            capture_output=True, text=True, timeout=60,
+        )
+        if r.returncode != 0 or not dst.exists():
+            return None
+        out = dst.read_text().strip()
+    if not out or len(out.encode()) >= len(source.encode()):
+        return None
+    return out
+
+
+CSS_VAR_MAP = {
+    "--accent-light": "--al", "--accent-dark": "--ad",
+    "--accent-bg": "--ab", "--accent": "--a", "--muted": "--m",
+    "--border": "--b", "--inner": "--i", "--mono": "--f",
+    "--rose": "--r", "--teal": "--t", "--amber": "--am",
+    "--text": "--tx", "--card": "--c",
+}
+# Class names that also mean something else (event names, ARIA roles,
+# attribute values, JS properties, visible text): never rename them,
+# even if every occurrence happens to sit in a class context.
+CLASS_DENY = {
+    "online", "switch", "off", "on", "in", "out", "active", "center",
+    "label", "age", "call", "chart", "meta", "right", "thead", "wrap",
+    "refresh", "chev", "stats", "stale", "spin", "last", "text",
+    "number", "search", "tel", "password", "file", "button", "submit",
+    "hidden", "checkbox", "radio", "email", "url", "date", "time",
+    "open", "close", "true", "false", "click", "change", "input",
+}
+
+
+def _style_utilities(html):
+    """Move repeated inline styles (adjacent to class=) to utilities."""
+    pattern = re.compile(r'class="([^"]*)" style="([^"]*)"')
+    counts = {}
+    for m in pattern.finditer(html):
+        value = m.group(2)
+        if re.fullmatch(r"[a-z-]+:[^'\"+;]+(;[a-z-]+:[^'\"+;]+)*", value):
+            counts[value] = counts.get(value, 0) + 1
+    chosen = []
+    for value, n in sorted(
+        counts.items(), key=lambda kv: -kv[1] * (len(kv[0]) + 6)
+    ):
+        # Per use: ' style="v"' -> ' u0'. Rule: '.u0{decl!important;...}'.
+        rule_cost = len(value) + 5 + 11 * (value.count(";") + 1)
+        if n >= 2 and n * (len(value) + 6) - rule_cost >= 20:
+            chosen.append(value)
+    if not chosen or "</style>" not in html:
+        return html
+    codes = {value: f"u{i}" for i, value in enumerate(chosen)}
+    if any("." + code in html for code in codes.values()):
+        return html
+
+    def repl(m):
+        code = codes.get(m.group(2))
+        if code is None:
+            return m.group(0)
+        merged = (m.group(1) + " " + code).strip()
+        return f'class="{merged}"'
+
+    out = pattern.sub(repl, html)
+    rules = "".join(
+        f".{codes[v]}{{{';'.join(d + '!important' for d in v.split(';'))}}}"
+        for v in chosen
+    )
+    return out.replace("</style>", rules + "</style>", 1)
+
+
+def _rename_css_vars(html):
+    for target in CSS_VAR_MAP.values():
+        if re.search(r"(?<![\w-])" + re.escape(target) + r"(?![\w-])", html):
+            return html  # target already in use: renaming would merge
+    out = html
+    for name in sorted(CSS_VAR_MAP, key=len, reverse=True):
+        out = re.sub(
+            re.escape(name) + r"(?![\w-])", CSS_VAR_MAP[name], out
+        )
+    if ":root{" in out and "1px solid var(--b)" in out \
+            and "--bd" not in out:
+        out = out.replace("1px solid var(--b)", "var(--bd)")
+        out = out.replace(":root{", ":root{--bd:1px solid var(--b);", 1)
+    return out
+
+
+def _rename_classes(html):
+    """Shorten class names whose every occurrence is in a class context.
+
+    Contexts: style selector, class/className attribute value,
+    querySelector argument, bare quoted string (optionally space-padded,
+    for ternaries like " active"). A name with any occurrence elsewhere
+    (visible text, JS property, icon key, ...) is left untouched, so the
+    rename is consistent by construction.
+    """
+    style_match = re.search(r"<style>(.*?)</style>", html, re.S)
+    if not style_match:
+        return html
+    style, offset = style_match.group(1), style_match.start(1)
+    classes = sorted(set(re.findall(r"\.([A-Za-z][\w-]*)", style)))
+    selected = []
+    for name in classes:
+        if len(name) < 3 or name in CLASS_DENY:
+            continue
+        occurrences = [
+            (m.start(), m.end())
+            for m in re.finditer(
+                r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", html
+            )
+        ]
+        if len(occurrences) * (len(name) - 2) < 12:
+            continue
+        covered = set()
+        for m in re.finditer(r"\." + re.escape(name) + r"(?![\w-])", style):
+            covered.add((offset + m.start() + 1, offset + m.end()))
+        for m in re.finditer(r'class(?:Name)?="([^"]*)"', html):
+            for w in re.finditer(
+                r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", m.group(1)
+            ):
+                covered.add((m.start(1) + w.start(), m.start(1) + w.end()))
+        for m in re.finditer(r'querySelector(?:All)?\("([^"]*)"\)', html):
+            for w in re.finditer(
+                r"\." + re.escape(name) + r"(?![\w-])", m.group(1)
+            ):
+                covered.add(
+                    (m.start(1) + w.start() + 1, m.start(1) + w.end())
+                )
+        for m in re.finditer(r'["\'] ?(' + re.escape(name) + r') ?["\']', html):
+            covered.add((m.start(1), m.end(1)))
+        if all(occ in covered for occ in occurrences):
+            selected.append((name, occurrences))
+    if not selected:
+        return html
+    selected.sort(key=lambda item: -len(item[1]) * (len(item[0]) - 2))
+    codes = [
+        prefix + ch
+        for prefix in "zyxwv"
+        for ch in "0123456789abcdefghijklmnopqrstuvwxyz"
+        if prefix + ch not in classes
+    ]
+    replacements = []
+    for (name, occurrences), code in zip(selected, codes):
+        replacements.extend(
+            (start, end, code) for start, end in occurrences
+        )
+    out = html
+    for start, end, code in sorted(replacements, reverse=True):
+        out = out[:start] + code + out[end:]
+    return out
+
+
+def minify_index(html):
+    styles = re.findall(r"<style>(.*?)</style>", html, re.S)
+    scripts = re.findall(r"<script>(.*?)</script>", html, re.S)
+    if len(styles) != 1 or len(scripts) != 1:
+        return html  # unexpected shape: send as-is, size guard decides
+    css = bun_minify(styles[0], ".css", ["--minify-whitespace"]) or styles[0].strip()
+    js = bun_minify(scripts[0], ".js", ["--minify", "--format=iife"]) or scripts[0].strip()
+    if "</style" in css or "</script" in js:
+        return html
+    # Drop whitespace between skeleton tags only (never inside the
+    # style/script bodies, which may contain "> <" in strings).
+    skeleton = html.replace(
+        "<style>" + styles[0] + "</style>", "\x00STYLE\x00", 1
+    ).replace(
+        "<script>" + scripts[0] + "</script>", "\x00SCRIPT\x00", 1
+    )
+    if "\x00STYLE\x00" not in skeleton or "\x00SCRIPT\x00" not in skeleton:
+        return html
+    skeleton = re.sub(r">\s+<", "><", skeleton).strip()
+    assembled = skeleton.replace(
+        "\x00STYLE\x00", "<style>" + css + "</style>"
+    ).replace(
+        "\x00SCRIPT\x00", "<script>" + js + "</script>"
+    )
+    return _rename_classes(_rename_css_vars(_style_utilities(assembled)))
+
+
+def _strip_docstrings(tree):
+    for node in ast.walk(tree):
+        if isinstance(
+            node,
+            (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef),
+        ):
+            body = node.body
+            if (
+                body
+                and isinstance(body[0], ast.Expr)
+                and isinstance(body[0].value, ast.Constant)
+                and isinstance(body[0].value.value, str)
+            ):
+                node.body = body[1:] or [ast.Pass()]
+    return tree
+
+
+def _token_minify(source):
+    """Re-join tokens with minimal spacing; None if not provably safe."""
+    tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
+    if any(
+        t.type == tokenize.STRING and "\n" in t.string for t in tokens
+    ):
+        return None  # multiline string: indent games could alter it
+    out = []
+    indent = 0
+    line_start = True
+    prev = ""
+    for tok in tokens:
+        if tok.type == tokenize.INDENT:
+            indent += 1
+            continue
+        if tok.type == tokenize.DEDENT:
+            indent -= 1
+            continue
+        if tok.type in (tokenize.NL, tokenize.COMMENT):
+            continue
+        if tok.type == tokenize.ENDMARKER:
+            break
+        if tok.type == tokenize.NEWLINE:
+            out.append("\n")
+            line_start = True
+            prev = ""
+            continue
+        if line_start:
+            out.append(" " * indent)
+            line_start = False
+        elif _needs_space(prev, tok.string):
+            out.append(" ")
+        out.append(tok.string)
+        prev = tok.string
+    return "".join(out).strip() + "\n"
+
+
+def _needs_space(prev, cur):
+    if not prev or not cur:
+        return False
+    a, b = prev[-1], cur[0]
+    if (a.isalnum() or a == "_") and (b.isalnum() or b == "_"):
+        return True
+    if a in "+-*/%<>=!&|^~@" and b in "+-*/%<>=!&|^~@":
+        return True  # avoid forming **, //, ==, +=, --, ...
+    if a in "\"'" and (b.isalnum() or b == "_"):
+        return True  # 'x' if ... / 'x' and ...
+    if prev.lower() in ("f", "r", "b", "u", "fr", "rf", "br", "rb") and b in "\"'":
+        return True  # f 'x' must not become an f-string
+    if a.isdigit() and b == ".":
+        return True  # 1 .real must not become 1.real-style float
+    return False
+
+
+_COMPOUND = re.compile(
+    r"^(def|class|if|elif|else|for|while|with|try|except|finally|async)\b|^@"
+)
+
+
+def _join_simple_lines(source):
+    """Share a line between consecutive simple statements via ';'."""
+    out = []
+    prev_indent = None
+    prev_simple = False
+    for line in source.rstrip("\n").split("\n"):
+        stripped = line.lstrip(" ")
+        indent = len(line) - len(stripped)
+        simple = not _COMPOUND.match(stripped)
+        if out and indent == prev_indent and prev_simple and simple:
+            out[-1] += ";" + stripped
+        else:
+            out.append(line)
+        prev_indent = indent
+        prev_simple = simple
+    return "\n".join(out) + "\n"
+
+
+def minify_python(source):
+    tree = _strip_docstrings(ast.parse(source))
+    expected = ast.dump(tree)
+    unparsed = ast.unparse(tree) + "\n"
+    token_minified = _token_minify(unparsed)
+    joined = _join_simple_lines(token_minified) if token_minified else None
+    for candidate in (joined, token_minified, unparsed):
+        if not candidate:
+            continue
+        try:
+            if ast.dump(ast.parse(candidate)) == expected:
+                return candidate
+        except SyntaxError:
+            continue
+    return source
+
+
+def build_files():
+    """[(relpath, raw_text, sent_text)] with send-time minification."""
+    result = []
+    for rel in FILES:
+        raw = (ROOT / rel).read_text()
+        if rel == "index.html":
+            sent = minify_index(raw)
+        elif rel == "data.json":
+            try:
+                sent = compact_data(raw)
+            except ValueError:
+                sent = raw
+        elif rel.endswith(".json"):
+            try:
+                sent = compact_json(raw)
+            except ValueError:
+                sent = raw
+        elif rel.endswith(".py"):
+            sent = minify_python(raw)
+        else:
+            sent = raw
+        result.append((rel, raw, sent))
+    return result
+
+
+def build_payload(files):
+    return {
+        "requestBody": {
+            "name": "good-one-live",
+            "target": "production",
+            "files": [
+                {"file": rel, "data": sent, "encoding": "utf-8"}
+                for rel, _raw, sent in files
+            ],
+            "projectSettings": {"framework": None},
+        }
+    }
+
+
+def payload_bytes(payload):
+    return len(
+        json.dumps(
+            payload, separators=(",", ":"), ensure_ascii=False
+        ).encode()
+    )
+
+
+def old_payload_bytes(files):
+    """Size the previous version of this script would have sent."""
+    payload = {
+        "requestBody": {
+            "name": "good-one-live",
+            "target": "production",
+            "files": [
+                {"file": rel, "data": raw, "encoding": "utf-8"}
+                for rel, raw, _sent in files
+            ],
+            "projectSettings": {"framework": None},
+        }
+    }
+    return len(json.dumps(payload).encode())
+
+
+def main(argv):
+    files = build_files()
+    payload = build_payload(files)
+    size = payload_bytes(payload)
+    old_size = old_payload_bytes(files)
+    for rel, raw, sent in files:
+        print(
+            f"{rel}: {len(raw.encode())} -> {len(sent.encode())} bytes",
+            file=sys.stderr,
+        )
+    print(
+        f"payload: {old_size} -> {size} bytes "
+        f"(target <{WARN_PAYLOAD}, hard max {MAX_PAYLOAD})",
+        file=sys.stderr,
+    )
+    if "--dry-run" in argv:
+        print("dry-run: not deploying", file=sys.stderr)
+        return 0
+    if size >= MAX_PAYLOAD:
+        print(
+            "refusing to deploy: payload would exceed the CLI "
+            "argument limit",
+            file=sys.stderr,
+        )
+        return 2
+    if size >= WARN_PAYLOAD:
+        print(
+            "warning: payload above target but below the CLI limit",
+            file=sys.stderr,
+        )
+    r = subprocess.run(
+        ["/opt/hatch/bin/vercel", "call-tool", "--name",
+         "create_deployment", "--arguments-json",
+         json.dumps(payload, separators=(",", ":"), ensure_ascii=False)],
+        capture_output=True, text=True, timeout=120,
+    )
+    print(r.stdout[-1500:])
+    print(r.stderr[-500:], file=sys.stderr)
+    return r.returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

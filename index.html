@@ -1,0 +1,896 @@
+<!doctype html>
+<html lang="fr-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Good won - Tableau de bord des stats</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233b82f6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='3' width='7' height='7' rx='1'/%3E%3Crect x='14' y='3' width='7' height='7' rx='1'/%3E%3Crect x='14' y='14' width='7' height='7' rx='1'/%3E%3Crect x='3' y='14' width='7' height='7' rx='1'/%3E%3C/svg%3E">
+<style>
+:root{--bg:#040918;--card:#0b1730;--inner:#071022;--text:#e9effc;--muted:#93a7cc;--border:#1d3461;--accent:#3b82f6;--accent-light:#60a5fa;--accent-bg:#12294f;--teal:#2dd4bf;--ok:#34d399;--amber:#f5b544;--rose:#fb7185;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+*{box-sizing:border-box}
+html{background:var(--bg)}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0;text-align:left}
+:focus-visible{outline:2px solid var(--accent-light);outline-offset:2px}
+.mono{font-family:var(--mono)}
+.muted{color:var(--muted)}
+.wrap{max-width:42rem;margin:0 auto;padding:1rem 1rem 8rem}
+header{display:flex;align-items:center;gap:.6rem;padding:.35rem 0 1rem}
+.dot{width:10px;height:10px;border-radius:50%;flex:none}
+.dot.on{background:var(--ok)}.dot.off{background:var(--amber)}
+.online{font-weight:700;font-size:14px}
+.age{color:var(--muted);font-size:13px}
+.refresh{position:relative;margin-left:auto;width:44px;height:44px;flex:none;border-radius:50%;background:var(--card);border:1px solid var(--border);display:grid;place-items:center;color:var(--accent-light)}
+.refresh svg{width:18px;height:18px}
+.refresh.spin svg{animation:spin .8s linear infinite}
+.refresh.active{color:var(--teal);border-color:var(--teal)}
+.btn{display:block;width:100%;min-height:44px;background:var(--accent-bg);border:1px solid var(--border);color:var(--accent-light);border-radius:999px;padding:.65rem 1rem;font-weight:700;font-size:14px;text-align:center;margin-top:.6rem}
+.btn svg{width:16px;height:16px;vertical-align:-3px}
+.btn.danger{background:rgba(251,113,133,.12);border-color:var(--rose);color:var(--rose)}
+.switch{width:56px;height:44px;flex:none;border-radius:999px;background:var(--inner);border:1px solid var(--border);position:relative;transition:background .2s}
+.switch>i{position:absolute;top:4px;left:4px;width:34px;height:34px;border-radius:50%;background:var(--muted);transition:left .2s,background .2s}
+.switch.on{background:var(--accent)}
+.switch.on>i{left:16px;background:#fff}
+.adminmsg{color:var(--teal);font-size:13px;margin-top:.7rem;min-height:1em}
+@keyframes spin{to{transform:rotate(360deg)}}
+.card{background:var(--card);border:1px solid var(--border);border-radius:20px;padding:1.1rem;margin-bottom:1rem;min-width:0}
+button.card{display:block;width:100%}
+.inner{background:var(--inner);border:1px solid var(--border);border-radius:20px;padding:.85rem;min-width:0}
+h1,h2,h3{color:var(--text);font-weight:800}
+h1{font-size:22px;margin:0 0 .3rem}
+h2{font-size:17px;margin:0 0 .6rem}
+h3{font-size:15px;margin:1rem 0 .45rem}
+.sub{color:var(--muted);font-size:14px;line-height:1.45;margin:0 0 1rem}
+.label{color:var(--muted);font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.big{font-size:34px;font-weight:800;line-height:1.1;overflow-wrap:anywhere}
+.big .dot{display:inline-block;margin-right:.55rem;vertical-align:middle}
+.row{display:flex;align-items:center;gap:.6rem}
+.spread{display:flex;align-items:center;justify-content:space-between;gap:.8rem}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:.8rem;margin-bottom:1rem}
+.grid2>.card{margin-bottom:0}
+@media(max-width:380px){.grid2{grid-template-columns:1fr}}
+.flow{display:flex;align-items:flex-start;justify-content:space-between;gap:.2rem}
+.flowstep{flex:1;text-align:center;min-width:0}
+.flowtile{width:44px;height:44px;margin:0 auto .45rem;border-radius:14px;background:var(--inner);border:1px solid var(--border);display:grid;place-items:center;color:var(--muted)}
+.flowtile svg{width:22px;height:22px}
+.flowtile.last{background:var(--accent-bg);border-color:var(--accent);color:var(--accent-light)}
+.flowstep b{display:block;font-size:13px}
+.flowstep span{display:block;color:var(--muted);font-size:11px;margin-top:.15rem}
+.flowarrow{color:var(--muted);padding-top:14px;flex:none}
+.flowarrow svg{width:16px;height:16px;display:block}
+.flowtext{text-align:center;color:var(--muted);font-size:13px;line-height:1.5;margin:1rem 0 0}
+.statehead{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem}
+.countdown{font-family:var(--mono);font-size:44px;font-weight:700;letter-spacing:.08em;line-height:1.1;overflow-wrap:anywhere;min-width:0}
+.progress{height:8px;border-radius:999px;background:var(--inner);border:1px solid var(--border);overflow:hidden;margin-top:.8rem}
+.progress>i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--teal));border-radius:999px;transition:width 1s linear}
+.timerline{display:flex;align-items:center;gap:.45rem;color:var(--muted);font-size:13px;margin-top:.9rem}
+.timerline svg{width:16px;height:16px}
+.seg{display:inline-flex;background:var(--inner);border:1px solid var(--border);border-radius:999px;padding:3px;gap:2px}
+.seg button{border-radius:999px;padding:.35rem .85rem;min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:var(--muted);text-align:center}
+.seg button.active{background:var(--accent);color:#fff}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:.7rem;margin-top:.9rem}
+.stat .v{font-family:var(--mono);font-size:19px;font-weight:700;margin-top:.3rem;overflow-wrap:anywhere}
+.stat .d{color:var(--muted);font-size:12px;margin-top:.25rem;line-height:1.4}
+.chart{width:100%;height:auto;display:block}
+.chart text{fill:var(--muted);font-size:11px;font-family:var(--mono)}
+.numcard{display:flex;align-items:center;gap:.8rem;width:100%}
+.numcard .num{font-family:var(--mono);font-size:16px;font-weight:700}
+.numcard .meta{color:var(--muted);font-size:12px;margin-top:.2rem}
+.chev{margin-left:auto;color:var(--muted);flex:none}
+.chev svg{width:20px;height:20px;display:block}
+.linkbtn{color:var(--accent-light);font-weight:700;font-size:14px;min-height:44px;min-width:44px;display:inline-flex;align-items:center;padding:0 .25rem}
+.bar-row{margin:.7rem 0}
+.bar-track{height:10px;background:var(--inner);border:1px solid var(--border);border-radius:999px;overflow:hidden;margin-top:.35rem}
+.bar-track>i{display:block;height:100%;border-radius:999px}
+.call{display:flex;gap:.8rem;padding:.85rem 0;border-bottom:1px solid var(--border)}
+.call:last-child{border-bottom:0}
+.avatar{width:40px;height:40px;flex:none;border-radius:50%;display:grid;place-items:center}
+.avatar svg{width:18px;height:18px}
+.avatar.in{background:var(--accent-bg);color:var(--accent-light)}
+.avatar.out{background:var(--accent-bg);color:var(--accent-light)}
+.pill{display:inline-block;border-radius:999px;padding:.12rem .55rem;font-size:11px;font-weight:700;vertical-align:middle}
+.pill.ok{background:rgba(52,211,153,.15);color:var(--ok)}
+.pill.amber{background:rgba(245,181,68,.15);color:var(--amber)}
+.pill.rose{background:rgba(251,113,133,.15);color:var(--rose)}
+.pill.gray{background:var(--inner);color:var(--muted);border:1px solid var(--border)}
+.call .num{font-family:var(--mono);font-size:16px;font-weight:700;overflow-wrap:anywhere}
+.call .meta{color:var(--muted);font-size:12px;margin-top:.25rem;line-height:1.5;overflow-wrap:anywhere}
+.call .desc{color:var(--muted);font-size:11px;margin-top:.15rem;overflow-wrap:anywhere}
+.call .right{margin-left:auto;text-align:right;flex:none;overflow-wrap:anywhere}
+.bars{display:flex;align-items:flex-end;gap:4px;height:90px;margin-top:.8rem}
+.bars>i{flex:1;background:linear-gradient(180deg,var(--accent-light),var(--accent));border-radius:4px 4px 0 0;min-height:3px}
+.relrow{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.4rem .8rem;padding:.65rem 0;border-bottom:1px solid var(--border);font-size:13px}
+.relrow:last-child{border-bottom:0}
+.thead,.trow{display:grid;grid-template-columns:1.7fr .55fr .55fr .8fr 1fr;gap:.4rem;align-items:center}
+.thead{color:var(--muted);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;padding-bottom:.6rem;border-bottom:1px solid var(--border)}
+.trow{width:100%;padding:.8rem 0;border-bottom:1px solid var(--border);font-size:13px}
+.trow:last-child{border-bottom:0}
+.trow .num{font-family:var(--mono);font-size:17px;font-weight:700}
+.trow .city{color:var(--muted);font-size:12px}
+.ok-ic{color:var(--ok)}.bad-ic{color:var(--rose)}
+.ok-ic svg,.bad-ic svg{width:18px;height:18px;display:block}
+.backpill{display:inline-flex;align-items:center;min-height:44px;background:var(--accent-bg);color:var(--accent-light);border:1px solid var(--border);border-radius:999px;padding:.4rem .9rem;font-weight:700;font-size:13px;margin-bottom:1rem}
+.kv{display:flex;justify-content:space-between;gap:1rem;padding:.65rem 0;border-bottom:1px solid var(--border);font-size:14px}
+.kv:last-child{border-bottom:0}
+.kv .k{color:var(--muted)}
+.kv .v{font-weight:600;text-align:right;overflow-wrap:anywhere}
+.timeline{position:relative;margin-left:.4rem;padding-left:1.4rem}
+.timeline:before{content:"";position:absolute;left:4px;top:8px;bottom:8px;width:2px;background:var(--border)}
+.tl{position:relative;padding:.55rem 0}
+.tl:before{content:"";position:absolute;left:-1.4rem;top:1rem;width:10px;height:10px;border-radius:50%;background:var(--accent);border:2px solid var(--bg)}
+.gauge{width:100%;max-width:320px;margin:0 auto;display:block}
+.banner{background:rgba(245,181,68,.12);border:1px solid var(--amber);color:var(--text);border-radius:20px;padding:1rem 1.1rem;font-size:14px;line-height:1.55;margin-bottom:1rem}
+.center{text-align:center;padding:4rem 1rem;color:var(--muted)}
+.retry{margin-top:1rem;background:var(--accent);color:#fff;border-radius:999px;padding:.6rem 1.4rem;font-weight:700;min-height:44px;min-width:44px}
+
+.importbanner{background:rgba(45,212,191,.12);border:1px solid var(--teal);border-radius:20px;padding:1rem 1.1rem;margin-bottom:1rem;font-size:14px;line-height:1.5}
+.kpis{display:grid;grid-template-columns:1fr 1fr;gap:.7rem}
+@media(min-width:560px){.kpis{grid-template-columns:repeat(4,1fr)}}
+.field{display:block;min-height:44px;width:100%;background:var(--inner);border:1px solid var(--border);border-radius:16px;color:var(--text);padding:.65rem .8rem;font:inherit;font-size:16px;margin-top:.35rem}
+textarea.field{min-height:74px;resize:vertical;line-height:1.45}
+.flabel{display:block;color:var(--muted);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;margin-top:.8rem}
+.frow{display:grid;grid-template-columns:1fr;gap:.7rem}
+@media(min-width:560px){.frow{grid-template-columns:1fr 1fr}.frow3{grid-template-columns:2fr 1fr 1fr}}
+.minitable{width:100%;border-collapse:collapse;font-size:13px}
+.minitable th{color:var(--muted);text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.04em;padding:.45rem .3rem;border-bottom:1px solid var(--border)}
+.minitable td{padding:.55rem .3rem;border-bottom:1px solid var(--border);vertical-align:top}
+.minitable tr:last-child td{border-bottom:0}
+.alertok{background:rgba(52,211,153,.12);border:1px solid var(--ok);border-radius:20px;padding:.8rem 1rem;margin-top:.7rem;font-size:14px;line-height:1.5}
+.alertbad{background:rgba(251,113,133,.12);border:1px solid var(--rose);border-radius:20px;padding:.8rem 1rem;margin-top:.7rem;font-size:14px;line-height:1.5}
+.hourbars{display:flex;align-items:flex-end;gap:3px;height:84px;margin-top:.8rem}
+.hourbars>i{flex:1;background:linear-gradient(180deg,var(--teal),var(--accent));border-radius:4px 4px 0 0;min-height:3px}
+.hourlabels{display:flex;gap:3px;color:var(--muted);font-size:10px;font-family:var(--mono);margin-top:.3rem}
+.hourlabels>span{flex:1;text-align:center}
+.callbtn{display:block;width:100%}
+.auditrow{padding:.6rem 0;border-bottom:1px solid var(--border);font-size:13px;line-height:1.45}
+.auditrow:last-child{border-bottom:0}
+.btn.secondary{background:var(--inner);color:var(--text)}
+.btn:disabled{opacity:.55;cursor:default}
+.adminnav{position:relative;display:flex;flex-wrap:wrap;align-items:center;width:100%;min-height:44px;gap:.45rem;overflow:visible;padding:.15rem 0 .9rem;margin:0}
+.adminnav::-webkit-scrollbar{display:none}
+.adminchip{display:inline-flex;align-items:center;flex:0 0 auto;min-height:44px;min-width:44px;justify-content:center;line-height:1.2;border:1px solid var(--border);background:var(--card);color:var(--muted);border-radius:999px;padding:.45rem .8rem;font-size:13px;font-weight:700;text-decoration:none;white-space:nowrap}
+.hublink{display:flex;gap:.8rem;align-items:center;min-height:44px;padding:.7rem .2rem;border-bottom:1px solid var(--border);color:var(--text);text-decoration:none;font-size:14px}
+.hublink:last-child{border-bottom:0}
+.hublink .txt{flex:1;min-width:0;font-weight:700}.hublink small{font-weight:400}
+.admin-ic{width:40px;height:40px;flex:none;border-radius:50%;background:var(--accent-bg);color:var(--accent-light);display:grid;place-items:center}
+.admin-ic svg{width:19px;height:19px}
+.hublink small{display:block;color:var(--muted);font-size:12px;margin-top:.15rem;line-height:1.4}
+.adminchip.active{background:var(--accent);color:#fff;border-color:var(--accent);box-shadow:0 0 0 1px var(--accent-light) inset}
+.admin-section{overflow:hidden}
+.admin-section .minitable{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.auditrow,.admin-section .kv .v{overflow-wrap:anywhere}
+.numcard>span,.numcard .num,.numcard .meta,.trow .city{min-width:0;overflow-wrap:anywhere}
+.relrow>span{min-width:0;overflow-wrap:anywhere}
+@media(max-width:480px){
+.thead,.trow{grid-template-columns:minmax(0,1.5fr) .45fr .45fr .7fr .85fr;gap:.3rem}
+.thead{font-size:10px;overflow-wrap:anywhere}
+.trow{font-size:12px}
+.trow .num{font-size:14px;overflow-wrap:anywhere}
+.trow .row{flex-wrap:wrap;gap:.25rem}
+}
+@media(max-width:380px){
+.flow{gap:.1rem}
+.flowtile{width:38px;height:38px;border-radius:12px}
+.flowstep b{font-size:12px;overflow-wrap:anywhere}
+.flowstep span{font-size:10px;overflow-wrap:anywhere}
+.flowarrow{padding-top:11px}
+.flowarrow svg{width:12px;height:12px}
+.countdown{font-size:38px}
+}
+#nav{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--border);padding-bottom:env(safe-area-inset-bottom);z-index:10}
+.navgrid{max-width:42rem;margin:0 auto;display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}
+.navgrid button{min-height:60px;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--muted);font-size:11px;font-weight:700;text-align:center;padding:.4rem 1px;white-space:nowrap}
+.navgrid .ic{width:44px;max-width:100%;height:28px;border-radius:999px;display:grid;place-items:center}
+@media(max-width:380px){.navgrid button{font-size:10px}.navgrid .ic{width:40px}}
+.navgrid .ic{color:var(--muted)}
+.navgrid .ic svg{width:22px;height:22px;display:block;stroke-width:2.4;opacity:1}
+.navgrid button.active{color:var(--accent-light)}
+.navgrid button.active .ic{background:var(--accent-bg);color:var(--accent-light)}
+.freshbadge{display:inline-flex;align-items:center;gap:.45rem;background:rgba(45,212,191,.12);color:var(--teal);border:1px solid var(--teal);border-radius:999px;padding:.35rem .8rem;font-size:12.5px;font-weight:700;margin-top:.7rem;max-width:100%;overflow-wrap:anywhere}
+.freshbadge.stale{background:rgba(245,181,68,.12);color:var(--amber);border-color:var(--amber)}
+.freshbadge .fdot{width:8px;height:8px;border-radius:50%;background:currentColor;flex:none}
+.calltools .btn{margin-top:.8rem}
+.tablewrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.filedrop{position:relative;display:flex;flex-direction:column;align-items:center;gap:.45rem;text-align:center;background:var(--inner);border:1.5px dashed var(--border);border-radius:20px;padding:1.4rem 1rem;margin-top:.6rem;cursor:pointer;color:var(--text)}
+.filedrop:hover,.filedrop:focus-within{border-color:var(--accent);background:var(--accent-bg)}
+.filedrop .admin-ic{width:48px;height:48px}
+.filedrop b{font-size:15px}
+.filedrop small{color:var(--muted);font-size:12.5px;line-height:1.45}
+.filedrop .fname{color:var(--accent-light);font-family:var(--mono);font-size:12.5px;overflow-wrap:anywhere}
+.fileinput{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+.filedrop.drag{border-color:var(--accent);background:var(--accent-bg)}
+.field::placeholder{color:var(--muted);opacity:1}
+select.field{appearance:none;-webkit-appearance:none;padding-right:2.4rem;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2360a5fa' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right .9rem center}
+.kv{flex-wrap:wrap}.kv .k{min-width:0}.tl .spread{flex-wrap:wrap}
+.tl.ok:before{background:var(--ok)}.tl.off:before{background:var(--amber)}.tl.archive:before{background:var(--border)}
+.minitable{min-width:28rem}.minitable th:nth-child(n+2),.minitable td:nth-child(n+2){text-align:right;font-family:var(--mono)}
+.stats3{display:grid;grid-template-columns:repeat(3,1fr);gap:.7rem}
+@media(max-width:420px){.stats3 .label{font-size:10.5px}.stats3 .v{font-size:16px}.stats3 .inner{padding:.65rem}}
+.importsteps{margin:.4rem 0 0;padding-left:1.2rem;color:var(--muted);font-size:13.5px;line-height:1.65}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header id="hdr"></header>
+  <main id="app"><div class="center">Lecture…</div></main>
+</div>
+<nav id="nav" aria-label="Navigation"></nav>
+<script>
+"use strict";
+/* ============================================================
+   1. Config — history seed + icons
+   ============================================================ */
+const HISTORY_TIMES=[]; /* Aucun historique personnel embarqué : les photos viennent des snapshots/localStorage. */
+const HISTORY_SEED=[];
+const ICONS={
+grid:'<rect x=3 y=3 width=7 height=7 rx=1/><rect x=14 y=3 width=7 height=7 rx=1/><rect x=14 y=14 width=7 height=7 rx=1/><rect x=3 y=14 width=7 height=7 rx=1/>',
+phone:'<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/><path d="M15 3a6 6 0 0 1 6 6"/><path d="M15 7a2 2 0 0 1 2 2"/>',
+hash:'<line x1=4 x2=20 y1=9 y2=9/><line x1=4 x2=20 y1=15 y2=15/><line x1=10 x2=8 y1=3 y2=21/><line x1=16 x2=14 y1=3 y2=21/>',
+history:'<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
+heart:'<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/><path d="M3.22 12H9.5l.5-1 2 4.5 2-7 1.5 3.5h5.27"/>',
+cloud:'<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
+bot:'<path d="M12 8V4H8"/><rect width=16 height=12 x=4 y=8 rx=2/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
+camera:'<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx=12 cy=13 r=3/>',
+dashboard:'<rect width=7 height=9 x=3 y=3 rx=1/><rect width=7 height=5 x=14 y=3 rx=1/><rect width=7 height=9 x=14 y=12 rx=1/><rect width=7 height=5 x=3 y=16 rx=1/>',
+timer:'<line x1=10 x2=14 y1=2 y2=2/><line x1=12 x2=15 y1=14 y2=11/><circle cx=12 cy=14 r=8/>',
+wallet:'<path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/>',
+refresh:'<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+chev:'<path d="m9 18 6-6-6-6"/>',
+arrow:'<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+downleft:'<path d="M17 7 7 17"/><path d="M17 17H7V7"/>',
+upright:'<path d="M7 17 17 7"/><path d="M7 7h10v10"/>',
+check:'<path d="M20 6 9 17l-5-5"/>',
+x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+clock:'<circle cx=12 cy=12 r=10/><polyline points="12 6 12 12 16 14"/>',
+sliders:'<line x1=21 x2=14 y1=4 y2=4/><line x1=10 x2=3 y1=4 y2=4/><line x1=21 x2=12 y1=12 y2=12/><line x1=8 x2=3 y1=12 y2=12/><line x1=21 x2=16 y1=20 y2=20/><line x1=12 x2=3 y1=20 y2=20/><line x1=14 x2=14 y1=2 y2=6/><line x1=8 x2=8 y1=10 y2=14/><line x1=16 x2=16 y1=18 y2=22/>',
+gear:'<circle cx=12 cy=12 r=3.2/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/>',
+download:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1=12 x2=12 y1=15 y2=3/>'};
+/* ============================================================
+   2. Utils / format
+   ============================================================ */
+const icon=n=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+ICONS[n]+'</svg>';
+const esc=v=>String(v==null?"":v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const byId=id=>document.getElementById(id);
+const kv=(k,v)=>'<div class="kv"><span class="k">'+k+'</span><span class="v">'+v+"</span></div>";
+const nf=new Intl.NumberFormat("fr-CA",{maximumFractionDigits:2});
+const money=v=>state.mask?"•••":new Intl.NumberFormat("fr-CA",{style:"currency",currency:"CAD"}).format(Number(v)||0);
+const money4=v=>state.mask?"•••":new Intl.NumberFormat("fr-CA",{minimumFractionDigits:2,maximumFractionDigits:4}).format(Number(v)||0)+" $";
+const pct=v=>nf.format(v)+" %";
+const parseDate=s=>{if(!s)return null;const d=new Date(String(s).replace(" ","T"));return isNaN(d)?null:d};
+const hm=d=>d?d.getHours()+" h "+String(d.getMinutes()).padStart(2,"0"):"—";
+const hms=d=>d?hm(d)+" min "+String(d.getSeconds()).padStart(2,"0")+" s":"—";
+const dayLabel=d=>d?new Intl.DateTimeFormat("fr-CA",{weekday:"long",day:"numeric",month:"long"}).format(d):"";
+const fmtNum=n=>{let d=String(n||"").replace(/\D/g,"");if(d.length===11&&d[0]==="1")d=d.slice(1);return d.length===10?d.slice(0,3)+"-"+d.slice(3,6)+"-"+d.slice(6):String(n||"")};
+const maskNum=n=>{if(!state.mask)return fmtNum(n);const d=String(n||"").replace(/\D/g,"");return d.length>=4?"•••-•••-"+d.slice(-4):"•••"};
+const maskAcct=v=>state.mask?"•••":String(v==null?"":v);
+const city=d=>String(d.description||"").split(",")[0].trim();
+const dur=s=>{s=Math.max(0,Math.round(Number(s)||0));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")};
+function photoAgeSec(){if(!state.data)return null;const d=parseDate(state.data.measuredAt);return d?Math.floor((Date.now()-d)/1000):null}
+function ageText(){const sec=photoAgeSec();if(sec==null)return"";if(sec<0)return"photo heure à vérifier";if(sec<5)return"photo à l'instant";if(sec<60)return"photo il y a "+sec+" s";if(sec<3600)return"photo il y a "+Math.floor(sec/60)+" min "+String(sec%60).padStart(2,"0")+" s";if(sec<86400)return"photo il y a "+Math.floor(sec/3600)+" h "+String(Math.floor(sec%3600/60)).padStart(2,"0")+" min";return"photo il y a "+Math.floor(sec/86400)+" j"}
+function headerAgeText(){const sec=photoAgeSec();if(sec==null||sec<0)return"";return"· il y a "+Math.floor(sec/60)+" min"}
+function freshBadgeText(){const d=state.data;if(!d)return"";return"Photo mesurée à "+hms(parseDate(d.measuredAt))+" · "+ageText().replace(/^photo /,"âge ")+" · en direct via Vercel"}
+function freshBadgeHTML(){if(!state.data)return"";return'<span class="freshbadge'+(photoStale()?" stale":"")+'" id="fresh-badge"><span class="fdot"></span><span id="fresh-badge-text">'+esc(freshBadgeText())+"</span></span>"}
+function photoStale(){const sec=photoAgeSec();if(sec==null||sec<0)return true;const t=Number(state.thresholds&&state.thresholds.age);const maxMin=isFinite(t)&&t>0?t:10;return sec>maxMin*60}
+function headerStatus(){const d=state.data;if(!d)return state.error?"Injoignable":"Lecture…";if(!d||!d.account||!d.account.registered)return"Hors ligne";return photoStale()?"Photo ancienne":"En ligne"}
+/* ============================================================
+   3. State & local storage (+ audit / alerts domain helpers)
+   ============================================================ */
+const LS_MASK="goodone.mask",LS_REFRESH="goodone.refreshSec",LS_THRESH="goodone.thresholds",LS_NOTES="goodone.notes",LS_AUDIT="goodone.audit",LS_PIN="goodone.pinHash",LS_PHOTOS="goodone.photos";
+const lsGet=k=>{try{return typeof localStorage!=="undefined"?localStorage.getItem(k):null}catch(e){return null}};
+const lsSet=(k,v)=>{try{if(typeof localStorage!=="undefined")localStorage.setItem(k,v)}catch(e){}};
+const lsDel=k=>{try{if(typeof localStorage!=="undefined")localStorage.removeItem(k)}catch(e){}};
+function lsJSON(k,fallback){try{const v=lsGet(k);return v?JSON.parse(v):fallback}catch(e){return fallback}}
+const ssGet=k=>{try{return typeof sessionStorage!=="undefined"?sessionStorage.getItem(k):null}catch(e){return null}};
+const ssSet=(k,v)=>{try{if(typeof sessionStorage!=="undefined")sessionStorage.setItem(k,v)}catch(e){}};
+const ssDel=k=>{try{if(typeof sessionStorage!=="undefined")sessionStorage.removeItem(k)}catch(e){}};
+let state={data:null,view:"apercu",period:"tout",chart:"solde",selected:null,loading:false,error:false,mask:lsGet(LS_MASK)==="1",refreshSec:[15,30,60,0].includes(Number(lsGet(LS_REFRESH)))?Number(lsGet(LS_REFRESH)):30,lastFetch:null,lastFetchMs:null,lastStatus:null,lastError:"",testResult:"",adminMsg:"",
+thresholds:Object.assign({balance:5,age:10,rate:20},lsJSON(LS_THRESH,{})),notes:lsJSON(LS_NOTES,{}),audit:lsJSON(LS_AUDIT,[]),
+adminFilter:{q:"",status:"tout",direction:"tout"},callFilter:{q:"",status:"tout",direction:"tout"},selectedCall:null,compareA:0,compareB:null,imported:false,liveBackup:null,importMsg:"",importFileName:"",
+pinHash:lsGet(LS_PIN)||"",localPhotos:lsJSON(LS_PHOTOS,[]),pinUnlocked:false,pinMsg:"",storageEst:null,storageAsked:false,adminSection:"vue-ensemble",
+voipms:{status:null,cdr:null,msg:"",error:"",missing:[],busy:false,egressIp:""}};
+function audit(action,detail){state.audit.unshift({at:new Date().toISOString(),action:action,detail:detail||""});state.audit=state.audit.slice(0,100);lsSet(LS_AUDIT,JSON.stringify(state.audit))}
+function recordPhoto(d){if(!d||!parseDate(d.measuredAt))return;const c=d.cdr||{};const rec={measuredAt:d.measuredAt,balance:Number(d.balance)||0,calls:c.total||0,answered:c.answered||0,registered:!!(d.account||{}).registered,minutes:c.minutes,cost:c.cost};const list=Array.isArray(state.localPhotos)?state.localPhotos:[];const i=list.findIndex(x=>x.measuredAt===rec.measuredAt);if(i>=0)list[i]=rec;else list.push(rec);list.sort((x,y)=>parseDate(x.measuredAt)-parseDate(y.measuredAt));state.localPhotos=list.slice(-200);lsSet(LS_PHOTOS,JSON.stringify(state.localPhotos))}
+function dataAgeMin(){if(!state.data)return null;const d=parseDate(state.data.measuredAt);return d?(Date.now()-d)/60000:null}
+function alertList(){const d=state.data;if(!d)return[];const t=state.thresholds,c=d.cdr||{};const rate=c.total?c.answered/c.total*100:0;const age=dataAgeMin();return[
+{key:"balance",ok:Number(d.balance)>=Number(t.balance),text:"Solde "+money(d.balance)+" (seuil bas : "+money(t.balance)+")"},
+{key:"age",ok:age!=null&&age>=0&&age<=Number(t.age),text:"Âge des données : "+(age==null?"inconnu":age<0?"heure à vérifier":nf.format(age)+" min")+" (max : "+nf.format(t.age)+" min)"},
+{key:"rate",ok:rate>=Number(t.rate),text:"Taux répondu : "+pct(rate)+" (min : "+pct(t.rate)+")"}]}
+function alertsTriggered(){return alertList().some(a=>!a.ok)}
+function callStatusKey(call){const u=String(call.disposition||"").toUpperCase();if(u.includes("NO ANSWER"))return"noanswer";if(u.includes("ANSWER"))return"answered";if(u.includes("BUSY"))return"busy";if(u.includes("CANCEL"))return"cancelled";if(u.includes("FAIL"))return"failed";return"other"}
+function callOther(call){return call.direction==="inbound"?String(call.callerid||"").replace(/\D/g,""):String(call.destination||"")}
+function filteredCalls(filter){const calls=(state.data&&state.data.recentCalls)||[];const f=filter||state.adminFilter;const q=f.q.trim().toLowerCase();return calls.map((call,index)=>({call,index})).filter(({call})=>{
+if(f.status!=="tout"&&callStatusKey(call)!==f.status)return false;
+if(f.direction!=="tout"&&call.direction!==f.direction)return false;
+if(q){const hay=[call.date,call.callerid,call.destination,call.description,call.disposition,call.direction,fmtNum(call.destination),fmtNum(callOther(call))].join(" ").toLowerCase();if(!hay.includes(q))return false}
+return true})}
+function ownNumberOf(call){const raw=call.direction==="inbound"?String(call.destination||""):String(call.callerid||"");let d=raw.replace(/\D/g,"");if(d.length===11&&d[0]==="1")d=d.slice(1);return d}
+function perNumberStats(){const d=state.data;const rows=((d&&d.dids)||[]).map(x=>({number:x.number,calls:0,answered:0,minutes:0,cost:0}));const byNum={};rows.forEach(r=>byNum[r.number]=r);const other={number:"",calls:0,answered:0,minutes:0,cost:0};
+((d&&d.recentCalls)||[]).forEach(call=>{const r=byNum[ownNumberOf(call)]||other;r.calls++;if(callStatusKey(call)==="answered")r.answered++;r.minutes+=(Number(call.durationSeconds)||0)/60;r.cost+=Number(call.total)||0});
+if(other.calls)rows.push(other);return rows}
+function balanceForecast(){const d=state.data;if(!d)return null;const bal=Number(d.balance),cost=Number((d.cdr||{}).cost);if(!isFinite(bal)||bal<=0||!isFinite(cost)||cost<=0)return null;return{days:bal/cost,cost:cost}}
+function forecastText(){const f=balanceForecast();if(!f)return"Prévision : pas calculable (coût du jour à 0 $ ou solde épuisé).";const days=f.days<1?nf.format(Math.round(f.days*24))+" h":new Intl.NumberFormat("fr-CA",{maximumFractionDigits:1}).format(f.days)+" jours";return"≈ "+days+" de solde au rythme du coût déjà accumulé aujourd'hui ("+money4(f.cost)+"), hors frais mensuels des numéros. Estimation, pas une promesse."}
+function exportFilteredCalls(){const results=filteredCalls(state.callFilter);const rows=[["date","direction","de","vers","statut","duree_secondes","cout","description"]].concat(results.map(({call})=>[call.date,call.direction==="inbound"?"entrant":"sortant",state.mask?maskNum(String(call.callerid||"").replace(/\D/g,"")):String(call.callerid||""),state.mask?maskNum(call.destination):String(call.destination||""),call.disposition,Number(call.durationSeconds)||0,Number(call.total)||0,call.description||""]));
+const stamp=String((state.data&&state.data.measuredAt)||"").slice(0,10)||"export";downloadFile("appels-"+stamp+".csv","\ufeff"+rows.map(r=>r.map(csvCell).join(",")).join("\n"),"text/csv;charset=utf-8");audit("Export","appels affichés CSV ("+results.length+")")}
+function validateImport(obj){if(!obj||typeof obj!=="object"||Array.isArray(obj))return"Le fichier ne contient pas un objet JSON de données.";
+if(!parseDate(obj.measuredAt))return"Champ measuredAt manquant ou invalide.";
+if(!obj.account||typeof obj.account!=="object")return"Champ account manquant.";
+if(!isFinite(Number(obj.balance)))return"Champ balance manquant ou invalide.";
+if(!Array.isArray(obj.dids))return"Champ dids manquant (tableau attendu).";
+if(!obj.cdr||typeof obj.cdr!=="object")return"Champ cdr manquant.";
+if(!Array.isArray(obj.recentCalls))return"Champ recentCalls manquant (tableau attendu).";
+return""}
+/* data.json may arrive in the compact deploy form (positional rows +
+   "_s" string dictionary, see deploy_vercel.py) or the original object
+   form (sync_dev_data.py / local server / import): normalize to objects. */
+function normalizeData(d){if(!d||typeof d!=="object")return d;const dict=Array.isArray(d._s)?d._s:null;
+const rows=(list,fields,dictCols)=>Array.isArray(list)?list.map(r=>{if(!Array.isArray(r))return r;const o={};fields.forEach((f,i)=>{let v=r[i];if(dict&&dictCols.includes(i)&&typeof v==="number")v=dict[v];o[f]=v});return o}):list;
+d.recentCalls=rows(d.recentCalls,["date","callerid","destination","description","disposition","direction","durationSeconds","total"],[1,2,3,4,5]);
+d.dids=rows(d.dids,["number","description","routing","pop","smsEnabled","nextBilling","twoFactorStatus"],[1,2,3,5,6]);
+if(Array.isArray(d.recentCalls)){const pref=typeof d.measuredAt==="string"?d.measuredAt.slice(0,10)+" ":"";d.recentCalls.forEach(c=>{if(c&&typeof c==="object"){if(pref&&/^\d{2}:\d{2}:\d{2}$/.test(c.date||""))c.date=pref+c.date;if(c.durationSeconds===undefined)c.durationSeconds=0;if(c.total===undefined)c.total=0}})}
+delete d._s;return d}
+async function hashPin(pin){try{if(typeof crypto!=="undefined"&&crypto.subtle&&crypto.subtle.digest){const buf=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("goodone:"+pin));return"sha256:"+Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,"0")).join("")}}catch(e){}
+let h=5381;const str="goodone:"+pin;for(let i=0;i<str.length;i++)h=((h<<5)+h+str.charCodeAt(i))>>>0;return"simple:"+h.toString(16)}
+function fmtBytes(n){if(n==null||!isFinite(n))return"—";if(n<1024)return Math.round(n)+" o";if(n<1048576)return nf.format(n/1024)+" Ko";return nf.format(n/1048576)+" Mo"}
+const TABS=[["apercu","Aperçu","grid"],["appels","Appels","phone"],["numeros","Numéros","hash"],["historique","Historique","history"],["sante","Santé","heart"],["admin","Admin","sliders","#/admin"]];
+const VIEWNAMES={apercu:"Aperçu",appels:"Appels",numeros:"Numéros",historique:"Historique",sante:"Santé",detail:"Numéro",admin:"Admin"};
+/* ============================================================
+   4. Router — hash routes
+   #/apercu #/appels #/numeros #/numeros/<number>
+   #/historique #/sante #/admin[/<section>]
+   ============================================================ */
+const ADMIN_SECTIONS=[["vue-ensemble","Vue d'ensemble"],["voipms","Compte VoIP.ms"],["confidentialite","Confidentialité"],["analyse","Analyse"],["exports","Exports"],["diagnostics","Diagnostics"],["notes","Notes"],["comparaison","Comparaison"],["reglages","Données"],["audit","Journal"],["securite","NIP"],["alertes","Alertes"],["import","Import"]];
+function parseRoute(hash){
+  const raw=String(hash||"").replace(/^#\/?/,"");
+  const parts=raw.split("/").filter(Boolean).map(x=>{try{return decodeURIComponent(x)}catch(e){return x}});
+  if(!parts.length)return{view:"apercu"};
+  const [head,arg]=parts;
+  if(parts.length===1&&["apercu","appels","numeros","historique","sante"].includes(head))return{view:head};
+  if(head==="numeros"&&parts.length===2&&arg)return{view:"detail",selected:arg};
+  if(head==="admin"&&parts.length===1)return{view:"admin",adminSection:"vue-ensemble"};
+  if(head==="admin"&&parts.length===2&&ADMIN_SECTIONS.some(([id])=>id===arg))return{view:"admin",adminSection:arg};
+  return{view:"apercu"};
+}
+function applyRouteHash(hash){
+  const r=parseRoute(hash);
+  state.view=r.view;
+  state.selected=r.selected||null;
+  if(r.adminSection)state.adminSection=r.adminSection;
+  render();
+  if(typeof window!=="undefined"&&window.scrollTo)window.scrollTo(0,0);
+}
+function applyRoute(){applyRouteHash(typeof window!=="undefined"&&window.location?window.location.hash:"")}
+function navigate(hash){
+  if(typeof window==="undefined"||!window.location){applyRouteHash(hash);return}
+  if(window.location.hash===hash)applyRouteHash(hash);
+  else window.location.hash=hash; /* hashchange applies the route */
+}
+function adminSubnav(){
+  const chip=([id,label])=>'<a class="adminchip'+(state.adminSection===id?" active":"")+'" href="#/admin/'+id+'"'+(state.adminSection===id?' aria-current="page"':"")+">"+label+"</a>";
+  return '<div class="adminnav" role="navigation" aria-label="Sections admin">'+ADMIN_SECTIONS.map(chip).join("")+"</div>";
+}
+/* ============================================================
+   5. Data / history — photos, period stats, chart
+   ============================================================ */
+function photos(){/* Archive: seuls les horodatages sont conservés, aucune valeur. Les photos locales (ce navigateur) portent leurs valeurs mesurées. */const ps=HISTORY_TIMES.map(t=>({measuredAt:t,archive:true}));const seedRows=(state.data&&typeof state.data.history==="string"&&state.data.history)?state.data.history.split(";").map(r=>{const[t,reg,bal]=r.split(",");return{measuredAt:"2026-12-10T"+t+"-05:00",archive:false,balance:Number(bal),calls:51,answered:15,registered:reg==="1",minutes:86.8833,cost:0.938}}):HISTORY_SEED;seedRows.forEach(x=>ps.push(x));const put=rec=>{const i=ps.findIndex(p=>p.measuredAt===rec.measuredAt);if(i>=0)ps[i]=rec;else ps.push(rec)};(Array.isArray(state.localPhotos)?state.localPhotos:[]).forEach(x=>{if(x&&parseDate(x.measuredAt))put(Object.assign({},x,{archive:false,local:true}))});const d=state.data;if(d)put({measuredAt:d.measuredAt,archive:false,balance:Number(d.balance)||0,calls:(d.cdr||{}).total||0,answered:(d.cdr||{}).answered||0,registered:!!(d.account||{}).registered,minutes:(d.cdr||{}).minutes,cost:(d.cdr||{}).cost});ps.sort((x,y)=>parseDate(x.measuredAt)-parseDate(y.measuredAt));return ps}
+function measuredPhotos(ps){return ps.filter(p=>!p.archive)}
+function archiveCount(ps){return ps.filter(p=>p.archive).length}
+function periodPhotos(){const ps=photos();if(state.period==="tout"||!ps.length)return ps;const latest=parseDate(ps[ps.length-1].measuredAt);const span=state.period==="1h"?3600e3:6*3600e3;return ps.filter(p=>latest-parseDate(p.measuredAt)<=span)}
+function stats(allPs){const ps=measuredPhotos(allPs).slice(-50);if(!ps.length)return{disp:0,min:0,max:0,delta:null,callDelta:null,total:0,rate:0,measured:0,reg:0};const bals=ps.map(p=>p.balance),last=ps[ps.length-1],first=ps[0];const multi=ps.length>1;return{disp:ps.filter(p=>p.registered).length/ps.length*100,min:Math.min(...bals),max:Math.max(...bals),delta:multi?last.balance-first.balance:null,callDelta:multi?last.calls-first.calls:null,total:last.calls,rate:last.calls?last.answered/last.calls*100:0,measured:ps.length,reg:ps.filter(p=>p.registered).length}}
+function segPeriod(){return '<div class="seg" role="group" aria-label="Période">'+[["1h","1 h"],["6h","6 h"],["tout","Tout"]].map(([v,l])=>'<button data-period="'+v+'" class="'+(state.period===v?"active":"")+'" aria-pressed='+(state.period===v)+'>'+l+'</button>').join("")+"</div>"}
+function statsBlock(ps){const s=stats(ps);const arch=archiveCount(ps);const sign=v=>v==null?"—":(v>0?"+":"")+nf.format(v);return '<div>'+segPeriod()+"</div>"
++'<div class="stats">'
++'<div class="inner stat"><div class="label">Disponibilité</div><div class="v">'+(s.measured?pct(s.disp):"—")+'</div><div class="d">'+s.reg+"/"+s.measured+' photos mesurées enregistrées</div></div>'
++'<div class="inner stat"><div class="label">Solde</div><div class="v">'+(s.measured?money(s.min)+" → "+money(s.max):"—")+'</div><div class="d">Delta '+(s.delta==null?"—":state.mask?"•••":sign(s.delta)+" $")+"</div></div>"
++'<div class="inner stat"><div class="label">Appels</div><div class="v">'+sign(s.callDelta)+'</div><div class="d">'+(s.measured?s.total+" au dernier relevé mesuré":"aucun relevé mesuré")+"</div></div>"
++'<div class="inner stat"><div class="label">Taux répondu</div><div class="v">'+pct(s.rate)+'</div><div class="d">répondus / total</div></div></div>'}
+function chartSVG(allPs,mode){const ps=measuredPhotos(allPs);if(!ps.length)return'<p class="muted" style="font-size:13px;margin:.6rem 0">Aucune valeur mesurée conservée pour cette période.</p>';const vals=ps.map(p=>mode==="solde"?p.balance:p.calls);const W=340,H=190,L=44,R=10,T=14,B=26;let min=Math.min(...vals),max=Math.max(...vals);if(min===max){min-=mode==="solde"?.5:5;max+=mode==="solde"?.5:5}const x=i=>ps.length<2?L+(W-L-R)/2:L+i*(W-L-R)/(ps.length-1);const y=v=>T+(max-v)/(max-min)*(H-T-B);const pts=vals.map((v,i)=>x(i).toFixed(1)+","+y(v).toFixed(1)).join(" ");const fmt=v=>mode==="solde"?(state.mask?"•••":nf.format(v)):String(Math.round(v));let g="";[0,.5,1].forEach(f=>{const yy=T+f*(H-T-B);g+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+yy+'" y2="'+yy+'" stroke="#1d3461" stroke-dasharray="3 4"/><text x="'+(L-5)+'" y="'+(yy+3)+'" text-anchor="end">'+fmt(max-f*(max-min))+"</text>"});const times=ps.length?[ps[0],ps[Math.floor((ps.length-1)/2)],ps[ps.length-1]]:[];const tx=[L,(L+W-R)/2,W-R];const anchors=["start","middle","end"];let tl=times.map((p,i)=>'<text x="'+tx[i]+'" y="'+(H-6)+'" text-anchor="'+anchors[i]+'">'+hm(parseDate(p.measuredAt))+"</text>").join("");const area=ps.length?'<polygon points="'+x(0)+","+(H-B)+" "+pts+" "+x(ps.length-1)+","+(H-B)+'" fill="url(#areaG)"/>':"";const dots=vals.map((v,i)=>'<circle cx="'+x(i)+'" cy="'+y(v)+'" r="'+(i===vals.length-1?4.5:2.2)+'" fill="'+(i===vals.length-1?"#2dd4bf":"#60a5fa")+'"/>').join("");
+return '<svg class="chart" viewBox="0 0 340 190" role="img" aria-label="Graphique '+(mode==="solde"?"solde":"appels")+'"><defs><linearGradient id="areaG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b82f6" stop-opacity=".5"/><stop offset="1" stop-color="#3b82f6" stop-opacity=".02"/></linearGradient><linearGradient id="lineG" x1="0" x2="1"><stop offset="0" stop-color="#3b82f6"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>'+g+area+'<polyline points="'+pts+'" fill="none" stroke="url(#lineG)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>'+dots+tl+"</svg>"}
+function numberCard(d){const ok=state.data.account.registered&&d.smsEnabled;return '<button class="card numcard" data-number="'+esc(d.number)+'"><span class="avatar out">'+icon("hash")+'</span><span><span class="num">'+esc(maskNum(d.number))+'</span><span class="meta" style="display:block">'+esc(city(d))+" · "+(d.smsEnabled?"SMS actif":"SMS inactif")+'</span></span><span class="chev">'+icon("chev")+"</span></button>"}
+function billingShort(s){const d=parseDate(s);return d?new Intl.DateTimeFormat("fr-CA",{day:"numeric",month:"short"}).format(d):"—"}
+function billingFull(s){const d=parseDate(s);return d?new Intl.DateTimeFormat("fr-CA",{day:"numeric",month:"long",year:"numeric"}).format(d):"—"}
+/* --- 6. Views — Aperçu --- */
+function viewApercu(){const d=state.data,a=d.account,ps=periodPhotos(),all=photos(),s=stats(ps);const nextBilling=(d.dids[0]||{}).nextBilling;
+const flow=[["cloud","VoIP.ms","API"],["bot","Vercel","en direct"],["camera","Photo","snapshot"],["dashboard","Ici","ce tableau"]];
+let h='<section class="card"><div class="flow">'+flow.map((f,i)=>(i?'<span class="flowarrow">'+icon("arrow")+"</span>":"")+'<div class="flowstep"><div class="flowtile'+(i===3?" last":"")+'">'+icon(f[0])+"</div><b>"+f[1]+"</b><span>"+f[2]+"</span></div>").join("")+'</div><p class="flowtext">Données récupérées en direct via Vercel, sans redéploiement.</p></section>';
+h+='<section class="card"><div class="statehead"><div><div class="big"><span class="dot '+(a.registered?"on":"off")+'"></span>'+(a.registered?"Enregistré":"Non enregistré")+'</div><div class="muted" style="margin-top:.4rem;font-size:14px">'+esc(a.server)+" · POP "+esc(a.pop)+" · "+esc(a.protocol)+'</div><div class="muted" style="font-size:14px">Compte '+esc(maskAcct(a.sipAccount))+" · "+esc(a.clientApp)+'</div></div></div>'
++'<div class="spread" style="align-items:flex-end;margin-top:.6rem"><div><div class="timerline">'+icon("timer")+'<span>Prochain renouvellement</span></div><div class="countdown" id="countdown">—</div></div><div class="mono muted" style="font-size:13px;text-align:right">photo<br>'+esc(hms(parseDate(d.measuredAt)))+'</div></div><div class="progress"><i id="regbar" style="width:0%"></i></div></section>';
+h+='<section class="card">'+statsBlock(ps)+"</section>";
+h+='<div class="grid2"><section class="card"><div class="row muted">'+icon("wallet")+'<span class="label">Solde</span></div><div class="mono" style="font-size:32px;font-weight:700;margin-top:.5rem">'+money(d.balance)+'</div><div class="muted" style="font-size:13px;margin-top:.3rem">Facturation '+esc(billingShort(nextBilling))+'</div><div class="muted" style="font-size:12.5px;line-height:1.5;margin-top:.45rem">'+esc(forecastText())+'</div></section>'
++'<button class="card" data-view="appels"><div class="label">Appels aujourd\'hui</div><div class="mono" style="font-size:32px;font-weight:700;margin-top:.5rem">'+esc(d.cdr.total)+'</div><div class="muted" style="font-size:13px;margin-top:.3rem">'+esc(d.cdr.outbound)+(Number(d.cdr.outbound)===1?" sortant":" sortants")+'</div></button></div>';
+const mode=state.chart;const mps=measuredPhotos(ps);const vals=mps.map(p=>mode==="solde"?p.balance:p.calls);const delta=vals.length>1?vals[vals.length-1]-vals[0]:null;
+h+='<section class="card"><div class="spread" style="flex-wrap:wrap"><div><div class="label">Solde total</div><div class="mono" style="font-size:28px;font-weight:700;margin-top:.3rem">'+money(d.balance)+'</div></div><div class="seg" role="group" aria-label="Série">'+[["solde","Solde"],["appels","Appels"]].map(([v,l])=>'<button data-chart="'+v+'" class="'+(mode===v?"active":"")+'" aria-pressed='+(mode===v)+'>'+l+"</button>").join("")+'</div></div>'
++'<div class="muted" style="font-size:13px;margin:.5rem 0">Delta sur la période : '+(delta==null?"— (moins de deux photos mesurées)":(delta>0?"+":"")+(mode==="solde"?money(delta):nf.format(delta)))+"</div>"+chartSVG(ps,mode)
++'<div class="muted" style="font-size:12px;margin-top:.4rem">1 point = 1 photo mesurée'+(mps.length?" · "+hm(parseDate(mps[0].measuredAt))+" → "+hm(parseDate(mps[mps.length-1].measuredAt)):"")+(archiveCount(ps)?" · horodatages d'archive exclus, valeurs non conservées":"")+"</div></section>";
+const dispAll=stats(all).disp;const measuredAll=Math.min(50,measuredPhotos(all).length);
+h+='<div class="grid2"><button class="card" data-view="sante"><div class="row muted">'+icon("heart")+'<span class="label">Santé</span></div><div class="mono" style="font-size:20px;font-weight:700;margin-top:.5rem">'+pct(dispAll)+' en ligne</div><div class="muted" style="font-size:13px;margin-top:.3rem">sur '+measuredAll+' photo'+(measuredAll===1?"":"s")+' mesurée'+(measuredAll===1?"":"s")+'</div></button>'
++'<button class="card" data-view="historique"><div class="row muted">'+icon("clock")+'<span class="label">Historique</span></div><div class="mono" style="font-size:20px;font-weight:700;margin-top:.5rem">'+all.length+' horodatages</div><div class="muted" style="font-size:13px;margin-top:.3rem">depuis '+(all.length?hm(parseDate(all[0].measuredAt)):"—")+' · valeurs d\'archive non conservées</div></button></div>';
+h+='<div class="spread" style="margin:.4rem 0 .8rem"><h2 style="margin:0">Tes numéros · '+d.dids.length+'</h2><button class="linkbtn" data-view="numeros">Tout voir</button></div>'+(d.dids.length?d.dids.map(numberCard).join(""):'<section class="card"><p class="muted" style="margin:0;font-size:14px">Aucun numéro dans la dernière photo.</p></section>');
+return h}
+function statusPill(dis){const u=String(dis||"").toUpperCase();if(u.includes("ANSWER")&&!u.includes("NO"))return'<span class="pill ok">Répondu</span>';if(u.includes("NO ANSWER"))return'<span class="pill amber">Sans réponse</span>';if(u.includes("BUSY"))return'<span class="pill amber">Occupé</span>';if(u.includes("CANCEL"))return'<span class="pill gray">Annulé</span>';if(u.includes("FAIL"))return'<span class="pill rose">Échoué</span>';return'<span class="pill gray">'+esc(dis||"—")+"</span>"}
+/* --- Views — Appels --- */
+function viewAppels(){const d=state.data,c=d.cdr,ps=periodPhotos(),all=photos();const s=stats(ps);
+let h="<h1>Appels</h1><p class=\"sub\">Le détail vient du CDR du jour, photo par photo. Rien n'est estimé.</p>";
+h+='<section class="card">'+statsBlock(ps)+"</section>";
+h+='<section class="card"><div class="label">Appels aujourd\'hui — dernière photo</div><div class="mono" style="font-size:44px;font-weight:700;line-height:1.15">'+esc(c.total)+'</div><div class="muted" style="font-size:13px">'+esc(hms(parseDate(d.measuredAt)))+" · "+esc(ageText())+" · delta "+(s.callDelta==null?"— (moins de deux photos mesurées)":(s.callDelta>0?"+":"")+s.callDelta+" sur la période")+"</div></section>";
+const bar=(l,v,col)=>'<div class="bar-row"><div class="spread" style="font-size:14px"><span>'+l+'</span><b class="mono">'+esc(v)+'</b></div><div class="bar-track"><i style="width:'+(c.total?Math.min(100,v/c.total*100):0)+'%;background:'+col+'"></i></div></div>';
+h+='<section class="card"><h2>Détail du CDR</h2>'+bar("Répondus",c.answered,"var(--teal)")+bar("Sans réponse",c.noAnswer,"var(--amber)")+(c.busy?bar("Occupés",c.busy,"var(--amber)"):"")+bar("Échoués",c.failed,"var(--accent)")
++'<div class="stats"><div class="inner stat"><div class="label">Taux répondu</div><div class="v">'+pct(c.total?c.answered/c.total*100:0)+'</div></div>'
++'<div class="inner stat"><div class="label">Entrants / Sortants</div><div class="v">'+esc(c.inbound)+" / "+esc(c.outbound)+'</div></div>'
++'<div class="inner stat"><div class="label">Minutes</div><div class="v">'+nf.format(c.minutes)+'</div></div>'
++'<div class="inner stat"><div class="label">Coût du jour</div><div class="v">'+money4(c.cost)+"</div></div></div></section>";
+const calls=d.recentCalls||[];const cf=state.callFilter,shown=filteredCalls(cf);
+const shownMin=shown.reduce((a,{call})=>a+(Number(call.durationSeconds)||0),0)/60,shownCost=shown.reduce((a,{call})=>a+(Number(call.total)||0),0);
+h+='<section class="card"><h2>Appels récents — le détail</h2><p class="sub" style="margin-bottom:.4rem">'+calls.length+" appels au journal · "+esc(c.answered)+" répondus sur "+esc(c.total)+" aujourd'hui</p>";
+h+='<div class="calltools"><div class="frow frow3"><div><label class="flabel" for="log-q">Recherche</label><input class="field" id="log-q" type="search" placeholder="Numéro, description…" value="'+esc(cf.q)+'"></div>'
++'<div><label class="flabel" for="log-status">Statut</label><select class="field" id="log-status">'+[["tout","Tous"],["answered","Répondus"],["noanswer","Sans réponse"],["busy","Occupés"],["failed","Échoués"],["cancelled","Annulés"]].map(([v,l])=>'<option value="'+v+'"'+(cf.status===v?" selected":"")+">"+l+"</option>").join("")+"</select></div>"
++'<div><label class="flabel" for="log-direction">Direction</label><select class="field" id="log-direction">'+[["tout","Toutes"],["inbound","Entrants"],["outbound","Sortants"]].map(([v,l])=>'<option value="'+v+'"'+(cf.direction===v?" selected":"")+">"+l+"</option>").join("")+"</select></div></div>"
++'<p class="muted" style="font-size:13px;margin:.8rem 0 0" aria-live="polite">'+shown.length+" appel"+(shown.length===1?"":"s")+" affiché"+(shown.length===1?"":"s")+" sur "+calls.length+" · "+nf.format(shownMin)+" min · "+money4(shownCost)+"</p>"
++'<button class="btn secondary" data-export-calls'+(shown.length?"":" disabled")+'>Exporter les appels affichés (CSV)</button>'
++((cf.q||cf.status!=="tout"||cf.direction!=="tout")?'<button class="btn secondary" data-log-reset>Réinitialiser les filtres</button>':"")+"</div>";
+h+=shown.length?shown.map(({call})=>{const inbound=call.direction==="inbound";const other=inbound?maskNum(String(call.callerid||"").replace(/\D/g,"")):maskNum(call.destination);return '<div class="call"><span class="avatar '+(inbound?"in":"out")+'">'+icon(inbound?"downleft":"upright")+'</span><div style="min-width:0"><span class="num">'+esc(other)+"</span> "+statusPill(call.disposition)+'<div class="meta">'+(inbound?"Entrant · de ":"Sortant · vers ")+esc(other)+" · "+esc(hm(parseDate(call.date)))+" · "+dur(call.durationSeconds)+'</div><div class="desc">'+esc(call.description)+'</div></div><div class="right mono" style="font-weight:700">'+money4(call.total)+"</div></div>"}).join(""):'<p class="muted" style="font-size:14px;margin:.6rem 0">'+(calls.length?"Aucun appel ne correspond à ces filtres.":"Aucun appel récent au journal pour l\'instant.")+'</p>';h+="</section>";
+const last16=measuredPhotos(all).slice(-16);const maxC=Math.max(...last16.map(p=>p.calls),1);
+h+='<section class="card"><h2>Appels par photo mesurée</h2><div class="muted" style="font-size:13px">'+(last16.length?"Les "+last16.length+" dernières photos mesurées":"Aucune photo mesurée conservée")+(archiveCount(all)?" · horodatages d'archive exclus, valeurs non conservées":"")+'</div><div class="bars">'+last16.map(p=>'<i style="height:'+Math.max(4,p.calls/maxC*100)+'%" title="'+esc(hm(parseDate(p.measuredAt)))+" : "+p.calls+'"></i>').join("")+"</div></section>";
+h+='<section class="card"><h2>Relevés par photo</h2>'+all.slice(-20).reverse().map(p=>'<div class="relrow"><span><span class="mono" style="font-weight:700">'+hm(parseDate(p.measuredAt))+'</span> <span class="muted">'+esc(dayLabel(parseDate(p.measuredAt)))+'</span></span><span class="muted">'+(p.archive?"archive — valeurs non conservées":p.calls+" appels · "+p.answered+" répondus"+(p.minutes!=null?" · "+nf.format(p.minutes)+" min · "+money4(p.cost):""))+"</span></div>").join("")+"</section>";
+return h}
+function healthOf(d){return state.data.account.registered&&d.smsEnabled}
+/* --- Views — Numéros --- */
+function viewNumeros(){const d=state.data;const sms=d.dids.filter(x=>x.smsEnabled).length,healthy=d.dids.filter(healthOf).length;
+let h="<h1>Numéros</h1><p class=\"sub\">Touche un numéro pour voir son détail.</p>";
+h+='<div class="stats" style="grid-template-columns:repeat(3,1fr);margin:0 0 1rem"><div class="inner stat"><div class="label">Numéros</div><div class="v">'+d.dids.length+'</div></div><div class="inner stat"><div class="label">SMS actifs</div><div class="v">'+sms+'</div></div><div class="inner stat"><div class="label">En santé</div><div class="v">'+healthy+"</div></div></div>";
+h+=d.dids.length?'<section class="card"><div class="thead"><span>Numéro</span><span>Ligne</span><span>SMS</span><span>2FA</span><span>Santé</span></div>'
++d.dids.map(x=>{const ok=healthOf(x);const rej=x.twoFactorStatus==="rejected";return '<button class="trow" data-number="'+esc(x.number)+'" aria-label="'+esc(maskNum(x.number))+" "+esc(city(x))+", ligne "+(d.account.registered?"oui":"non")+", SMS "+(x.smsEnabled?"oui":"non")+", 2FA "+(rej?"rejeté":"non testé")+", "+(ok?"en santé":"à vérifier")+'"><span><span class="num">'+esc(maskNum(x.number))+'</span><span class="city" style="display:block">'+esc(city(x))+'</span></span><span class="'+(d.account.registered?"ok-ic":"bad-ic")+'">'+icon(d.account.registered?"check":"x")+'</span><span class="'+(x.smsEnabled?"ok-ic":"bad-ic")+'">'+icon(x.smsEnabled?"check":"x")+'</span><span style="'+(rej?"color:var(--rose);font-weight:700":"color:var(--muted)")+'">'+(rej?"Rejeté":"Non testé")+'</span><span class="row" style="gap:.4rem"><span class="dot '+(ok?"on":"off")+'"></span>'+(ok?"En santé":"À vérifier")+"</span></button>"}).join("")+"</section>":'<section class="card"><p class="muted" style="margin:0;font-size:14px">Aucun numéro dans la dernière photo. Rien à afficher pour l\'instant.</p></section>';
+h+=d.dids.map(numberCard).join("");
+const pns=perNumberStats();
+h+='<section class="card"><h2>Stats par numéro</h2><p class="sub" style="margin-bottom:.4rem">Calculées sur les '+(d.recentCalls||[]).length+' appels du journal affiché, pas sur tout le CDR du jour.</p><div class="tablewrap"><table class="minitable"><thead><tr><th>Numéro</th><th>Appels</th><th>Répondus</th><th>Minutes</th><th>Coût</th></tr></thead><tbody>'
++pns.map(r=>"<tr><td class=\"mono\">"+(r.number?esc(maskNum(r.number)):"Autre / non rattaché")+"</td><td>"+r.calls+"</td><td>"+r.answered+"</td><td>"+nf.format(r.minutes)+"</td><td>"+money4(r.cost)+"</td></tr>").join("")
++"</tbody></table></div></section>";
+h+='<p class="muted" style="font-size:13px;line-height:1.55">SMS reçus sur le compte SIP et par courriel. Dernière photo : '+esc(hms(parseDate(d.measuredAt)))+".</p>";
+return h}
+/* --- Views — Détail numéro --- */
+function viewDetail(){const d=state.data,a=d.account;const x=d.dids.find(n=>n.number===state.selected)||d.dids[0];if(!x)return viewNumeros();const ok=healthOf(x),rej=x.twoFactorStatus==="rejected";const acct=String(x.routing||"").split(":").pop();
+
+const regNext=parseDate(a.registerNext);const regNextText=regNext&&regNext>Date.now()?hms(regNext):"En attente de la prochaine photo";
+let h='<button class="backpill" data-view="numeros">← Tous les numéros</button>';
+h+='<section class="card"><div class="mono" style="font-size:30px;font-weight:700">'+esc(maskNum(x.number))+'</div><div class="muted" style="margin-top:.35rem">'+esc(city(x))+" · routé au compte "+esc(maskAcct(acct))+'</div><div class="row" style="margin-top:.7rem"><span class="dot '+(ok?"on":"off")+'"></span><b>'+(ok?"En santé":"À vérifier")+'</b></div><p class="muted" style="line-height:1.55;font-size:14px;margin:.7rem 0 0">'+(ok?"La ligne est enregistrée et les SMS sont actifs sur ce numéro.":"Quelque chose demande une vérification sur ce numéro : enregistrement ou SMS.")+"</p></section>";
+h+='<section class="card"><h2>Ligne</h2>'+kv("Enregistrement SIP",a.registered?"Enregistré":"Non enregistré")+kv("Serveur POP",esc(a.server)+" · POP "+esc(x.pop||a.pop))+kv("Protocole",esc(a.protocol))+kv("Application",esc(a.clientApp))+kv("Renouvellement",esc(regNextText))+kv("Dernière photo",esc(hms(parseDate(d.measuredAt))))+"</section>";
+h+='<section class="card"><h2>SMS et vérification</h2>'+kv("SMS",x.smsEnabled?"Actif":"Inactif")+kv("Canaux","Compte SIP et courriel")+kv("2FA",rej?'<span style="color:var(--rose);font-weight:700">Rejeté comme VoIP</span>':"Non testé")
++(rej?'<p class="muted" style="line-height:1.55;font-size:14px;margin:.8rem 0 0">Credit Karma a rejeté ce numéro parce que le transporteur actuel est détecté comme VoIP, même si le bloc d\'origine ne l\'était pas. Ça ne veut pas dire que la ligne est brisée : appels et SMS fonctionnent, c\'est la vérification qui refuse ce type de numéro.</p>':"")+"</section>";
+const own=perNumberStats().find(r=>r.number===x.number)||{calls:0,answered:0,minutes:0,cost:0};
+h+='<section class="card"><h2>Activité au journal</h2>'+kv("Appels",own.calls)+kv("Répondus",own.answered)+kv("Minutes",nf.format(own.minutes))+kv("Coût",money4(own.cost))+'<p class="muted" style="font-size:12.5px;line-height:1.5;margin:.7rem 0 0">Sur les '+(d.recentCalls||[]).length+' appels du journal affiché seulement.</p></section>';
+const note=state.notes[x.number];if(note)h+='<section class="card"><h2>Note admin</h2><p style="line-height:1.55;font-size:14px;margin:0;white-space:pre-wrap">'+esc(note)+"</p></section>";
+h+='<section class="card"><h2>Compte</h2>'+kv("Solde",money(d.balance))+kv("Facturation",esc(billingFull(x.nextBilling)))+"</section>";
+return h}
+/* --- Views — Historique --- */
+function viewHistorique(){const ps=periodPhotos();const mps=measuredPhotos(ps);const bals=mps.map(p=>p.balance);const min=bals.length?Math.min(...bals):0,max=bals.length?Math.max(...bals):0,moy=bals.length?bals.reduce((a,b)=>a+b,0)/bals.length:0;const delta=bals.length>1?bals[bals.length-1]-bals[0]:null;
+let h="<h1>Historique</h1><p class=\"sub\">Chaque ligne = une photo mesurée et vérifiée. Aucune interpolation.</p>";
+h+='<section class="card">'+statsBlock(ps)+"</section>";
+h+='<section class="card"><h2>Solde sur la période</h2><div class="muted" style="font-size:13px;margin-bottom:.5rem">'+(bals.length?"Min "+money(min)+" · Max "+money(max)+" · Moyenne "+money(moy)+" · Delta "+(delta==null?"— (moins de deux photos mesurées)":(delta>0?"+":"")+money(delta)):"Aucune valeur mesurée conservée pour cette période.")+"</div>"+chartSVG(ps,"solde")+"</section>";
+h+='<section class="card"><h2>Relevés — '+ps.length+' horodatages · '+mps.length+' photo'+(mps.length===1?"":"s")+' mesurée'+(mps.length===1?"":"s")+'</h2><div class="timeline">'+ps.slice().reverse().map(p=>p.archive?'<div class="tl archive"><div class="spread"><span><span class="mono" style="font-weight:700">'+hm(parseDate(p.measuredAt))+'</span> <span class="muted" style="font-size:12px">'+esc(dayLabel(parseDate(p.measuredAt)))+'</span></span><span class="muted" style="font-size:13px">archive</span></div><div class="muted" style="font-size:12px;margin-top:.2rem">valeurs non conservées</div></div>':'<div class="tl '+(p.registered?"ok":"off")+'"><div class="spread"><span><span class="mono" style="font-weight:700">'+hm(parseDate(p.measuredAt))+'</span> <span class="muted" style="font-size:12px">'+esc(dayLabel(parseDate(p.measuredAt)))+'</span></span><span class="mono" style="font-size:13px">'+money(p.balance)+" · "+p.calls+' appels</span></div><div class="muted" style="font-size:12px;margin-top:.2rem">'+p.answered+" répondus · "+(p.registered?"Enregistré":"Non enregistré")+"</div></div>").join("")+"</div></section>";
+return h}
+/* --- Views — Santé --- */
+function viewSante(){const d=state.data,all=photos(),s=stats(all);const rate=d.cdr.total?d.cdr.answered/d.cdr.total*100:0;const R=80,len=Math.PI*R,frac=Math.min(1,Math.max(0,s.disp/100));
+let h="<h1>Santé de la ligne</h1><p class=\"sub\">Ce que les photos disent de ta ligne, sans en rajouter.</p>";
+h+='<section class="card"><svg class="gauge" viewBox="0 0 200 118" role="img" aria-label="Disponibilité '+pct(s.disp)+'"><defs><linearGradient id="gaugeG" x1="0" x2="1"><stop offset="0" stop-color="#3b82f6"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>'
++'<path d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="#12294f" stroke-width="16" stroke-linecap="round"/>'
++'<path d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="url(#gaugeG)" stroke-width="16" stroke-linecap="round" stroke-dasharray="'+(len*frac).toFixed(1)+" "+len.toFixed(1)+'"/>'
++'<text x="100" y="88" text-anchor="middle" fill="#e9effc" font-size="30" font-weight="700" font-family="ui-monospace,monospace">'+pct(s.disp)+'</text>'
++'<text x="100" y="106" text-anchor="middle" fill="#93a7cc" font-size="11">enregistré</text>'
++'<text x="20" y="116" text-anchor="middle" fill="#93a7cc" font-size="10">0</text><text x="180" y="116" text-anchor="middle" fill="#93a7cc" font-size="10">100</text></svg>'
++'<p class="muted" style="text-align:center;font-size:13px;margin:.2rem 0 .8rem">'+s.reg+" photos sur "+s.measured+" en ligne · "+pct(rate)+' d\'appels répondus</p><div class="stats3"><div class="inner stat"><div class="label">Disponibilité</div><div class="v">'+pct(s.disp)+'</div></div><div class="inner stat"><div class="label">Appels répondus</div><div class="v">'+pct(rate)+'</div></div><div class="inner stat"><div class="label">Photos mesurées</div><div class="v">'+Math.min(50,measuredPhotos(all).length)+"</div></div></div>"+(archiveCount(all)?'<p class="muted" style="font-size:12px;margin:.7rem 0 0">'+archiveCount(all)+' horodatages d\'archive exclus : valeurs non conservées.</p>':"")+"</section>";
+const expl=[["Enregistré = ta ligne est branchée","Quand le compte SIP est enregistré sur le serveur, ton application peut recevoir et passer des appels. Le renouvellement se refait tout seul, photo après photo."],["Répondus = les appels qui ont abouti","Le taux répondu compare les appels répondus au total du jour. Les échoués incluent souvent des numéros testés ou injoignables, pas forcément un problème de ligne."],["2FA rejeté ≠ ligne brisée","Un service comme Credit Karma peut refuser un numéro détecté comme VoIP. Ça parle de sa vérification, pas de la santé de ta ligne : appels et SMS continuent de fonctionner."]];
+h+=expl.map(e=>'<section class="card"><h2>'+e[0]+'</h2><p class="muted" style="line-height:1.55;font-size:14px;margin:0">'+e[1]+"</p></section>").join("");
+h+='<h2 style="margin:.4rem 0 .8rem">Par numéro</h2>'+(d.dids.length?d.dids.map(numberCard).join(""):'<section class="card"><p class="muted" style="margin:0;font-size:14px">Aucun numéro dans la dernière photo.</p></section>');
+h+='<div class="banner">⚠ L\'accès API temporaire de VoIP.ms, autorisé par adresse IP, devra être retiré quand le rafraîchissement aux 2 minutes ne sera plus nécessaire. Dernière photo : '+esc(hms(parseDate(d.measuredAt)))+".</div>";
+return h}
+
+/* ============================================================
+   7. Admin helpers — exports / test / copy link
+   ============================================================ */
+function csvCell(v){const t=String(v==null?"":v);return /[",\n]/.test(t)?'"'+t.replace(/"/g,'""')+'"':t}
+function downloadFile(name,content,type){const blob=new Blob([content],{type:type});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+function exportData(kind){const d=state.data;if(!d){state.adminMsg="Aucune donnée à exporter pour l\'instant.";render();return}
+if(kind==="calls"){const rows=[["date","callerid","destination","description","disposition","durationSeconds","total","direction"]].concat((d.recentCalls||[]).map(c=>[c.date,c.callerid,c.destination,c.description,c.disposition,c.durationSeconds,c.total,c.direction]));downloadFile("appels-recents.csv",rows.map(r=>r.map(csvCell).join(",")).join("\n"),"text/csv;charset=utf-8");state.adminMsg="CSV des appels téléchargé ("+(d.recentCalls||[]).length+" appels)."}
+else if(kind==="history"){const ps=photos();const rows=[["measuredAt","archive","balance","calls","answered","registered","minutes","cost"]].concat(ps.map(p=>[p.measuredAt,p.archive?"true":"false",p.archive?"":p.balance,p.archive?"":p.calls,p.archive?"":p.answered,p.archive?"":p.registered,p.minutes==null?"":p.minutes,p.cost==null?"":p.cost]));downloadFile("historique-photos.csv",rows.map(r=>r.map(csvCell).join(",")).join("\n"),"text/csv;charset=utf-8");state.adminMsg="CSV de l'historique téléchargé ("+ps.length+" horodatages, valeurs d'archive non conservées)."}
+else{downloadFile("donnees-voipms.json",JSON.stringify(d,null,2),"application/json");state.adminMsg="JSON complet téléchargé."}
+audit("Export",kind==="calls"?"appels récents CSV":kind==="history"?"historique CSV":"données JSON");render()}
+async function testData(){const t0=Date.now();state.testResult="Test en cours…";render();try{const r=await fetch("./data.json",{cache:"no-store"});const ms=Date.now()-t0;state.lastFetch=new Date();state.lastFetchMs=ms;state.lastStatus=r.status;if(r.ok){const fresh=normalizeData(await r.json());if(!state.imported)state.data=fresh;recordPhoto(fresh);state.error=false;state.lastError=""}else{state.lastError="HTTP "+r.status}state.testResult="HTTP "+r.status+" · "+ms+" ms · "+hms(state.lastFetch)}catch(e){const ms=Date.now()-t0;state.lastFetch=new Date();state.lastFetchMs=ms;state.lastStatus=null;state.lastError=String(e&&e.message||e);state.testResult="Échec · "+ms+" ms · "+state.lastError}audit("Test data.json",state.testResult);render()}
+async function copyLink(){const url=typeof location!=="undefined"?location.href.split("#")[0]:"";let ok=false;try{if(typeof navigator!=="undefined"&&navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(url);ok=true}}catch(e){}
+if(!ok){try{const ta=document.createElement("textarea");ta.value=url;ta.style.position="fixed";ta.style.opacity="0";document.body.appendChild(ta);ta.select();ok=document.execCommand("copy");ta.remove()}catch(e){}}
+state.adminMsg=ok?"Lien public copié.":"Copie impossible ici — copie l'adresse depuis la barre du navigateur.";render()}
+/* ============================================================
+   8. Admin view — one section per sub-route (#/admin/<section>)
+   ============================================================ */
+
+/* --- 7b. Real VoIP.ms administration (server-side /api/admin) --- */
+function voipmsIsIpNotEnabled(payload){
+  if(!payload||typeof payload!=="object")return false;
+  if(payload.error==="ip_not_enabled")return true;
+  const r=payload.result;
+  if(!r||typeof r!=="object")return false;
+  if(r.status==="ip_not_enabled"||r.error==="ip_not_enabled")return true;
+  return Object.values(r).some(x=>x&&typeof x==="object"&&(x.error==="ip_not_enabled"||(x.result&&x.result.status==="ip_not_enabled")));
+}
+async function voipmsFetchEgressIp(pwd){
+  /* Read-only action "ip" (getIP): reports the Vercel egress IP to authorize.
+     No secret involved; failure just leaves the IP unknown. */
+  try{
+    const r=await fetch("./api/admin",{method:"POST",headers:{"Content-Type":"application/json","X-Admin-Password":pwd},body:JSON.stringify({action:"ip",params:{}})});
+    let payload=null;try{payload=await r.json()}catch(e){}
+    const ip=payload&&payload.result?String(payload.result.ip||""):"";
+    if(r.ok&&payload&&payload.ok&&/^[0-9a-fA-F:.]{3,45}$/.test(ip))state.voipms.egressIp=ip;
+  }catch(e){}
+}
+async function voipmsCall(action,params){
+  const pwd=fieldVal("voipms-password")||ssGet("goodone.adminPassword")||"";
+  if(pwd)ssSet("goodone.adminPassword",pwd);
+  state.voipms.busy=true;state.voipms.msg="";state.voipms.error="";render();
+  try{
+    const r=await fetch("./api/admin",{method:"POST",headers:{"Content-Type":"application/json","X-Admin-Password":pwd},body:JSON.stringify({action:action,params:params||{}})});
+    let payload=null;try{payload=await r.json()}catch(e){}
+    if(r.status===503&&payload&&payload.error==="not_configured"){state.voipms.busy=false;state.voipms.missing=payload.missing||[];state.voipms.error="not_configured";audit("VoIP.ms admin","non configuré");render();return null}
+    if(r.status===401){state.voipms.busy=false;state.voipms.error="Mot de passe admin incorrect.";audit("VoIP.ms admin","401");render();return null}
+    if(voipmsIsIpNotEnabled(payload)){
+      state.voipms.error="ip_not_enabled";audit("VoIP.ms "+action,"ip_not_enabled");
+      if(action!=="ip")await voipmsFetchEgressIp(pwd);
+      state.voipms.busy=false;render();return null;
+    }
+    state.voipms.busy=false;
+    if(!r.ok||!payload||!payload.ok){state.voipms.error="Erreur "+r.status+" : "+esc((payload&&(payload.message||payload.error))||"réponse illisible");audit("VoIP.ms "+action,"échec HTTP "+r.status);render();return null}
+    state.voipms.missing=[];
+    audit("VoIP.ms "+action,"ok");
+    return payload.result;
+  }catch(e){state.voipms.busy=false;state.voipms.error="Réseau : "+String(e&&e.message||e);render();return null}
+}
+function voipmsDidRows(){
+  const st=state.voipms.status;if(!st||!st.dids||!st.dids.ok)return[];
+  const r=st.dids.result||{};const list=Array.isArray(r.dids)?r.dids:(r.dids&&typeof r.dids==="object"?Object.values(r.dids):[]);
+  return list.filter(x=>x&&typeof x==="object");
+}
+function voipmsSection(){
+  const v=state.voipms;let h='<section class="card admin-section"><h2>Compte VoIP.ms</h2>'
+  +'<p class="sub">Routage, SMS, POP, sous-comptes et CDR live, via le serveur. Mot de passe gardé dans cette session seulement.</p>'
+  +'<label class="flabel" for="voipms-password">Mot de passe admin</label>'
+  +'<input class="field" id="voipms-password" type="password" autocomplete="current-password" placeholder="ADMIN_PASSWORD">'
+  +'<button class="btn" data-admin="voipms-connect"'+(v.busy?" disabled":"")+'>'+(v.busy?"Chargement…":"Connecter / Charger le compte")+'</button>'
+  +'<button class="btn secondary" data-admin="voipms-disconnect">Oublier le mot de passe (session)</button>';
+  if(v.error==="not_configured"){
+    h+='<div class="alertbad">Non configuré côté Vercel. Définis ces variables d\'environnement dans Vercel (Project → Settings → Environment Variables), puis redéploie : <b>'+esc((v.missing||[]).join(", ")||"VOIPMS_API_USERNAME, VOIPMS_API_PASSWORD, ADMIN_PASSWORD")+'</b>. Variables attendues : VOIPMS_API_USERNAME, VOIPMS_API_PASSWORD, VOIPMS_SIP_ACCOUNT, ADMIN_PASSWORD. Ne mets jamais ces valeurs dans le clavardage.</div>';
+  }else if(v.error==="ip_not_enabled"){
+    h+='<div class="alertbad"><b>IP de sortie Vercel non autorisée chez VoIP.ms (ip_not_enabled).</b> '
+    +(v.egressIp?'IP de sortie observée : <b class="mono">'+esc(v.egressIp)+'</b>. ':'IP de sortie inconnue pour l\'instant. ')
+    +'Autorise cette IP dans le portail VoIP.ms (Enable IP Addresses / adresses IP autorisées pour l\'API), puis réessaie. Attention : l\'IP de sortie de Vercel n\'est pas garantie fixe — elle peut changer, et il faudra alors autoriser la nouvelle IP. L\'appel refusé n\'a rien modifié côté VoIP.ms.</div>';
+  }else if(v.error){h+='<div class="alertbad">'+v.error+'</div>'}
+  if(v.msg)h+='<div class="adminmsg" aria-live="polite">'+esc(v.msg)+'</div>';
+  const st=v.status;
+  if(st){
+    const bal=st.balance&&st.balance.ok?((st.balance.result||{}).balance||{}):{};
+    const balVal=bal.current_balance!=null?bal.current_balance:((st.balance||{}).result||{}).current_balance;
+    const reg=st.registration&&st.registration.ok?JSON.stringify(st.registration.result):((st.registration||{}).error||"—");
+    const subs=st.subaccounts&&st.subaccounts.ok?(((st.subaccounts.result||{}).subaccounts)||[]):[];
+    const subList=Array.isArray(subs)?subs:Object.values(subs||{});
+    // no_account (normalisé empty:true côté API) = aucun sous-compte, état vide normal.
+    const subEmpty=!subList.length&&st.subaccounts&&(st.subaccounts.empty===true||st.subaccounts.error==="no_account"||st.subaccounts.ok);
+    h+='</section><section class="card admin-section"><h2>État du compte</h2><div class="kpis">'
+    +'<div class="inner stat"><div class="label">Solde VoIP.ms</div><div class="v">'+(balVal!=null?money(balVal):"—")+'</div><div class="d">solde actuel</div></div>'
+    +'<div class="inner stat"><div class="label">Numéros (DID)</div><div class="v">'+voipmsDidRows().length+'</div><div class="d">numéros du compte</div></div>'
+    +'<div class="inner stat"><div class="label">Sous-comptes</div><div class="v">'+subList.length+'</div><div class="d">sous-comptes SIP</div></div></div>'
+    +'<div class="inner" style="margin-top:.7rem"><div class="label">Enregistrement SIP</div><div class="mono" style="font-size:12.5px;line-height:1.5;margin-top:.35rem;overflow-wrap:anywhere">'+esc(String(reg).slice(0,300))+'</div></div>';
+    if(subList.length)h+='<h3>Sous-comptes</h3>'+subList.map(x=>'<div class="kv"><span class="k mono">'+esc(maskAcct(x.account||x.username||x.id||""))+'</span><span class="v">'+esc(x.description||x.callerid_number||"")+'</span></div>').join("");
+    else if(subEmpty)h+='<p class="muted" style="font-size:13px;line-height:1.5">Aucun sous-compte (compte principal seulement) — état normal, pas une erreur.</p>';
+    h+='</section><section class="card admin-section"><h2>Numéros — contrôles</h2>';
+    const dids=voipmsDidRows();
+    if(!dids.length)h+='<p class="muted" style="font-size:14px">Aucun DID retourné par l\'API.</p>';
+    dids.forEach((x,i)=>{
+      const did=String(x.did||"");const smsOn=String(x.sms_enabled)==="1"||x.sms_enabled===true;
+      h+='<div class="inner" style="padding:.85rem;margin:.6rem 0"><div class="spread"><span class="row"><span class="avatar out">'+icon("hash")+'</span><b class="mono">'+esc(maskNum(did))+'</b></span><span class="muted" style="font-size:13px">'+esc(x.description||"")+' · POP '+esc(x.pop||"—")+'</span></div>'
+      +'<div class="spread" style="margin-top:.6rem"><span style="font-size:14px"><b>SMS</b> <span class="muted">'+(smsOn?"activé":"désactivé")+'</span></span>'
+      +'<button class="switch'+(smsOn?" on":"")+'" data-admin="voipms-sms-toggle" data-did="'+esc(did)+'" data-enable="'+(smsOn?"0":"1")+'" role="switch" aria-checked="'+smsOn+'" aria-label="SMS pour '+esc(maskNum(did))+'"><i></i></button></div>'
+      +'<p class="muted" style="font-size:12px;line-height:1.45;margin:.35rem 0 0">Le basculement préserve la livraison SMS courante (courriel/SIP) : le serveur la relit avant d\'écrire et refuse si elle est illisible.</p>'
+      +'<label class="flabel" for="voipms-routing-'+i+'">Routing (ex. account:123456)</label>'
+      +'<input class="field" id="voipms-routing-'+i+'" value="'+esc(x.routing||"")+'" autocomplete="off">'
+      +'<button class="btn secondary" data-admin="voipms-routing" data-did="'+esc(did)+'" data-index="'+i+'">Appliquer le routing</button>'
+      +'<label class="flabel" for="voipms-pop-'+i+'">POP</label>'
+      +'<input class="field" id="voipms-pop-'+i+'" value="'+esc(x.pop||"")+'" inputmode="numeric" autocomplete="off">'
+      +'<button class="btn secondary" data-admin="voipms-pop" data-did="'+esc(did)+'" data-index="'+i+'">Appliquer le POP</button></div>';
+    });
+    h+='</section><section class="card admin-section"><h2>CDR live (aujourd\'hui)</h2>'
+    +'<button class="btn" data-admin="voipms-cdr"'+(v.busy?" disabled":"")+'>Charger le CDR du jour</button>';
+    if(v.cdr){
+      const rows=Array.isArray(v.cdr.cdr)?v.cdr.cdr:(v.cdr.cdr&&typeof v.cdr.cdr==="object"?Object.values(v.cdr.cdr):[]);
+      h+='<p class="muted" style="font-size:13px">'+rows.length+' appels retournés.</p>'
+      +rows.slice(0,30).map(c=>'<div class="call"><span class="avatar out">'+icon("phone")+'</span><span><span class="num">'+esc(maskNum(c.destination||""))+'</span><span class="meta" style="display:block">'+esc(c.date||"")+' '+statusPill(c.disposition)+'</span></span><span class="right"><b class="mono">'+dur(c.seconds||c.duration||0)+'</b><span class="meta" style="display:block">'+money4(c.total||0)+'</span></span></div>').join("");
+    }
+    h+='</section><section class="card admin-section"><h2>Envoyer un SMS</h2>'
+    +'<label class="flabel" for="voipms-sms-from">De (DID)</label><select class="field" id="voipms-sms-from">'
+    +dids.map(x=>'<option value="'+esc(x.did||"")+'">'+esc(maskNum(x.did||""))+'</option>').join("")+'</select>'
+    +'<label class="flabel" for="voipms-sms-dst">À (10 chiffres)</label><input class="field" id="voipms-sms-dst" inputmode="tel" autocomplete="off" placeholder="5145551234">'
+    +'<label class="flabel" for="voipms-sms-msg">Message (320 max)</label><textarea class="field" id="voipms-sms-msg" maxlength="320" rows="3"></textarea>'
+    +'<button class="btn" data-admin="voipms-send"'+(v.busy?" disabled":"")+'>Envoyer le SMS</button>';
+  }
+  return h+"</section>";
+}
+function viewAdmin(){const d=state.data;
+const head="<h1>Administration</h1><p class=\"sub\">Compte VoIP.ms (serveur) + tableau (admin locale de ce navigateur), au même endroit.</p>";let h="";
+if(state.pinHash&&!state.pinUnlocked){
+h+='<section class="card admin-section"><h2>Verrou admin local</h2><p class="muted" style="font-size:14px;line-height:1.55;margin:0">Entre ton NIP pour ouvrir l\'administration dans cette session. Verrou local au navigateur seulement — ce n\'est pas une sécurité serveur et ça ne protège pas le lien public.</p>'
++'<label class="flabel" for="pin-unlock">NIP</label><input class="field" id="pin-unlock" type="password" inputmode="numeric" autocomplete="current-password" maxlength="8" placeholder="4 à 8 chiffres">'
++'<button class="btn" data-admin="pin-unlock">Déverrouiller</button>'
++(state.pinMsg?'<div class="adminmsg" aria-live="polite">'+esc(state.pinMsg)+"</div>":"")
++'<button class="btn danger" data-admin="pin-forgot">NIP oublié — tout réinitialiser</button>'
++'<p class="muted" style="font-size:13px;line-height:1.5;margin:.7rem 0 0">« Oublié » efface le NIP et les réglages admin de ce navigateur, après confirmation. Rien n\'est effacé côté VoIP.ms ni Vercel.</p></section>';
+return head+h}
+if(!d){if(state.adminSection==="voipms")return head+adminSubnav()+voipmsSection();h+='<section class="card admin-section"><p class="muted" style="margin:0">Aucune donnée chargée pour l\'instant.</p></section>';return head+adminSubnav()+h}
+const c=d.cdr||{},calls=d.recentCalls||[],all=photos(),age=dataAgeMin();
+const rate=c.total?c.answered/c.total*100:0;
+const costPerMin=c.minutes?c.cost/c.minutes:0;
+const smsCount=(d.dids||[]).filter(x=>x.smsEnabled).length;
+const sections={};ADMIN_SECTIONS.forEach(([id])=>sections[id]="");let sec="voipms";const flush=next=>{sections[sec]=h;h="";sec=next};
+h+=voipmsSection();flush("vue-ensemble");
+const kpi=(l,v,sub)=>'<div class="inner stat"><div class="label">'+l+'</div><div class="v">'+v+'</div><div class="d">'+sub+"</div></div>";
+h+='<section class="card admin-section"><h2>Vue d\'ensemble admin</h2><div class="kpis">'
++kpi("Solde",money(d.balance),"mesure "+esc(hm(parseDate(d.measuredAt))))
++kpi("Appels",esc(c.total),esc(c.inbound)+" entrant · "+esc(c.outbound)+" sortants")
++kpi("Taux répondu",pct(rate),esc(c.answered)+" / "+esc(c.total))
++kpi("Coût / min moyen",state.mask?"•••":money4(costPerMin),"coût du jour "+money4(c.cost))
++kpi("Minutes",nf.format(c.minutes||0),"au CDR du jour")
++kpi("Numéros SMS",smsCount+" / "+(d.dids||[]).length,"SMS actifs")
++kpi("Âge des données",age==null?"—":age<0?"heure à vérifier":nf.format(age)+" min",esc(ageText()))
++kpi("Disponibilité",measuredPhotos(all).length?pct(stats(all).disp):"—",measuredPhotos(all).length+" photo(s) mesurée(s)"+(archiveCount(all)?" · "+archiveCount(all)+" horodatages d'archive exclus":""))
++"</div></section>";
+h+='<section class="card admin-section"><h2>Sections</h2>'
++[["voipms","Compte VoIP.ms","Routage · SMS · POP · sous-comptes · CDR live","cloud"],["analyse","Analyse des appels","Top destinations, statuts, heures, recherche","dashboard"],["alertes","Alertes locales","Seuils solde / âge / taux répondu","heart"],["notes","Notes par numéro","Notes locales, visibles dans le détail","hash"],["confidentialite","Confidentialité — masquage","Numéros, solde, coûts, compte SIP","check"],["securite","Verrou NIP local","Haché SHA-256, session seulement","gear"],["exports","Exports","Appels CSV · données JSON · historique CSV","download"],["comparaison","Comparaison + photos locales","Comparer deux photos, supprimer les copies locales","history"],["audit","Journal d\\'audit local","Actions admin de ce navigateur","clock"],["diagnostics","Diagnostics","Fraîcheur, pipeline, payload, stockage","sliders"],["import","Import","Aperçu local d\\'un data.json exporté","download"],["reglages","Données / suppression","Rafraîchissement, lien public, suppression locale","gear"]].map(([id,label,sub,ic])=>'<a class="hublink" href="#/admin/'+id+'"><span class="admin-ic">'+icon(ic)+'</span><span class="txt">'+label+'<small>'+sub+'</small></span><span class="chev">'+icon("chev")+'</span></a>').join("")+"</section>";
+flush("alertes");
+const alerts=alertList(),t=state.thresholds;
+h+='<section class="card admin-section"><h2>Alertes locales</h2><p class="muted" style="font-size:13px;line-height:1.5;margin:0">Seuils gardés dans ce navigateur, évalués sur les données affichées. Aucune notification n\'est envoyée.</p>'
++alerts.map(a=>'<div class="'+(a.ok?"alertok":"alertbad")+'">'+(a.ok?"✓ ":"⚠ ")+esc(a.text)+"</div>").join("")
++'<div class="frow"><div><label class="flabel" for="th-balance">Solde bas ($)</label><input class="field" id="th-balance" type="number" min="0" step="0.5" value="'+esc(t.balance)+'"></div>'
++'<div><label class="flabel" for="th-age">Âge données max (min)</label><input class="field" id="th-age" type="number" min="1" step="1" value="'+esc(t.age)+'"></div></div>'
++'<label class="flabel" for="th-rate">Taux répondu min (%)</label><input class="field" id="th-rate" type="number" min="0" max="100" step="1" value="'+esc(t.rate)+'">'
++'<button class="btn" data-admin="thresholds-save">Enregistrer les seuils</button></section>';
+flush("analyse");
+const destMap={};calls.forEach(call=>{const key=String(call.destination||"—");if(!destMap[key])destMap[key]={key,count:0,minutes:0,cost:0};destMap[key].count++;destMap[key].minutes+=(Number(call.durationSeconds)||0)/60;destMap[key].cost+=Number(call.total)||0});
+const topDest=Object.values(destMap).sort((a,b)=>b.count-a.count||b.minutes-a.minutes).slice(0,8);
+const statusCounts={};calls.forEach(call=>{const k=callStatusKey(call);statusCounts[k]=(statusCounts[k]||0)+1});
+const statusLabels={answered:"Répondus",noanswer:"Sans réponse",busy:"Occupés",failed:"Échoués",cancelled:"Annulés",other:"Autres"};
+const dirCounts={inbound:0,outbound:0};calls.forEach(call=>{if(dirCounts[call.direction]!=null)dirCounts[call.direction]++});
+const hours=Array(24).fill(0);calls.forEach(call=>{const dt=parseDate(call.date);if(dt)hours[dt.getHours()]++});
+const maxHour=Math.max(...hours,1);
+h+='<section class="card admin-section"><h2>Analyse des appels</h2><p class="muted" style="font-size:13px;line-height:1.5;margin:0">Calculée sur les '+calls.length+' appels du journal affiché.</p>'
++'<h2 style="font-size:15px;margin-top:1rem">Top destinations</h2><table class="minitable"><thead><tr><th>Destination</th><th>Appels</th><th>Minutes</th><th>Coût</th></tr></thead><tbody>'
++(topDest.length?topDest.map(x=>"<tr><td class=\"mono\">"+esc(maskNum(x.key))+"</td><td>"+x.count+"</td><td>"+nf.format(x.minutes)+"</td><td>"+money4(x.cost)+"</td></tr>").join(""):'<tr><td colspan="4" class="muted">Aucun appel au journal.</td></tr>')
++"</tbody></table>"
++'<div class="frow" style="margin-top:1rem"><div><div class="label">Par statut</div>'+Object.keys(statusLabels).filter(k=>statusCounts[k]).map(k=>kv(statusLabels[k],statusCounts[k])).join("")+"</div>"
++'<div><div class="label">Par direction</div>'+kv("Entrants",dirCounts.inbound)+kv("Sortants",dirCounts.outbound)+"</div></div>"
++'<div class="label" style="margin-top:1rem">Par heure</div><div class="hourbars">'+hours.map((n,hr)=>'<i style="height:'+Math.max(4,n/maxHour*100)+'%" title="'+hr+" h : "+n+'"></i>').join("")+'</div><div class="hourlabels">'+hours.map((n,hr)=>"<span>"+(hr%3===0?hr:"")+"</span>").join("")+"</div>";
+const f=state.adminFilter,results=filteredCalls();
+h+='<h2 style="font-size:15px;margin-top:1.2rem">Recherche dans le journal</h2>'
++'<div class="frow frow3"><div><label class="flabel" for="call-q">Texte</label><input class="field" id="call-q" type="search" placeholder="Numéro, description…" value="'+esc(f.q)+'"></div>'
++'<div><label class="flabel" for="call-status">Statut</label><select class="field" id="call-status">'+[["tout","Tous"],["answered","Répondus"],["noanswer","Sans réponse"],["busy","Occupés"],["failed","Échoués"],["cancelled","Annulés"]].map(([v,l])=>'<option value="'+v+'"'+(f.status===v?" selected":"")+">"+l+"</option>").join("")+"</select></div>"
++'<div><label class="flabel" for="call-direction">Direction</label><select class="field" id="call-direction">'+[["tout","Toutes"],["inbound","Entrants"],["outbound","Sortants"]].map(([v,l])=>'<option value="'+v+'"'+(f.direction===v?" selected":"")+">"+l+"</option>").join("")+"</select></div></div>"
++'<p class="muted" style="font-size:13px;margin:.8rem 0 0" aria-live="polite">'+results.length+" résultat"+(results.length===1?"":"s")+" sur "+calls.length+"</p>";
+if(!results.length)h+='<p class="muted" style="font-size:14px;margin:.8rem 0 0">'+(calls.length?"Aucun appel ne correspond à cette recherche. Essaie un autre texte ou réinitialise les filtres.":"Aucun appel au journal pour l\'instant.")+"</p>";
+h+=results.slice(0,50).map(({call,index})=>{const inbound=call.direction==="inbound";const other=maskNum(callOther(call));
+return '<button class="call callbtn" data-call-index="'+index+'"><span class="avatar '+(inbound?"in":"out")+'">'+icon(inbound?"downleft":"upright")+'</span><span style="min-width:0"><span class="num">'+esc(other)+"</span> "+statusPill(call.disposition)+'<span class="meta" style="display:block">'+(inbound?"Entrant":"Sortant")+" · "+esc(hm(parseDate(call.date)))+" · "+dur(call.durationSeconds)+'</span><span class="desc" style="display:block">'+esc(call.description)+'</span></span><span class="right mono" style="font-weight:700">'+money4(call.total)+"</span></button>"}).join("");
+if(results.length>50)h+='<p class="muted" style="font-size:13px">50 premiers résultats affichés — affine la recherche pour voir les autres.</p>';
+if(state.selectedCall!=null&&calls[state.selectedCall]){const call=calls[state.selectedCall];
+h+='<div class="inner" style="margin-top:1rem"><div class="label">Détail de l\'appel</div>'
++kv("Date",esc(call.date))+kv("Direction",call.direction==="inbound"?"Entrant":"Sortant")
++kv("De",esc(maskNum(String(call.callerid||"").replace(/\D/g,""))))+kv("Vers",esc(maskNum(call.destination)))
++kv("Statut",statusPill(call.disposition))+kv("Durée",dur(call.durationSeconds))+kv("Coût",money4(call.total))+kv("Description",esc(call.description))+"</div>"}
+h+="</section>";
+flush("comparaison");
+const idxA=Math.min(Math.max(0,state.compareA||0),Math.max(0,all.length-1));
+const idxB=state.compareB==null?all.length-1:Math.min(Math.max(0,state.compareB),Math.max(0,all.length-1));
+const photoOpts=sel=>all.map((p,i)=>'<option value="'+i+'"'+(i===sel?" selected":"")+">"+esc(hm(parseDate(p.measuredAt)))+" · "+esc(dayLabel(parseDate(p.measuredAt)))+(p.archive?" · archive, valeurs non conservées":" · mesurée")+"</option>").join("");
+const pa=all[idxA],pb=all[idxB];
+const deltaRow=(l,a,b,fmt)=>{const has=a!=null&&b!=null;const dv=has?b-a:null;return"<tr><td>"+l+"</td><td>"+(a==null?"—":fmt(a))+"</td><td>"+(b==null?"—":fmt(b))+"</td><td>"+(has?(dv>0?"+":"")+fmt(dv):"—")+"</td></tr>"};
+h+='<section class="card admin-section"><h2>Comparaison de photos</h2><div class="frow"><div><label class="flabel" for="cmp-a">Photo A</label><select class="field" id="cmp-a">'+photoOpts(idxA)+'</select></div>'
++'<div><label class="flabel" for="cmp-b">Photo B</label><select class="field" id="cmp-b">'+photoOpts(idxB)+"</select></div></div>";
+if(pa&&pb)h+='<table class="minitable" style="margin-top:.8rem"><thead><tr><th>Mesure</th><th>A</th><th>B</th><th>Delta B−A</th></tr></thead><tbody>'
++deltaRow("Solde",pa.balance,pb.balance,v=>money(v))
++deltaRow("Appels",pa.calls,pb.calls,v=>nf.format(v))
++deltaRow("Répondus",pa.answered,pb.answered,v=>nf.format(v))
++deltaRow("Minutes",pa.minutes,pb.minutes,v=>nf.format(v))
++deltaRow("Coût",pa.cost,pb.cost,v=>money4(v))
++"</tbody></table>";
+
+const localPs=(Array.isArray(state.localPhotos)?state.localPhotos:[]).slice().reverse();
+h+='<h2 style="font-size:15px;margin-top:1.2rem">Photos locales ('+localPs.length+')</h2><p class="muted" style="font-size:13px;line-height:1.5;margin:0">Chaque mesure vue par ce navigateur est gardée localement (200 max) pour comparer pour vrai. Supprimer enlève seulement la copie locale — les horodatages d\'archive et les données serveur ne sont pas touchés.</p>'
++(localPs.length?localPs.slice(0,10).map(x=>'<div class="spread" style="padding:.45rem 0;border-bottom:1px solid var(--border)"><span class="mono" style="font-size:12px">'+esc(hms(parseDate(x.measuredAt)))+" · "+esc(dayLabel(parseDate(x.measuredAt)))+'</span><button class="btn danger" style="width:auto;margin:0;padding:.4rem .7rem" data-admin="photo-delete" data-photo-at="'+esc(x.measuredAt)+'">Supprimer</button></div>').join("")+(localPs.length>10?'<p class="muted" style="font-size:13px">10 plus récentes affichées.</p>':"")+'<button class="btn danger" data-admin="photos-clear">Supprimer toutes les photos locales</button>':'<p class="muted" style="font-size:14px">Aucune photo locale pour l\'instant — elles s\'accumulent à chaque mesure reçue.</p>');
+h+="</section>";
+flush("notes");
+h+='<section class="card admin-section"><h2>Notes par numéro</h2><p class="muted" style="font-size:13px;line-height:1.5;margin:0">Notes locales à ce navigateur; elles s\'affichent aussi dans le détail du numéro.</p>'
++(d.dids||[]).map((x,i)=>'<label class="flabel" for="note-'+i+'">'+esc(maskNum(x.number))+" · "+esc(city(x))+'</label><textarea class="field" id="note-'+i+'" placeholder="Note sur ce numéro…">'+esc(state.notes[x.number]||"")+'</textarea><button class="btn secondary" data-admin="note-save" data-note-index="'+i+'">Enregistrer la note</button>').join("")
++"</section>";
+flush("confidentialite");
+h+='<section class="card admin-section"><h2>Confidentialité</h2><div class="spread"><div style="min-width:0"><b>Masquer les données sensibles</b><div class="muted" style="font-size:13px;line-height:1.5;margin-top:.3rem">Numéros (4 derniers chiffres gardés), solde, coûts et compte SIP masqués partout dans le tableau. Réglage gardé dans ce navigateur.</div></div><button class="switch'+(state.mask?" on":"")+'" data-admin="mask" role="switch" aria-checked="'+state.mask+'" aria-label="Masquer les données sensibles"><i></i></button></div></section>';
+flush("import");
+h+='<section class="card admin-section"><h2>Import</h2><p class="muted" style="font-size:13px;line-height:1.5;margin:0">Charge un fichier data.json exporté pour l\'apercevoir ici même, sans rien envoyer. La dernière photo revient avec le bouton prévu.</p>'
++'<label class="filedrop" for="import-file"><span class="admin-ic">'+icon("download")+'</span><b>Choisir ou déposer un fichier data.json</b><small>JSON seulement · lu localement dans ce navigateur · rien n\'est envoyé à VoIP.ms ni à Vercel</small><span class="fname">'+esc(state.importFileName||"Aucun fichier choisi")+'</span><input class="fileinput" id="import-file" type="file" accept=".json,application/json"></label>'
++(state.imported?'<button class="btn" data-admin="import-live">Revenir à la dernière photo</button>':"")
++(state.importMsg?'<div class="adminmsg" aria-live="polite">'+esc(state.importMsg)+"</div>":"")+"</section>"
++'<section class="card admin-section"><h2>État actuel</h2>'
++kv("Source affichée",state.imported?"aperçu importé (fichier local)":"dernière photo (data.json)")
++kv("Photo mesurée à",hms(parseDate(d.measuredAt)))
++kv("Âge de la photo",ageText().replace(/^photo /,"")||"—")
++kv("Appels dans la photo",String((d.recentCalls||[]).length))
++kv("Numéros dans la photo",String((d.dids||[]).length))
++"</section>"
++'<section class="card admin-section"><h2>Comment ça marche</h2><ol class="importsteps"><li>Exporte un data.json depuis Admin → Exports.</li><li>Choisis ou dépose le fichier ci-dessus : l\'aperçu remplace l\'affichage, localement seulement.</li><li>Reviens à la dernière photo avec le bouton prévu; les snapshots aux 2 minutes reprennent la main.</li></ol></section>';
+flush("exports");
+h+='<section class="card admin-section"><h2>Exports</h2><p class="muted" style="font-size:13px;line-height:1.5;margin:0">Les fichiers contiennent les données réelles, même si elles sont masquées à l\'écran.</p>'
++'<button class="btn" data-admin="export-calls">'+icon("download")+' Appels récents (CSV)</button>'
++'<button class="btn" data-admin="export-json">'+icon("download")+' Données complètes (JSON)</button>'
++'<button class="btn" data-admin="export-history">'+icon("download")+' Historique des photos (CSV)</button></section>';
+flush("audit");
+h+='<section class="card admin-section"><h2>Journal d\'audit local</h2><p class="muted" style="font-size:13px;line-height:1.5;margin:0">Actions admin faites dans ce navigateur (100 dernières, gardées localement).</p>';
+h+=state.audit.length?state.audit.slice(0,30).map(e=>'<div class="auditrow"><span class="mono muted" style="font-size:12px">'+esc(hms(parseDate(e.at)))+" · "+esc(dayLabel(parseDate(e.at)))+'</span><br><b>'+esc(e.action)+"</b>"+(e.detail?' <span class="muted">— '+esc(e.detail)+"</span>":"")+"</div>").join(""):'<p class="muted" style="font-size:14px">Aucune action enregistrée pour l\'instant.</p>';
+if(state.audit.length>30)h+='<p class="muted" style="font-size:13px">30 dernières affichées; l\'export contient les '+state.audit.length+".</p>";
+h+='<button class="btn" data-admin="audit-export">'+icon("download")+' Journal d\'audit (CSV)</button><button class="btn danger" data-admin="audit-clear">Effacer le journal</button></section>';
+flush("securite");
+h+='<section class="card admin-section"><h2>Verrou admin local</h2><p class="muted" style="font-size:13px;line-height:1.5;margin:0">NIP optionnel de 4 à 8 chiffres, gardé haché (SHA-256 quand le navigateur le permet) dans ce navigateur. Il verrouille la vue Admin pour la session seulement — ce n\'est pas une sécurité serveur et ça ne protège pas le lien public.</p>';
+if(state.pinHash){
+h+='<label class="flabel" for="pin-current">NIP actuel</label><input class="field" id="pin-current" type="password" inputmode="numeric" autocomplete="current-password" maxlength="8">'
++'<label class="flabel" for="pin-new">Nouveau NIP</label><input class="field" id="pin-new" type="password" inputmode="numeric" autocomplete="new-password" maxlength="8" placeholder="4 à 8 chiffres">'
++'<button class="btn" data-admin="pin-change">Changer le NIP</button><button class="btn danger" data-admin="pin-remove">Retirer le NIP</button>';
+}else{
+h+='<label class="flabel" for="pin-new">Nouveau NIP</label><input class="field" id="pin-new" type="password" inputmode="numeric" autocomplete="new-password" maxlength="8" placeholder="4 à 8 chiffres">'
++'<label class="flabel" for="pin-confirm">Confirme le NIP</label><input class="field" id="pin-confirm" type="password" inputmode="numeric" autocomplete="new-password" maxlength="8">'
++'<button class="btn" data-admin="pin-set">Activer le verrou</button>';
+}
+h+=(state.pinMsg?'<div class="adminmsg" aria-live="polite">'+esc(state.pinMsg)+"</div>":"")+"</section>";
+flush("diagnostics");
+const ua=typeof navigator!=="undefined"&&navigator.userAgent?navigator.userAgent:"—";
+const onlineNav=typeof navigator!=="undefined"?(navigator.onLine?"En ligne":"Hors ligne"):"—";
+const conn=typeof navigator!=="undefined"?navigator.connection:null;
+const vp=typeof window!=="undefined"&&window.innerWidth?window.innerWidth+" × "+window.innerHeight+(window.devicePixelRatio?" · DPR "+nf.format(window.devicePixelRatio):""):"—";
+let lsRows="",lsTotal=0;
+try{if(typeof localStorage!=="undefined"){for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);const v=localStorage.getItem(k)||"";const bytes=(k.length+v.length)*2;lsTotal+=bytes;lsRows+=kv('<span class="mono" style="font-size:12px">'+esc(k)+"</span>",fmtBytes(bytes))}}}catch(e){}
+const dataBytes=JSON.stringify(d).length;
+h+='<section class="card admin-section"><h2>Diagnostics</h2>'
++kv("Statut des données",esc(d.status||"—"))
++kv("Mesure",esc(hms(parseDate(d.measuredAt)))+" · "+esc(ageText()))
++kv("Mesure (brut)",'<span class="mono" style="font-size:12px">'+esc(d.measuredAt)+"</span>")
++kv("Source affichée",state.imported?"aperçu importé":"data.json (photo)")
++kv("Numéros",(d.dids||[]).length)+kv("Appels au journal",calls.length)+kv("Historique",all.length+" horodatages · "+measuredPhotos(all).length+" photo(s) mesurée(s)")
++kv("Dernier fetch",state.lastFetch?esc(hms(state.lastFetch))+(state.lastFetchMs!=null?" · "+state.lastFetchMs+" ms":"")+(state.lastStatus!=null?" · HTTP "+state.lastStatus:""):"pas encore")
++kv("Erreur de fetch",state.lastError?'<span style="color:var(--rose)">'+esc(state.lastError)+"</span>":"aucune")
++kv("Navigateur",onlineNav)
++kv("Connexion",conn?esc([conn.effectiveType,conn.downlink!=null?nf.format(conn.downlink)+" Mb/s":null,conn.rtt!=null?conn.rtt+" ms":null,conn.saveData?"économie de données":null].filter(Boolean).join(" · ")||"—"):"non exposée par ce navigateur")
++kv("Fenêtre",vp)
++kv("Pipeline","VoIP.ms → /api/admin?action=snapshot (cache 60 s) → ce navigateur, repli data.json (rafraîchissement "+(state.refreshSec?state.refreshSec+" s":"arrêté")+")")
++kv("Fraîcheur",esc(ageText())+(photoStale()?" · photo ancienne":" · dans les temps"))
++kv("Photos locales",(Array.isArray(state.localPhotos)?state.localPhotos.length:0)+" gardée(s) dans ce navigateur")
++kv("Taille des données affichées (payload)",fmtBytes(dataBytes))
++kv("Stockage local (clés)",fmtBytes(lsTotal))
++(lsRows||kv("Clés locales","aucune"))
++kv("Estimation stockage navigateur",state.storageEst?fmtBytes(state.storageEst.usage)+" / "+fmtBytes(state.storageEst.quota):"en cours ou non exposée")
++kv("Agent utilisateur",'<span class="mono" style="font-size:11px">'+esc(ua.length>90?ua.slice(0,90)+"…":ua)+"</span>")
++'<button class="btn" data-admin="test">Tester data.json</button>'
++(state.testResult?'<div class="adminmsg" aria-live="polite">'+esc(state.testResult)+"</div>":"")+"</section>";
+flush("reglages");
+h+='<section class="card admin-section"><h2>Données / suppression</h2><div class="spread" style="flex-wrap:wrap"><span><b>Rafraîchissement auto</b><div class="muted" style="font-size:13px;margin-top:.3rem">Relit data.json à cet intervalle.</div></span><div class="seg" role="group" aria-label="Intervalle de rafraîchissement">'
++[[15,"15 s"],[30,"30 s"],[60,"60 s"],[0,"Arrêt"]].map(([v,l])=>'<button data-refreshsec="'+v+'" class="'+(state.refreshSec===v?"active":"")+'" aria-pressed='+(state.refreshSec===v)+'>'+l+"</button>").join("")+"</div></div>"
++'<button class="btn" data-admin="copy">Copier le lien public</button>'
++'<button class="btn danger" data-admin="reset">Réinitialiser les réglages</button>'
++"<p class=\"muted\" style=\"font-size:13px;line-height:1.5;margin:.8rem 0 0\">Suppression locale seulement : notes, journal, photos locales, NIP et réglages de ce navigateur. Rien côté VoIP.ms ni Vercel.</p>"
++'<button class="btn danger" data-admin="wipe">Supprimer les données locales</button>'
++"</section>";
+flush("vue-ensemble");const adminBanner='<div class="banner">Admin local au navigateur : ces réglages ne changent rien côté VoIP.ms ni côté Vercel, et ne protègent pas le lien public — quiconque a le lien voit les données non masquées sur son propre appareil.</div>';
+return head+adminSubnav()+(state.adminMsg?'<div class="adminmsg" aria-live="polite" style="margin:0 0 .9rem">'+esc(state.adminMsg)+"</div>":"")+(sections[state.adminSection]||sections["vue-ensemble"])+(state.adminSection==="vue-ensemble"?adminBanner:"")}
+
+/* ============================================================
+   9. Render / shell
+   ============================================================ */
+function scrollAdminChip(){try{const bar=document.querySelector(".adminnav"),chip=bar&&bar.querySelector(".adminchip.active");if(bar&&chip)bar.scrollLeft=Math.max(0,chip.offsetLeft-(bar.clientWidth-chip.offsetWidth)/2)}catch(e){}}
+function render(){const hdr=byId("hdr"),app=byId("app"),nav=byId("nav");const d=state.data;
+const ae=typeof document!=="undefined"?document.activeElement:null;const focusId=ae&&ae.id?ae.id:null;const selStart=ae&&typeof ae.selectionStart==="number"?ae.selectionStart:null;const selEnd=ae&&typeof ae.selectionEnd==="number"?ae.selectionEnd:null;
+const savedFields={};try{app.querySelectorAll("input,textarea,select").forEach(el=>{if(el.id&&el.type!=="password"&&el.type!=="file")savedFields[el.id]=el.value})}catch(e){}
+const restoreFields=()=>{Object.keys(savedFields).forEach(id=>{const el=byId(id);if(el&&el.value!==savedFields[id])el.value=savedFields[id]})};
+const restoreFocus=()=>{restoreFields();if(!focusId)return;const el=byId(focusId);if(el&&document.activeElement!==el){el.focus();if(selStart!=null&&el.setSelectionRange){try{el.setSelectionRange(selStart,selEnd)}catch(e){}}}};
+const refreshBanner=state.error&&d?'<div class="banner" role="status">Rafraîchissement échoué — dernière photo conservée'+(ageText()?" · "+esc(ageText()):"")+".</div>":"";
+const importBanner=refreshBanner+(state.imported?'<div class="importbanner"><b>Aperçu importé</b> — tu regardes un fichier chargé localement, pas la dernière photo. <button class="linkbtn" data-admin="import-live">Revenir à la dernière photo</button></div>':"");
+const status=headerStatus();const online=status==="En ligne";
+hdr.innerHTML='<span class="dot '+(online?"on":"off")+'" id="online-dot"></span><span class="online" id="online-label">'+status+'</span><span class="age" id="age">'+esc(headerAgeText())+'</span><button class="refresh'+(state.loading?" spin":"")+'" data-refresh aria-label="Rafraîchir">'+icon("refresh")+"</button>";
+nav.innerHTML='<div class="navgrid">'+TABS.map(t=>{const active=state.view===t[0]||(state.view==="detail"&&t[0]==="numeros");return '<button data-view="'+t[0]+'"'+(t[3]?' data-route="'+t[3]+'"':"")+' class="'+(active?"active":"")+'"'+(active?' aria-current="page"':"")+'><span class="ic">'+icon(t[2])+"</span>"+t[1]+"</button>"}).join("")+"</div>";
+if(state.view==="admin"){app.innerHTML=importBanner+viewAdmin();scrollAdminChip();tick();restoreFocus();
+if(!state.storageAsked&&typeof navigator!=="undefined"&&navigator.storage&&navigator.storage.estimate){state.storageAsked=true;navigator.storage.estimate().then(est=>{state.storageEst=est;if(state.view==="admin")render()}).catch(()=>{})}
+return}
+if(state.error&&!d){app.innerHTML='<div class="center" role="alert">data.json injoignable.<br>'+(state.lastError?esc(state.lastError)+"<br>":"")+'<button class="retry" data-refresh>Réessayer</button></div>';return}
+if(!d){app.innerHTML='<div class="center">Lecture…</div>';return}
+app.innerHTML=importBanner+{apercu:viewApercu,appels:viewAppels,numeros:viewNumeros,detail:viewDetail,historique:viewHistorique,sante:viewSante,admin:viewAdmin}[state.view]();
+tick();restoreFocus()}
+/* ============================================================
+   10. Clock + data fetching / refresh timer
+   ============================================================ */
+function tick(){const age=byId("age");if(age)age.textContent=headerAgeText();const fb=byId("fresh-badge"),fbt=byId("fresh-badge-text");if(fb&&fbt){fbt.textContent=freshBadgeText();fb.className="freshbadge"+(photoStale()?" stale":"")}const ol=byId("online-label");if(ol)ol.textContent=headerStatus();const od=byId("online-dot");if(od)od.className="dot "+(headerStatus()==="En ligne"?"on":"off");const cd=byId("countdown");if(!cd||!state.data)return;const next=parseDate(state.data.account.registerNext);const bar=byId("regbar");if(!next){cd.textContent="En attente de la prochaine photo";cd.style.fontSize="18px";return}const diff=next-Date.now();if(diff<=0){cd.textContent="En attente de la prochaine photo";cd.style.fontSize="18px";if(bar)bar.style.width="100%";return}cd.style.fontSize="";const sec=Math.ceil(diff/1000);cd.textContent=Math.floor(sec/60)+" : "+String(sec%60).padStart(2,"0");if(bar){const total=300;bar.style.width=Math.min(100,Math.max(0,(1-sec/total)*100))+"%"}}
+async function fetchSnapshot(url){const r=await fetch(url,{cache:"no-store"});state.lastStatus=r.status;if(!r.ok)throw new Error("HTTP "+r.status);const fresh=normalizeData(await r.json());const problem=validateImport(fresh);if(problem)throw new Error(problem);return fresh}
+function mergeLive(fresh){const prev=state.data;if(prev){if(!fresh.history&&prev.history)fresh.history=prev.history;const known={};(prev.dids||[]).forEach(d=>{if(d.twoFactorStatus&&d.twoFactorStatus!=="unknown")known[d.number]=d.twoFactorStatus});(fresh.dids||[]).forEach(d=>{if(known[d.number])d.twoFactorStatus=known[d.number]})}return fresh}
+async function load(force){if(state.loading)return;if(state.imported&&!force)return;state.loading=true;render();const t0=Date.now();try{let fresh;try{fresh=await fetchSnapshot("./api/admin?action=snapshot")}catch(e1){fresh=await fetchSnapshot("./data.json")}state.lastFetch=new Date();state.lastFetchMs=Date.now()-t0;state.data=mergeLive(fresh);recordPhoto(state.data);state.error=false;state.lastError=""}catch(e){state.lastFetch=new Date();state.lastFetchMs=Date.now()-t0;state.error=true;state.lastError=String(e&&e.message||e)}state.loading=false;render()}
+let refreshTimer=null;
+function startRefreshTimer(){if(refreshTimer)clearInterval(refreshTimer);refreshTimer=null;if(state.refreshSec>0)refreshTimer=setInterval(load,state.refreshSec*1000)}
+/* ============================================================
+   11. Admin actions — settings reset + PIN
+   ============================================================ */
+function fieldVal(id){const el=byId(id);return el?el.value:""}
+function clearAdminSettings(clearPin){[LS_MASK,LS_REFRESH,LS_THRESH].forEach(lsDel);state.mask=false;state.refreshSec=30;state.thresholds={balance:5,age:10,rate:20};if(clearPin){lsDel(LS_PIN);state.pinHash="";state.pinUnlocked=false}startRefreshTimer()}
+async function handlePin(act){
+if(act==="pin-unlock"){const pin=fieldVal("pin-unlock").trim();if(await hashPin(pin)===state.pinHash){state.pinUnlocked=true;state.pinMsg="";audit("Déverrouillage admin","")}else{state.pinMsg="NIP incorrect."}render();return}
+if(act==="pin-forgot"){if(typeof confirm!=="undefined"&&!confirm("Effacer le NIP et les réglages admin de ce navigateur ?"))return;clearAdminSettings(true);state.pinMsg="";state.adminMsg="NIP et réglages admin effacés de ce navigateur.";audit("Réinitialisation (NIP oublié)","");render();return}
+if(act==="pin-set"){const pin=fieldVal("pin-new").trim(),conf=fieldVal("pin-confirm").trim();
+if(!/^\d{4,8}$/.test(pin)){state.pinMsg="Le NIP doit avoir de 4 à 8 chiffres.";render();return}
+if(pin!==conf){state.pinMsg="Les deux NIP ne correspondent pas.";render();return}
+state.pinHash=await hashPin(pin);lsSet(LS_PIN,state.pinHash);state.pinUnlocked=true;state.pinMsg="Verrou admin activé pour les prochaines sessions.";audit("Verrou admin activé","");render();return}
+if(act==="pin-change"){const cur=fieldVal("pin-current").trim(),pin=fieldVal("pin-new").trim();
+if(await hashPin(cur)!==state.pinHash){state.pinMsg="NIP actuel incorrect.";render();return}
+if(!/^\d{4,8}$/.test(pin)){state.pinMsg="Le nouveau NIP doit avoir de 4 à 8 chiffres.";render();return}
+state.pinHash=await hashPin(pin);lsSet(LS_PIN,state.pinHash);state.pinMsg="NIP changé.";audit("NIP admin changé","");render();return}
+if(act==="pin-remove"){const cur=fieldVal("pin-current").trim();
+if(await hashPin(cur)!==state.pinHash){state.pinMsg="NIP actuel incorrect.";render();return}
+state.pinHash="";lsDel(LS_PIN);state.pinMsg="Verrou admin retiré.";audit("Verrou admin retiré","");render();return}
+}
+/* ============================================================
+   12. Events / init
+   ============================================================ */
+document.addEventListener("click",e=>{const adm=e.target.closest("[data-admin]");if(adm){const act=adm.dataset.admin;
+if(act==="mask"){state.mask=!state.mask;lsSet(LS_MASK,state.mask?"1":"0");state.adminMsg=state.mask?"Données sensibles masquées.":"Données sensibles affichées.";audit(state.mask?"Masquage activé":"Masquage désactivé","");render()}
+else if(act==="export-calls")exportData("calls");
+else if(act==="export-json")exportData("json");
+else if(act==="export-history")exportData("history");
+else if(act==="test")testData();
+else if(act==="copy")copyLink();
+else if(act==="thresholds-save"){const b=Number(fieldVal("th-balance")),a=Number(fieldVal("th-age")),r=Number(fieldVal("th-rate"));
+if(!isFinite(b)||b<0||!isFinite(a)||a<1||!isFinite(r)||r<0||r>100){state.adminMsg="Seuils invalides : vérifie les valeurs.";render();return}
+state.thresholds={balance:b,age:a,rate:r};lsSet(LS_THRESH,JSON.stringify(state.thresholds));state.adminMsg="Seuils d'alerte enregistrés.";audit("Seuils d'alerte modifiés","solde "+b+" $, âge "+a+" min, taux "+r+" %");render()}
+else if(act==="note-save"){const idx=Number(adm.dataset.noteIndex);const num=((state.data&&state.data.dids)||[])[idx]&&state.data.dids[idx].number;if(!num)return;const txt=fieldVal("note-"+idx);if(txt.trim())state.notes[num]=txt;else delete state.notes[num];lsSet(LS_NOTES,JSON.stringify(state.notes));state.adminMsg="Note enregistrée pour •••-"+String(num).slice(-4)+".";audit("Note enregistrée","numéro •••-"+String(num).slice(-4));render()}
+else if(act==="audit-export"){const rows=[["at","action","detail"]].concat(state.audit.map(x=>[x.at,x.action,x.detail]));downloadFile("journal-audit.csv",rows.map(r=>r.map(csvCell).join(",")).join("\n"),"text/csv;charset=utf-8");state.adminMsg="Journal d'audit téléchargé ("+state.audit.length+" entrées).";audit("Export","journal d'audit CSV");render()}
+else if(act==="photo-delete"){const at=adm.dataset.photoAt;state.localPhotos=(state.localPhotos||[]).filter(x=>x.measuredAt!==at);lsSet(LS_PHOTOS,JSON.stringify(state.localPhotos));state.adminMsg="Photo locale supprimée.";audit("Photo locale supprimée",at);render()}
+else if(act==="photos-clear"){if(typeof confirm!=="undefined"&&!confirm("Supprimer toutes les photos locales de ce navigateur ?"))return;state.localPhotos=[];lsSet(LS_PHOTOS,"[]");state.adminMsg="Photos locales supprimées.";audit("Photos locales supprimées","");render()}
+else if(act==="audit-clear"){state.audit=[];lsSet(LS_AUDIT,"[]");state.adminMsg="Journal d'audit effacé.";render()}
+else if(act==="import-live"){state.imported=false;state.importMsg="";if(state.liveBackup){state.data=state.liveBackup;state.liveBackup=null;render()}audit("Retour à la dernière photo","");load(true)}
+else if(act==="voipms-disconnect"){ssDel("goodone.adminPassword");state.voipms={status:null,cdr:null,msg:"Mot de passe oublié pour cette session.",error:"",missing:[],busy:false,egressIp:""};audit("VoIP.ms admin","déconnexion session");render()}
+else if(act==="voipms-connect"){voipmsCall("status",{}).then(r=>{if(r){state.voipms.status=r;state.voipms.msg="Compte VoIP.ms chargé."}render()})}
+else if(act==="voipms-cdr"){voipmsCall("cdr",{}).then(r=>{if(r){state.voipms.cdr=r;state.voipms.msg="CDR du jour chargé."}render()})}
+else if(act==="voipms-sms-toggle"){const did=adm.dataset.did,enable=adm.dataset.enable==="1";
+if(typeof confirm!=="undefined"&&!confirm((enable?"Activer":"Désactiver")+" le SMS pour "+fmtNum(did)+" ?"))return;
+voipmsCall("set_sms",{did:did,enable:enable}).then(r=>{if(r){state.voipms.msg="SMS "+(enable?"activé":"désactivé")+" pour "+fmtNum(did)+".";audit("VoIP.ms SMS "+(enable?"activé":"désactivé"),"•••-"+did.slice(-4));return voipmsCall("status",{})}return null}).then(r=>{if(r)state.voipms.status=r;render()})}
+else if(act==="voipms-routing"){const did=adm.dataset.did,routing=fieldVal("voipms-routing-"+adm.dataset.index).trim();
+if(typeof confirm!=="undefined"&&!confirm("Changer le routing de "+fmtNum(did)+" vers "+routing+" ?"))return;
+voipmsCall("set_routing",{did:did,routing:routing}).then(r=>{if(r){state.voipms.msg="Routing appliqué pour "+fmtNum(did)+".";audit("VoIP.ms routing","•••-"+did.slice(-4)+" → "+routing);return voipmsCall("status",{})}return null}).then(r=>{if(r)state.voipms.status=r;render()})}
+else if(act==="voipms-pop"){const did=adm.dataset.did,pop=fieldVal("voipms-pop-"+adm.dataset.index).trim();
+if(typeof confirm!=="undefined"&&!confirm("Changer le POP de "+fmtNum(did)+" pour "+pop+" ?"))return;
+voipmsCall("set_pop",{did:did,pop:pop}).then(r=>{if(r){state.voipms.msg="POP appliqué pour "+fmtNum(did)+".";audit("VoIP.ms POP","•••-"+did.slice(-4)+" → "+pop);return voipmsCall("status",{})}return null}).then(r=>{if(r)state.voipms.status=r;render()})}
+else if(act==="voipms-send"){const did=fieldVal("voipms-sms-from"),dst=fieldVal("voipms-sms-dst").trim(),message=fieldVal("voipms-sms-msg");
+if(typeof confirm!=="undefined"&&!confirm("Envoyer ce SMS de "+fmtNum(did)+" à "+fmtNum(dst)+" ?\n\n"+message))return;
+voipmsCall("send_sms",{did:did,dst:dst,message:message}).then(r=>{if(r){state.voipms.msg="SMS envoyé à "+fmtNum(dst)+".";audit("VoIP.ms SMS envoyé","vers •••-"+dst.slice(-4))}render()})}
+else if(act.startsWith("pin-"))handlePin(act);
+else if(act==="reset"){clearAdminSettings();state.adminMsg="Réglages réinitialisés.";audit("Réinitialisation des réglages","");render()}
+else if(act==="wipe"){if(typeof confirm!=="undefined"&&!confirm("Supprimer notes, journal, photos, NIP et réglages de ce navigateur ?"))return;[LS_NOTES,LS_AUDIT,LS_PHOTOS].forEach(lsDel);state.notes={};state.audit=[];state.localPhotos=[];clearAdminSettings(true);state.pinUnlocked=false;state.adminMsg="Données locales supprimées.";render()}
+return}
+if(e.target.closest("[data-export-calls]")){exportFilteredCalls();return}if(e.target.closest("[data-log-reset]")){state.callFilter={q:"",status:"tout",direction:"tout"};render();return}
+const callBtn=e.target.closest("[data-call-index]");if(callBtn){state.selectedCall=Number(callBtn.dataset.callIndex);render();return}
+const rs=e.target.closest("[data-refreshsec]");if(rs){state.refreshSec=Number(rs.dataset.refreshsec);lsSet(LS_REFRESH,String(state.refreshSec));startRefreshTimer();state.adminMsg=state.refreshSec?"Rafraîchissement auto : "+state.refreshSec+" s.":"Rafraîchissement auto arrêté.";audit("Réglage modifié","rafraîchissement "+(state.refreshSec?state.refreshSec+" s":"arrêté"));render();return}
+const num=e.target.closest("[data-number]");if(num){navigate("#/numeros/"+encodeURIComponent(num.dataset.number));return}const per=e.target.closest("[data-period]");if(per){state.period=per.dataset.period;render();return}const ch=e.target.closest("[data-chart]");if(ch){state.chart=ch.dataset.chart;render();return}if(e.target.closest("[data-refresh]")){if(state.imported){state.imported=false;state.liveBackup=null;audit("Retour à la dernière photo","rafraîchissement manuel")}load(true);return}const v=e.target.closest("[data-view]");if(v){navigate(v.dataset.route||"#/"+v.dataset.view)}});
+document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.id==="pin-unlock")handlePin("pin-unlock")});
+document.addEventListener("input",e=>{if(e.target.id==="call-q"){state.adminFilter.q=e.target.value;state.selectedCall=null;render()}else if(e.target.id==="log-q"){state.callFilter.q=e.target.value;render()}});
+document.addEventListener("change",e=>{const id=e.target.id;
+if(id==="call-status"){state.adminFilter.status=e.target.value;state.selectedCall=null;render()}
+else if(id==="call-direction"){state.adminFilter.direction=e.target.value;state.selectedCall=null;render()}
+else if(id==="log-status"){state.callFilter.status=e.target.value;render()}
+else if(id==="log-direction"){state.callFilter.direction=e.target.value;render()}
+else if(id==="cmp-a"){state.compareA=Number(e.target.value);render()}
+else if(id==="cmp-b"){state.compareB=Number(e.target.value);render()}
+else if(id==="import-file"){const file=e.target.files&&e.target.files[0];if(file)handleImportFile(file)}});
+function handleImportFile(file){state.importFileName=file.name||"";
+file.text().then(txt=>{let obj;try{obj=JSON.parse(txt)}catch(err){state.importMsg="Fichier invalide : JSON illisible.";audit("Import refusé","JSON illisible");render();return}
+obj=normalizeData(obj);const problem=validateImport(obj);if(problem){state.importMsg="Fichier invalide : "+problem;audit("Import refusé",problem);render();return}
+if(!state.imported)state.liveBackup=state.data;state.data=obj;state.imported=true;state.selectedCall=null;state.importMsg="Aperçu importé : mesure du "+hms(parseDate(obj.measuredAt))+".";audit("Import de données","mesure "+obj.measuredAt);render()}).catch(err=>{state.importMsg="Lecture du fichier impossible.";render()})}
+document.addEventListener("dragover",e=>{if(e.target.closest&&e.target.closest(".filedrop"))e.preventDefault()});
+document.addEventListener("drop",e=>{const z=e.target.closest&&e.target.closest(".filedrop");if(!z)return;e.preventDefault();const file=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0];if(file)handleImportFile(file)});
+applyRoute();load();startRefreshTimer();setInterval(tick,1000);
+if(typeof window!=="undefined"&&window.addEventListener)window.addEventListener("hashchange",applyRoute);
+if(typeof window!=="undefined"&&window.addEventListener){window.addEventListener("online",()=>{if(state.view==="admin")render()});window.addEventListener("offline",()=>{if(state.view==="admin")render()})}
+</script>
+</body>
+</html>

@@ -1,0 +1,564 @@
+"""Real VoIP.ms administration endpoint (Vercel Python serverless).
+
+Credentials come ONLY from Vercel environment variables set by the owner:
+  VOIPMS_API_USERNAME, VOIPMS_API_PASSWORD, VOIPMS_SIP_ACCOUNT, ADMIN_PASSWORD
+Never hardcode or log them. POST JSON {"action": ..., "params": {...}} with
+header X-Admin-Password. Allowlisted actions only; no order/cancel/delete/
+billing actions, no arbitrary method passthrough.
+"""
+import hmac
+import json
+import os
+import re
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler
+
+API_URL = "https://voip.ms/api/v1/rest.php"
+REQUIRED_ENV = ("VOIPMS_API_USERNAME", "VOIPMS_API_PASSWORD", "ADMIN_PASSWORD")
+ALL_ENV = REQUIRED_ENV + ("VOIPMS_SIP_ACCOUNT",)
+MAX_BODY = 16384
+DID_RE = re.compile(r"^\d{10}$")
+DST_RE = re.compile(r"^1?\d{10}$")
+POP_RE = re.compile(r"^\d{1,4}$")
+ROUTING_RE = re.compile(
+    r"^(account|subaccount|queue|ringgroup|ivr|voicemail|callback|forwarding|trunk)"
+    r":[A-Za-z0-9_.\-]{1,64}$"
+)
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+SIP_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
+
+
+def env(name):
+    return os.environ.get(name, "").strip()
+
+
+def missing_env():
+    return [name for name in REQUIRED_ENV if not env(name)]
+
+
+VOIPMS_ERROR_MESSAGES = {
+    "ip_not_enabled": (
+        "IP de sortie Vercel non autorisée chez VoIP.ms (ip_not_enabled) : "
+        "autorise l'IP de sortie de Vercel dans le portail VoIP.ms "
+        "(Enable IP Addresses), puis réessaie. "
+        "Cette IP n'est pas garantie fixe."
+    ),
+}
+STATUS_CODE_RE = re.compile(r"^[a-z0-9_]{1,64}$")
+
+
+class VoipmsError(Exception):
+    """VoIP.ms returned a non-success status (e.g. ip_not_enabled)."""
+
+    def __init__(self, code):
+        self.code = code
+        super().__init__(
+            VOIPMS_ERROR_MESSAGES.get(code, "VoIP.ms a retourné une erreur : " + code)
+        )
+
+
+class SmsDeliveryStateUnknown(Exception):
+    """Current SMS delivery state unreadable: refuse the write."""
+
+
+def sanitize(value):
+    """Strip credential echoes recursively."""
+    if isinstance(value, dict):
+        return {
+            k: sanitize(v)
+            for k, v in value.items()
+            if k.lower() not in ("api_password", "password", "api_username")
+        }
+    if isinstance(value, list):
+        return [sanitize(v) for v in value]
+    return value
+
+
+def api_call(method, **params):
+    query = {
+        "api_username": env("VOIPMS_API_USERNAME"),
+        "api_password": env("VOIPMS_API_PASSWORD"),
+        "method": method,
+    }
+    query.update({k: v for k, v in params.items() if v is not None})
+    url = API_URL + "?" + urllib.parse.urlencode(query)
+    req = urllib.request.Request(url, headers={"User-Agent": "good-one-admin/1.0"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        result = sanitize(json.loads(resp.read().decode("utf-8", "replace")))
+    if isinstance(result, dict):
+        status = result.get("status")
+        if status not in (None, "success"):
+            code = str(status)
+            raise VoipmsError(code if STATUS_CODE_RE.match(code) else "voipms_error")
+    return result
+
+
+def toronto_today():
+    try:
+        from zoneinfo import ZoneInfo
+
+        return datetime.now(ZoneInfo("America/Toronto")).strftime("%Y-%m-%d")
+    except Exception:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+class BadParams(Exception):
+    pass
+
+
+def need_did(params):
+    did = str(params.get("did", "")).strip()
+    if not DID_RE.match(did):
+        raise BadParams("did doit contenir exactement 10 chiffres")
+    return did
+
+
+def as_bool(value, name):
+    if isinstance(value, bool):
+        return value
+    if value in (1, "1", "true", "yes", "on"):
+        return True
+    if value in (0, "0", "false", "no", "off", None):
+        return False
+    raise BadParams(name + " doit être booléen")
+
+
+def call_tolerant(method, **params):
+    try:
+        return {"ok": True, "result": api_call(method, **params)}
+    except VoipmsError as exc:
+        return {"ok": False, "error": exc.code, "message": str(exc)}
+    except Exception as exc:  # per-call error, never credentials in message
+        return {"ok": False, "error": type(exc).__name__ + ": " + str(exc)[:200]}
+
+
+def do_ip(params):
+    # Read-only: VoIP.ms reports the caller IP (here, Vercel egress),
+    # which is what must be added to Enable IP Addresses in the portal.
+    return api_call("getIP")
+
+
+def call_subaccounts():
+    # getSubAccounts sans paramètre = tous les sous-comptes (le paramètre
+    # optionnel "account" ne sert qu'à en cibler un précis). Quand le compte
+    # n'a que le compte SIP principal et aucun sous-compte, VoIP.ms répond
+    # status "no_account" au lieu de success + liste vide : c'est un état
+    # vide normal, pas une erreur. On le normalise ici, pour cette méthode
+    # seulement; tout autre statut reste une erreur.
+    part = call_tolerant("getSubAccounts")
+    if not part["ok"] and part.get("error") == "no_account":
+        return {
+            "ok": True,
+            "empty": True,
+            "result": {"status": "success", "subaccounts": []},
+            "message": "Aucun sous-compte (compte principal seulement).",
+        }
+    return part
+
+
+def do_status(params):
+    sip = env("VOIPMS_SIP_ACCOUNT")
+    result = {
+        "balance": call_tolerant("getBalance"),
+        "dids": call_tolerant("getDIDsInfo"),
+        "registration": (
+            call_tolerant("getRegistrationStatus", account=sip)
+            if sip
+            else {"ok": False, "error": "VOIPMS_SIP_ACCOUNT manquant"}
+        ),
+        "subaccounts": call_subaccounts(),
+    }
+    if any(
+        isinstance(part, dict) and part.get("error") == "ip_not_enabled"
+        for part in result.values()
+    ):
+        result["error"] = "ip_not_enabled"
+        result["message"] = VOIPMS_ERROR_MESSAGES["ip_not_enabled"]
+    return result
+
+
+def do_cdr(params):
+    today = toronto_today()
+    return api_call(
+        "getCDR",
+        date_from=today,
+        date_to=today,
+        answered=1,
+        noanswer=1,
+        busy=1,
+        failed=1,
+        timezone=-5,
+    )
+
+
+# getDIDsInfo field names for SMS delivery are not documented in this repo
+# (only sms_enabled is used locally). Accept the plausible aliases, but
+# require a complete, unambiguous current state before writing: setSMS
+# takes the full delivery config, so guessing could silently cut the
+# existing email/SIP delivery.
+SMS_EMAIL_ENABLED_FIELDS = ("sms_email_enabled", "email_enabled")
+SMS_EMAIL_FIELDS = ("sms_email", "email_address", "sms_email_address")
+SMS_SIP_ENABLED_FIELDS = ("sms_sipaccount_enabled", "sms_sip_enabled")
+SMS_SIP_FIELDS = ("sms_sipaccount", "sms_sip_account")
+
+
+def parse_bool_strict(value):
+    if isinstance(value, bool):
+        return value
+    if value in (1, "1"):
+        return True
+    if value in (0, "0"):
+        return False
+    if isinstance(value, str) and value.strip().lower() in ("true", "yes", "on"):
+        return True
+    if isinstance(value, str) and value.strip().lower() in ("false", "no", "off"):
+        return False
+    return None
+
+
+def _unknown_delivery(detail):
+    return SmsDeliveryStateUnknown(
+        "État de livraison SMS actuel illisible pour ce numéro ("
+        + detail
+        + ") : écriture refusée pour ne pas couper la livraison existante "
+        "(courriel/SIP). Aucun changement envoyé à VoIP.ms."
+    )
+
+
+def _current_flag(row, fields, label):
+    parsed = []
+    for name in fields:
+        if name in row and row[name] not in (None, ""):
+            value = parse_bool_strict(row[name])
+            if value is None:
+                raise _unknown_delivery(label + " illisible")
+            parsed.append(value)
+    if not parsed:
+        raise _unknown_delivery(label + " absent de getDIDsInfo")
+    if len(set(parsed)) > 1:
+        raise _unknown_delivery(label + " contradictoire")
+    return parsed[0]
+
+
+def _current_text(row, fields, label, pattern, required):
+    values = {
+        str(row[name]).strip()
+        for name in fields
+        if name in row and row[name] not in (None, "") and str(row[name]).strip()
+    }
+    if len(values) > 1:
+        raise _unknown_delivery(label + " contradictoire")
+    value = values.pop() if values else ""
+    if value and not pattern.match(value):
+        raise _unknown_delivery(label + " illisible")
+    if required and not value:
+        raise _unknown_delivery(label + " absent alors que la livraison est activée")
+    return value
+
+
+def current_sms_delivery(did):
+    """Re-read getDIDsInfo server-side; return delivery config to resend as-is."""
+    info = api_call("getDIDsInfo")
+    rows = info.get("dids") if isinstance(info, dict) else None
+    if isinstance(rows, dict):
+        rows = list(rows.values())
+    if not isinstance(rows, list):
+        raise _unknown_delivery("réponse getDIDsInfo sans liste de numéros")
+    row = next(
+        (
+            r
+            for r in rows
+            if isinstance(r, dict) and str(r.get("did", "")).strip() == did
+        ),
+        None,
+    )
+    if row is None:
+        raise _unknown_delivery("numéro absent de getDIDsInfo")
+    email_enabled = _current_flag(row, SMS_EMAIL_ENABLED_FIELDS, "livraison courriel")
+    sip_enabled = _current_flag(row, SMS_SIP_ENABLED_FIELDS, "livraison SIP")
+    return {
+        "email_enabled": email_enabled,
+        "email_address": _current_text(
+            row, SMS_EMAIL_FIELDS, "adresse courriel SMS", EMAIL_RE, email_enabled
+        ),
+        "sms_sipaccount_enabled": sip_enabled,
+        "sms_sipaccount": _current_text(
+            row, SMS_SIP_FIELDS, "compte SIP SMS", SIP_RE, sip_enabled
+        ),
+    }
+
+
+def do_set_sms(params):
+    did = need_did(params)
+    if "enable" not in params:
+        raise BadParams("enable requis")
+    enable = as_bool(params.get("enable"), "enable")
+    # Delivery params from the client are deliberately ignored: the current
+    # delivery (email/SIP) is re-read server-side and resent unchanged, so
+    # toggling SMS can never cut it. Unknown state -> refuse, no setSMS.
+    delivery = current_sms_delivery(did)
+    return api_call(
+        "setSMS",
+        did=did,
+        enable=1 if enable else 0,
+        email_enabled=1 if delivery["email_enabled"] else 0,
+        email_address=delivery["email_address"] or None,
+        sms_sipaccount=delivery["sms_sipaccount"] or None,
+        sms_sipaccount_enabled=1 if delivery["sms_sipaccount_enabled"] else 0,
+    )
+
+
+def do_set_routing(params):
+    did = need_did(params)
+    routing = str(params.get("routing", "")).strip()
+    if not ROUTING_RE.match(routing):
+        raise BadParams("routing invalide (format attendu : account:<id>)")
+    return api_call("setDIDRouting", did=did, routing=routing)
+
+
+def do_set_pop(params):
+    did = need_did(params)
+    pop = str(params.get("pop", "")).strip()
+    if not POP_RE.match(pop):
+        raise BadParams("pop doit être numérique")
+    return api_call("setDIDPOP", did=did, pop=pop)
+
+
+def do_send_sms(params):
+    did = need_did(params)
+    dst = str(params.get("dst", "")).strip()
+    if not DST_RE.match(dst):
+        raise BadParams("dst doit contenir 10 chiffres (ou 11 avec le 1)")
+    message = str(params.get("message", ""))
+    if not message.strip() or len(message) > 320:
+        raise BadParams("message requis, 320 caractères max")
+    return api_call("sendSMS", did=did, dst=dst, message=message)
+
+
+
+# Public live snapshot GET ?action=snapshot: public dashboard data,
+# credentials stay in env, response sanitized, cached 60s in-process.
+_SNAP_CACHE = {"at": 0.0, "payload": None}
+
+
+def _rows(value):
+    if isinstance(value, list):
+        return [r for r in value if isinstance(r, dict)]
+    if isinstance(value, dict):
+        return [r for r in value.values() if isinstance(r, dict)]
+    return []
+
+
+def _first(value):
+    rows = _rows(value)
+    return rows[0] if rows else (value if isinstance(value, dict) else {})
+
+
+def _num(value, default=0.0):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _truthy(value):
+    return str(value).strip().lower() in ("1", "yes", "true", "y", "on")
+
+
+def toronto_now():
+    try:
+        from zoneinfo import ZoneInfo
+
+        return datetime.now(ZoneInfo("America/Toronto"))
+    except Exception:
+        return datetime.now(timezone.utc)
+
+
+def build_snapshot():
+    now = toronto_now()
+    today = now.strftime("%Y-%m-%d")
+    offset = int(now.utcoffset().total_seconds() // 3600) if now.utcoffset() else -5
+    sip = env("VOIPMS_SIP_ACCOUNT")
+    balance_resp = api_call("getBalance")
+    dids_resp = api_call("getDIDsInfo")
+    cdr_resp = api_call(
+        "getCDR", date_from=today, date_to=today, answered=1,
+        noanswer=1, busy=1, failed=1, timezone=offset,
+    )
+    reg_resp = (
+        api_call("getRegistrationStatus", account=sip) if sip else {}
+    )
+    bal = _first(balance_resp.get("balance", balance_resp))
+    dids = [
+        {
+            "number": str(d.get("did", "")),
+            "description": str(d.get("description", "")),
+            "routing": str(d.get("routing", "")),
+            "pop": str(d.get("pop", "")),
+            "smsEnabled": _truthy(d.get("sms_enabled", 0)),
+            "nextBilling": str(d.get("next_billing", "")),
+            "twoFactorStatus": "unknown",
+        }
+        for d in _rows(dids_resp.get("dids", []))
+    ]
+    did_numbers = {d["number"] for d in dids}
+    c = dict(answered=0, noAnswer=0, failed=0, busy=0, inbound=0, outbound=0)
+    seconds_total = cost_total = 0
+    recent = []
+    for row in _rows(cdr_resp.get("cdr", [])):
+        disposition = str(row.get("disposition", "")).upper()
+        key = {"ANSWERED": "answered", "NO ANSWER": "noAnswer",
+               "NOANSWER": "noAnswer", "BUSY": "busy"}.get(disposition, "failed")
+        c[key] += 1
+        if key == "busy":
+            c["failed"] += 1
+        destination = str(row.get("destination", ""))
+        description = str(row.get("description", ""))
+        is_inbound = (
+            description.upper().startswith("IN") or destination in did_numbers
+        )
+        c["inbound" if is_inbound else "outbound"] += 1
+        seconds = int(_num(row.get("seconds", row.get("duration", 0))))
+        total = _num(row.get("total", 0))
+        seconds_total += seconds
+        cost_total += total
+        recent.append({
+            "date": str(row.get("date", "")),
+            "callerid": str(row.get("callerid", "")),
+            "destination": destination,
+            "description": description,
+            "disposition": disposition or "UNKNOWN",
+            "durationSeconds": seconds,
+            "total": total,
+            "direction": "inbound" if is_inbound else "outbound",
+        })
+    recent.sort(key=lambda c: c["date"], reverse=True)
+    reg = _first(reg_resp.get("registrations", reg_resp.get("registration", reg_resp)))
+    return {
+        "status": "ok",
+        "measuredAt": now.isoformat(timespec="seconds"),
+        "account": {
+            "sipAccount": sip,
+            "registered": _truthy(reg.get("registered", reg_resp.get("registered", "no"))),
+            "server": str(reg.get("server_hostname", reg.get("server", ""))),
+            "pop": str(reg.get("server_pop", reg.get("pop", ""))),
+            "clientApp": str(reg.get("useragent", "")),
+            "protocol": str(reg.get("transport", reg.get("protocol", ""))),
+            "registerNext": str(reg.get("register_next", "")),
+        },
+        "balance": _num(bal.get("current_balance", balance_resp.get("current_balance", 0))),
+        "dids": dids,
+        "cdr": dict(total=len(recent), minutes=round(seconds_total / 60, 4),
+                    cost=round(cost_total, 4), **c),
+        "recentCalls": recent[:50],
+    }
+
+
+def public_snapshot():
+    if _SNAP_CACHE["payload"] and time.time() - _SNAP_CACHE["at"] < 60:
+        return _SNAP_CACHE["payload"]
+    payload = sanitize(build_snapshot())
+    _SNAP_CACHE.update(at=time.time(), payload=payload)
+    return payload
+
+
+ACTIONS = {
+    "ip": do_ip,
+    "status": do_status,
+    "cdr": do_cdr,
+    "set_sms": do_set_sms,
+    "set_routing": do_set_routing,
+    "set_pop": do_set_pop,
+    "send_sms": do_send_sms,
+}
+
+
+def handle_request(method, headers, body, path=""):
+    """Pure-ish core for unit tests. Returns (status_code, payload dict)."""
+    headers = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
+    if method == "GET":
+        if "action=snapshot" in (path or ""):
+            if not env("VOIPMS_API_USERNAME") or not env("VOIPMS_API_PASSWORD"):
+                return 503, {"ok": False, "error": "not_configured"}
+            try:
+                return 200, public_snapshot()
+            except VoipmsError as exc:
+                return 502, {"ok": False, "error": exc.code, "message": str(exc)}
+            except Exception as exc:
+                return 502, {"ok": False, "error": "voipms_error",
+                             "message": (type(exc).__name__ + ": " + str(exc))[:300]}
+        missing = [name for name in ALL_ENV if not env(name)]
+        return 200, {"ok": True, "configured": not missing_env(), "missing": missing}
+    if method != "POST":
+        return 405, {"ok": False, "error": "method_not_allowed"}
+    missing = missing_env()
+    if missing:
+        return 503, {"ok": False, "error": "not_configured", "missing": missing}
+    provided = headers.get("x-admin-password", "")
+    if not hmac.compare_digest(provided, env("ADMIN_PASSWORD")):
+        return 401, {"ok": False, "error": "unauthorized"}
+    if body is None or len(body) > MAX_BODY:
+        return 400, {"ok": False, "error": "invalid_body"}
+    try:
+        payload = json.loads(body.decode("utf-8", "replace"))
+    except Exception:
+        return 400, {"ok": False, "error": "invalid_json"}
+    if not isinstance(payload, dict):
+        return 400, {"ok": False, "error": "invalid_json"}
+    action = payload.get("action")
+    params = payload.get("params") or {}
+    if action not in ACTIONS:
+        return 400, {"ok": False, "error": "action_not_allowed", "action": action}
+    if not isinstance(params, dict):
+        return 400, {"ok": False, "error": "invalid_params"}
+    try:
+        result = ACTIONS[action](params)
+    except BadParams as exc:
+        return 400, {"ok": False, "error": "invalid_params", "message": str(exc)}
+    except SmsDeliveryStateUnknown as exc:
+        return 409, {
+            "ok": False,
+            "error": "sms_delivery_state_unknown",
+            "message": str(exc),
+        }
+    except VoipmsError as exc:
+        return 502, {"ok": False, "error": exc.code, "message": str(exc)}
+    except Exception as exc:
+        return 502, {
+            "ok": False,
+            "error": "voipms_error",
+            "message": (type(exc).__name__ + ": " + str(exc))[:300],
+        }
+    return 200, {"ok": True, "action": action, "result": sanitize(result)}
+
+
+class handler(BaseHTTPRequestHandler):
+    def _send(self, code, payload, cors=False):
+        body = json.dumps(payload, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        if cors:
+            self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        code, payload = handle_request("GET", self.headers, b"", self.path)
+        self._send(code, payload, cors="action=snapshot" in (self.path or ""))
+
+    def do_POST(self):
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        body = self.rfile.read(min(length, MAX_BODY + 1)) if length > 0 else b""
+        code, payload = handle_request("POST", self.headers, body)
+        self._send(code, payload)
+
+    def log_message(self, *args):  # never log headers/credentials
+        pass

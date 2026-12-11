@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Convertit un snapshot Good one (getsnapshot) en data.json du serveur dev.
+
+Usage: python3 sync_dev_data.py snapshot.json [data.json]
+Le fichier d'entrée peut être la réponse complète {"data": {"snapshot": {...}}},
+{"snapshot": {...}} ou le snapshot seul. Aucun identifiant n'est lu ni écrit
+au-delà des données déjà présentes dans le snapshot fourni.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def unwrap(payload: dict) -> dict:
+    if isinstance(payload.get("data"), dict) and isinstance(payload["data"].get("snapshot"), dict):
+        return payload["data"]["snapshot"]
+    if isinstance(payload.get("snapshot"), dict):
+        return payload["snapshot"]
+    return payload
+
+
+def convert(s: dict) -> dict:
+    did_numbers = {str(d.get("number", "")).replace("-", "") for d in s.get("dids", [])}
+    recent = []
+    for c in s.get("recentCalls", [])[:50]:
+        destination = str(c.get("destination", ""))
+        description = str(c.get("description", ""))
+        inbound = description.lower().startswith("inbound") or destination in did_numbers
+        recent.append({
+            "date": str(c.get("date", "")),
+            "callerid": str(c.get("callerid", "")),
+            "destination": destination,
+            "description": description,
+            "disposition": str(c.get("disposition", "UNKNOWN")),
+            "durationSeconds": int(c.get("durationSeconds", 0) or 0),
+            "total": float(c.get("total", 0) or 0),
+            "direction": "inbound" if inbound else "outbound",
+        })
+    return {
+        "status": "ok",
+        "measuredAt": s.get("measuredAt"),
+        "account": {
+            "sipAccount": str(s.get("account", "")),
+            "registered": bool(s.get("registered")),
+            "server": str(s.get("server", "")),
+            "pop": str(s.get("pop", "")),
+            "clientApp": str(s.get("clientApp", "")),
+            "protocol": str(s.get("protocol", "")),
+            "registerNext": str(s.get("registerNext", "")),
+        },
+        "balance": s.get("balanceCad"),
+        "dids": [{
+            "number": str(d.get("number", "")).replace("-", ""),
+            "description": str(d.get("city", "")),
+            "routing": "account:" + str(s.get("account", "")),
+            "pop": str(s.get("pop", "")),
+            "smsEnabled": bool(d.get("smsEnabled")),
+            "nextBilling": str(s.get("nextBilling", "")),
+            "twoFactorStatus": str(d.get("twofaStatus", "unknown")),
+        } for d in s.get("dids", [])],
+        "cdr": {
+            "total": int(s.get("cdrCallsToday", 0) or 0),
+            "answered": int(s.get("cdrAnswered", 0) or 0),
+            "noAnswer": int(s.get("cdrNoAnswer", 0) or 0),
+            "failed": int(s.get("cdrFailed", 0) or 0),
+            "busy": 0,
+            "inbound": int(s.get("cdrInbound", 0) or 0),
+            "outbound": int(s.get("cdrOutbound", 0) or 0),
+            "minutes": float(s.get("cdrMinutes", 0) or 0),
+            "cost": float(s.get("cdrCostCad", 0) or 0),
+        },
+        "recentCalls": recent,
+    }
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        print(__doc__, file=sys.stderr)
+        return 2
+    src = Path(sys.argv[1])
+    dst = Path(sys.argv[2]) if len(sys.argv) > 2 else HERE / "data.json"
+    payload = convert(unwrap(json.loads(src.read_text(encoding="utf-8"))))
+    # Historique glissant plafonné à 50 photos, comme l'original Good won :
+    # chaîne "HH:MM:SS,registered,balance;..." maintenue d'un sync à l'autre.
+    hist = ""
+    if dst.exists():
+        try:
+            hist = str(json.loads(dst.read_text(encoding="utf-8")).get("history", ""))
+        except Exception:
+            hist = ""
+    measured = str(payload.get("measuredAt") or "")
+    if len(measured) >= 19:
+        entry = "%s,%d,%s" % (measured[11:19], 1 if payload["account"]["registered"] else 0, payload.get("balance"))
+        rows = [r for r in hist.split(";") if r]
+        if not rows or not rows[-1].startswith(measured[11:19] + ","):
+            rows.append(entry)
+        payload["history"] = ";".join(rows[-50:])
+    elif hist:
+        payload["history"] = hist
+    tmp = dst.with_suffix(dst.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(dst)
+    print(f"data.json mis à jour: mesure {payload['measuredAt']}, {len(payload['recentCalls'])} appels")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

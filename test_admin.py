@@ -1,0 +1,342 @@
+"""Tests hors-ligne de api/admin.py : urlopen mocké, aucun appel réel,
+aucun identifiant réel. Lancer : python3 -m unittest test_admin -v"""
+import importlib.util
+import json
+import os
+import unittest
+import urllib.parse
+from pathlib import Path
+from unittest import mock
+
+_spec = importlib.util.spec_from_file_location(
+    "admin", Path(__file__).parent / "api" / "admin.py"
+)
+admin = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(admin)
+
+ENV = {
+    "VOIPMS_API_USERNAME": "user@example.invalid",
+    "VOIPMS_API_PASSWORD": "fake-voipms-password",
+    "VOIPMS_SIP_ACCOUNT": "100000_test",
+    "ADMIN_PASSWORD": "fake-admin-password",
+}
+DID = "5145550100"
+
+
+class FakeResponse:
+    def __init__(self, payload):
+        self._body = json.dumps(payload).encode()
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class AdminTestCase(unittest.TestCase):
+    def setUp(self):
+        self.calls = []  # list of (method, query dict sans identifiants)
+        self.responses = {}
+        env_patch = mock.patch.dict(os.environ, ENV)
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        urlopen_patch = mock.patch(
+            "urllib.request.urlopen", side_effect=self._fake_urlopen
+        )
+        urlopen_patch.start()
+        self.addCleanup(urlopen_patch.stop)
+
+    def _fake_urlopen(self, req, timeout=None):
+        query = {
+            k: v[0]
+            for k, v in urllib.parse.parse_qs(
+                urllib.parse.urlparse(req.full_url).query
+            ).items()
+        }
+        method = query.pop("method")
+        query.pop("api_username", None)
+        query.pop("api_password", None)
+        self.calls.append((method, query))
+        payload = self.responses.get(method, {"status": "success"})
+        if callable(payload):
+            payload = payload(query)
+        return FakeResponse(payload)
+
+    def post(self, action, params=None, password=ENV["ADMIN_PASSWORD"]):
+        body = json.dumps({"action": action, "params": params or {}}).encode()
+        return admin.handle_request(
+            "POST", {"X-Admin-Password": password}, body
+        )
+
+    def methods_called(self):
+        return [method for method, _ in self.calls]
+
+
+class TestSetSmsPreservesDelivery(AdminTestCase):
+    def test_preserves_email_and_sip_delivery(self):
+        self.responses["getDIDsInfo"] = {
+            "status": "success",
+            "dids": [
+                {
+                    "did": DID,
+                    "sms_enabled": "1",
+                    "sms_email_enabled": "1",
+                    "sms_email": "sms@example.invalid",
+                    "sms_sipaccount_enabled": "1",
+                    "sms_sipaccount": "100000_test",
+                }
+            ],
+        }
+        # Ancien frontend dangereux : il forçait la livraison à false.
+        code, payload = self.post(
+            "set_sms",
+            {
+                "did": DID,
+                "enable": False,
+                "email_enabled": False,
+                "sms_sipaccount_enabled": False,
+            },
+        )
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(self.methods_called(), ["getDIDsInfo", "setSMS"])
+        sent = dict(self.calls[1][1])
+        self.assertEqual(sent["did"], DID)
+        self.assertEqual(sent["enable"], "0")
+        self.assertEqual(sent["email_enabled"], "1")
+        self.assertEqual(sent["email_address"], "sms@example.invalid")
+        self.assertEqual(sent["sms_sipaccount_enabled"], "1")
+        self.assertEqual(sent["sms_sipaccount"], "100000_test")
+
+    def test_preserves_with_alternate_field_names(self):
+        self.responses["getDIDsInfo"] = {
+            "status": "success",
+            "dids": [
+                {
+                    "did": DID,
+                    "sms_enabled": 0,
+                    "email_enabled": 1,
+                    "email_address": "sms@example.invalid",
+                    "sms_sipaccount_enabled": 0,
+                    "sms_sipaccount": "100000_test",
+                }
+            ],
+        }
+        code, payload = self.post("set_sms", {"did": DID, "enable": True})
+        self.assertEqual(code, 200, payload)
+        sent = dict(self.calls[1][1])
+        self.assertEqual(sent["enable"], "1")
+        self.assertEqual(sent["email_enabled"], "1")
+        self.assertEqual(sent["email_address"], "sms@example.invalid")
+        self.assertEqual(sent["sms_sipaccount_enabled"], "0")
+        # Compte SIP stocké renvoyé même désactivé, pour ne pas l'effacer.
+        self.assertEqual(sent["sms_sipaccount"], "100000_test")
+
+
+class TestSetSmsRefusesUnknownState(AdminTestCase):
+    def assert_refused(self, row):
+        self.responses["getDIDsInfo"] = {"status": "success", "dids": [row]}
+        code, payload = self.post("set_sms", {"did": DID, "enable": True})
+        self.assertEqual(code, 409, payload)
+        self.assertEqual(payload["error"], "sms_delivery_state_unknown")
+        self.assertIn("refusée", payload["message"])
+        self.assertNotIn("setSMS", self.methods_called())
+
+    def test_refuses_when_delivery_fields_absent(self):
+        # Seul sms_enabled est documenté localement : insuffisant.
+        self.assert_refused({"did": DID, "sms_enabled": "1"})
+
+    def test_refuses_when_email_enabled_without_address(self):
+        self.assert_refused(
+            {
+                "did": DID,
+                "sms_enabled": "1",
+                "sms_email_enabled": "1",
+                "sms_sipaccount_enabled": "0",
+            }
+        )
+
+    def test_refuses_when_did_not_found(self):
+        self.assert_refused(
+            {
+                "did": "5145550199",
+                "sms_email_enabled": "0",
+                "sms_sipaccount_enabled": "0",
+            }
+        )
+
+    def test_refuses_on_conflicting_aliases(self):
+        self.assert_refused(
+            {
+                "did": DID,
+                "sms_email_enabled": "1",
+                "email_enabled": "0",
+                "sms_email": "sms@example.invalid",
+                "sms_sipaccount_enabled": "0",
+            }
+        )
+
+
+class TestIpNotEnabled(AdminTestCase):
+    def test_direct_action_mapped(self):
+        self.responses["getCDR"] = {"status": "ip_not_enabled"}
+        code, payload = self.post("cdr")
+        self.assertEqual(code, 502, payload)
+        self.assertEqual(payload["error"], "ip_not_enabled")
+        self.assertIn("Vercel", payload["message"])
+        self.assertIn("pas garantie fixe", payload["message"])
+
+    def test_status_subcalls_mapped(self):
+        for method in (
+            "getBalance",
+            "getDIDsInfo",
+            "getRegistrationStatus",
+            "getSubAccounts",
+        ):
+            self.responses[method] = {"status": "ip_not_enabled"}
+        code, payload = self.post("status")
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["result"]["error"], "ip_not_enabled")
+        self.assertEqual(
+            payload["result"]["dids"]["error"], "ip_not_enabled"
+        )
+
+    def test_set_sms_blocked_before_write(self):
+        self.responses["getDIDsInfo"] = {"status": "ip_not_enabled"}
+        code, payload = self.post("set_sms", {"did": DID, "enable": True})
+        self.assertEqual(code, 502, payload)
+        self.assertEqual(payload["error"], "ip_not_enabled")
+        self.assertNotIn("setSMS", self.methods_called())
+
+    def test_ip_action_returns_egress_ip(self):
+        self.responses["getIP"] = {"status": "success", "ip": "203.0.113.7"}
+        code, payload = self.post("ip")
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["result"]["ip"], "203.0.113.7")
+
+
+class TestSubaccountsEmptyState(AdminTestCase):
+    def _status_with_subaccounts(self, payload):
+        self.responses["getBalance"] = {"status": "success", "balance": {}}
+        self.responses["getDIDsInfo"] = {"status": "success", "dids": []}
+        self.responses["getRegistrationStatus"] = {"status": "success"}
+        self.responses["getSubAccounts"] = payload
+        code, payload_out = self.post("status")
+        self.assertEqual(code, 200, payload_out)
+        return payload_out["result"]
+
+    def test_no_account_is_empty_state_not_error(self):
+        # Aucun sous-compte (compte principal seulement) : VoIP.ms répond
+        # no_account au lieu de success + liste vide.
+        result = self._status_with_subaccounts({"status": "no_account"})
+        self.assertNotIn("error", result)
+        subs = result["subaccounts"]
+        self.assertTrue(subs["ok"], subs)
+        self.assertTrue(subs["empty"], subs)
+        self.assertEqual(subs["result"]["subaccounts"], [])
+        # Appel correct : getSubAccounts sans paramètre (tous les sous-comptes).
+        sent = [q for m, q in self.calls if m == "getSubAccounts"]
+        self.assertEqual(sent, [{}])
+
+    def test_real_subaccounts_pass_through(self):
+        rows = [{"account": "100000_test", "description": "test"}]
+        result = self._status_with_subaccounts(
+            {"status": "success", "subaccounts": rows}
+        )
+        subs = result["subaccounts"]
+        self.assertTrue(subs["ok"], subs)
+        self.assertNotIn("empty", subs)
+        self.assertEqual(subs["result"]["subaccounts"], rows)
+
+    def test_other_subaccounts_errors_still_errors(self):
+        result = self._status_with_subaccounts({"status": "ip_not_enabled"})
+        subs = result["subaccounts"]
+        self.assertFalse(subs["ok"], subs)
+        self.assertEqual(subs["error"], "ip_not_enabled")
+        self.assertEqual(result["error"], "ip_not_enabled")
+
+
+class TestAuthAndAllowlist(AdminTestCase):
+    def test_wrong_password_401_no_api_call(self):
+        code, payload = self.post("status", password="wrong")
+        self.assertEqual(code, 401)
+        self.assertEqual(payload["error"], "unauthorized")
+        self.assertEqual(self.calls, [])
+
+    def test_forbidden_actions_rejected_no_api_call(self):
+        for action in ("order_did", "cancel_did", "getBalance", "setSMS", ""):
+            code, payload = self.post(action)
+            self.assertEqual(code, 400, (action, payload))
+            self.assertEqual(payload["error"], "action_not_allowed")
+        self.assertEqual(self.calls, [])
+
+    def test_http_method_not_allowed(self):
+        code, payload = admin.handle_request("PUT", {}, b"{}")
+        self.assertEqual(code, 405)
+        self.assertEqual(self.calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class TestPublicSnapshot(AdminTestCase):
+    def setUp(self):
+        super().setUp()
+        admin._SNAP_CACHE.update(at=0.0, payload=None)
+        self.responses.update({
+            "getBalance": {"status": "success",
+                           "balance": {"current_balance": "12.3400"}},
+            "getDIDsInfo": {"status": "success", "dids": [
+                {"did": DID, "description": "Montreal, QC",
+                 "routing": "account:100000_test", "pop": "105",
+                 "sms_enabled": "1", "next_billing": "2027-01-10"}]},
+            "getCDR": {"status": "success", "cdr": [
+                {"date": "2026-12-10 11:42:26", "callerid": "8195550100",
+                 "destination": DID, "description": "Inbound DID",
+                 "disposition": "NO ANSWER", "seconds": "0", "total": "0"},
+                {"date": "2026-12-10 10:00:00", "callerid": DID,
+                 "destination": "8195550100", "description": "Outbound",
+                 "disposition": "ANSWERED", "seconds": "120",
+                 "total": "0.018"}]},
+            "getRegistrationStatus": {"status": "success", "registrations": [
+                {"registered": "yes", "server_hostname": "ca.voip.ms",
+                 "server_pop": "105", "useragent": "Acrobits SIPIS",
+                 "transport": "UDP",
+                 "register_next": "2026-12-10 21:57:57"}]},
+        })
+
+    def test_snapshot_shape_and_no_credentials(self):
+        code, payload = admin.handle_request(
+            "GET", {}, b"", "/api/admin?action=snapshot")
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["status"], "ok")
+        self.assertTrue(payload["account"]["registered"])
+        self.assertEqual(payload["account"]["server"], "ca.voip.ms")
+        self.assertEqual(payload["balance"], 12.3400)
+        self.assertEqual(payload["dids"][0]["number"], DID)
+        self.assertTrue(payload["dids"][0]["smsEnabled"])
+        self.assertEqual(payload["cdr"]["total"], 2)
+        self.assertEqual(payload["cdr"]["answered"], 1)
+        self.assertEqual(payload["cdr"]["noAnswer"], 1)
+        self.assertEqual(payload["cdr"]["inbound"], 1)
+        self.assertEqual(payload["cdr"]["minutes"], 2.0)
+        self.assertEqual(payload["recentCalls"][0]["direction"], "inbound")
+        blob = json.dumps(payload)
+        self.assertNotIn(ENV["VOIPMS_API_PASSWORD"], blob)
+        self.assertNotIn(ENV["ADMIN_PASSWORD"], blob)
+        self.assertNotIn("api_password", blob)
+
+    def test_snapshot_cached_60s(self):
+        admin.handle_request("GET", {}, b"", "/api/admin?action=snapshot")
+        first = list(self.methods_called())
+        admin.handle_request("GET", {}, b"", "/api/admin?action=snapshot")
+        self.assertEqual(self.methods_called(), first)
+
+    def test_plain_get_still_config_status(self):
+        code, payload = admin.handle_request("GET", {}, b"", "/api/admin")
+        self.assertEqual(code, 200)
+        self.assertTrue(payload["configured"])

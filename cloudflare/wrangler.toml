@@ -1,0 +1,19 @@
+# Good won — Cloudflare Worker + static assets.
+# Connecte ton propre compte Cloudflare avant de déployer (wrangler login).
+name = "good-won"
+main = "src/index.js"
+compatibility_date = "2026-12-10"
+
+# Frontend unchanged: public/index.html is a byte-identical copy of
+# ../index.html (refresh the copy before deploying if the frontend moved).
+# public/data.json is only the stale-photo fallback; the live data comes
+# from GET /api/admin?action=snapshot built server-side by the Worker.
+[assets]
+directory = "public"
+binding = "ASSETS"
+run_worker_first = true
+
+# Non-secret var only. Secrets are set with `wrangler secret put`, never here:
+#   VOIPMS_API_USERNAME, VOIPMS_API_PASSWORD, ADMIN_PASSWORD
+[vars]
+VOIPMS_SIP_ACCOUNT = "123456" # TODO: ton compte SIP principal
