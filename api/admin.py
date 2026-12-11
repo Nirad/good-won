@@ -286,6 +286,7 @@ def _reset_perf_caches():
     _AWS_CACHE.update(at=0.0, ranges=None, source="")
     _SMS_META_CACHE.update(at=0.0, payload=None)
     _ACTIVITY_CACHE.update(at=0.0, payload=None)
+    _HEALTH_QC_CACHE.update(at=0.0, payload=None)
 
 
 def get_dids_info():
@@ -1445,6 +1446,111 @@ def do_public_activity(params):
     return result
 
 
+# --- Phase 3 : santé qualité × coût publique (brainstorm, prop. B) --
+# Action publique SANS mot de passe « public_health_qc » : le
+# croisement que la compétition ne fait pas — pour chaque destination
+# du CDR sur 30 jours, taux d'échec ET coût. La destination est le
+# champ « description » du CDR (qui porte le ratecenter des appels
+# sortants), avec repli sur le numéro composé quand elle est vide.
+# Un appel « échoue » quand il n'a pas été répondu (no answer, busy,
+# failed — la même définition que les compteurs du snapshot, où busy
+# compte dans failed). Tri par coût décroissant. Drapeau « watch » :
+# taux d'échec ≥ 30 % ET coût parmi les 3 plus élevés, avec coût > 0
+# et au moins 3 appels — un seuil d'effectif pour ne pas conclure sur
+# du bruit; les effectifs restent affichés à côté des pourcentages.
+# Aucune lecture nouvelle : un seul getCDR, déjà lu par ailleurs.
+# Cache en processus 5 min; repli honnête identique aux autres
+# actions publiques (stale < 1 h signalé, sinon l'erreur remonte).
+HEALTH_QC_DAYS = 30
+HEALTH_QC_TTL = 300.0
+HEALTH_QC_FALLBACK_MAX_AGE = 3600.0
+HEALTH_QC_WATCH_MIN_CALLS = 3
+HEALTH_QC_WATCH_TOP_COSTS = 3
+HEALTH_QC_WATCH_MIN_FAILURE_RATE = 30.0
+_HEALTH_QC_CACHE = {"at": 0.0, "payload": None}
+
+
+def _health_qc_compute():
+    today = toronto_today()
+    day_to = datetime.strptime(today, "%Y-%m-%d").date()
+    day_from = day_to - timedelta(days=HEALTH_QC_DAYS - 1)
+    date_from = day_from.strftime("%Y-%m-%d")
+    date_to = day_to.strftime("%Y-%m-%d")
+    resp = call_cdr(date_from, date_to, -5)
+    groups = {}
+    for row in _rows(resp.get("cdr", []) if isinstance(resp, dict) else []):
+        label = (str(row.get("description", "")).strip()
+                 or str(row.get("destination", "")).strip() or "—")
+        group = groups.setdefault(label, {
+            "destination": label, "calls": 0, "answered": 0,
+            "seconds": 0, "cost": 0.0})
+        group["calls"] += 1
+        disposition = str(row.get("disposition", "")).upper()
+        if CALLS_DISPOSITIONS.get(disposition, "failed") == "answered":
+            group["answered"] += 1
+        group["seconds"] += int(
+            _num(row.get("seconds", row.get("duration", 0))))
+        group["cost"] += _num(row.get("total", 0))
+    destinations = []
+    for group in groups.values():
+        calls = group["calls"]
+        failed = calls - group["answered"]
+        destinations.append({
+            "destination": group["destination"],
+            "calls": calls,
+            "answered": group["answered"],
+            "failed": failed,
+            "failureRatePct": round(100.0 * failed / calls, 1),
+            "minutes": round(group["seconds"] / 60, 4),
+            "totalCost": round(group["cost"], 4),
+            "avgCostPerCall": round(group["cost"] / calls, 4),
+            "watch": False,
+        })
+    destinations.sort(key=lambda d: d["totalCost"], reverse=True)
+    top_costly = {
+        d["destination"]
+        for d in destinations[:HEALTH_QC_WATCH_TOP_COSTS]
+        if d["totalCost"] > 0
+    }
+    for dest in destinations:
+        dest["watch"] = (
+            dest["failureRatePct"] >= HEALTH_QC_WATCH_MIN_FAILURE_RATE
+            and dest["calls"] >= HEALTH_QC_WATCH_MIN_CALLS
+            and dest["destination"] in top_costly)
+    return {
+        "periodDays": HEALTH_QC_DAYS,
+        "from": date_from,
+        "to": date_to,
+        "count": len(destinations),
+        "destinations": destinations,
+    }
+
+
+def do_public_health_qc(params):
+    now = time.time()
+    payload = _HEALTH_QC_CACHE["payload"]
+    if payload is not None and now - _HEALTH_QC_CACHE["at"] < HEALTH_QC_TTL:
+        result = dict(payload)
+        result["cacheAgeSeconds"] = round(now - _HEALTH_QC_CACHE["at"], 1)
+        return result
+    try:
+        result = _health_qc_compute()
+    except Exception as exc:
+        # Même repli honnête que public_activity (voir plus haut).
+        if payload is not None and (
+                now - _HEALTH_QC_CACHE["at"] < HEALTH_QC_FALLBACK_MAX_AGE):
+            stale = dict(payload)
+            stale["stale"] = True
+            stale["cacheAgeSeconds"] = round(now - _HEALTH_QC_CACHE["at"], 1)
+            stale["staleReason"] = (
+                exc.code if isinstance(exc, VoipmsError)
+                else type(exc).__name__)
+            return stale
+        raise
+    _HEALTH_QC_CACHE.update(at=now, payload=result)
+    return result
+
+
 def do_voicemails(params):
     resp = api_call("getVoicemails")
     boxes = _rows(resp.get("voicemails", []) if isinstance(resp, dict) else [])
@@ -1615,8 +1721,9 @@ ACTIONS = {
 # Voie de lecture PUBLIQUE (sans mot de passe admin) : le journal
 # d'appels filtré, que le snapshot public expose déjà pour le jour
 # courant, les métadonnées SMS (compteurs seulement, aucun contenu
-# ni correspondant — voir do_public_sms_meta) et le fil d'activité
-# unifié 7 jours (appels + métadonnées SMS — voir do_public_activity).
+# ni correspondant — voir do_public_sms_meta), le fil d'activité
+# unifié 7 jours (appels + métadonnées SMS — voir do_public_activity)
+# et la santé qualité×coût par destination (voir do_public_health_qc).
 # La page est publique
 # avec l'autorisation explicite du propriétaire, qui sait que
 # numéros, solde et logs y sont visibles.
@@ -1625,6 +1732,7 @@ PUBLIC_ACTIONS = {
     "public_calls": do_calls,
     "public_sms_meta": do_public_sms_meta,
     "public_activity": do_public_activity,
+    "public_health_qc": do_public_health_qc,
 }
 
 

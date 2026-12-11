@@ -2186,3 +2186,179 @@ class TestPublicActivity(AdminTestCase):
         self.assertEqual(res["count"], 0)
         self.assertEqual(res["events"], [])
         self.assertFalse(res["truncated"])
+
+
+
+class TestPublicHealthQc(AdminTestCase):
+    """Action publique public_health_qc (Phase 3, proposition B) :
+    santé qualité×coût par destination sur 30 jours, SANS mot de
+    passe. Le croisement testé : le drapeau « watch » exige le taux
+    d'échec ≥ 30 % ET un coût parmi les plus élevés — Vancouver échoue
+    à 100 % mais coûte presque rien (pas de drapeau), Toronto coûte
+    le plus cher mais ne rate rien (pas de drapeau), Montréal et les
+    entrants cumulent les deux (drapeau)."""
+
+    def setUp(self):
+        super().setUp()
+
+        def row(desc, disp, seconds, total, dest="4165550100"):
+            return {"date": "2026-12-10 10:00:00", "callerid": DID,
+                    "destination": dest, "description": desc,
+                    "disposition": disp, "seconds": str(seconds),
+                    "total": str(total)}
+
+        rows = (
+            [row("Outbound Toronto", "ANSWERED", 60, "0.01")
+             for _ in range(5)]
+            + [row("Outbound MTL", "ANSWERED", 120, "0.03"),
+               row("Outbound MTL", "ANSWERED", 60, "0.01"),
+               row("Outbound MTL", "NO ANSWER", 0, "0"),
+               row("Outbound MTL", "FAILED", 0, "0"),
+               row("Inbound DID", "ANSWERED", 30, "0.005", dest=DID)]
+            + [row("Inbound DID", "FAILED", 0, "0.001", dest=DID)
+               for _ in range(4)]
+            + [row("Outbound Vancouver", "FAILED", 0, "0.0005"),
+               row("Outbound Vancouver", "FAILED", 0, "0.0005"),
+               row("Outbound Vancouver", "BUSY", 0, "0.0005")]
+            + [row("", "ANSWERED", 60, "0.002", dest="8195550100")]
+        )
+        self.responses["getCDR"] = {"status": "success", "cdr": rows}
+
+    def result(self, password=""):
+        code, payload = self.post("public_health_qc", {},
+                                  password=password)
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["action"], "public_health_qc")
+        return payload["result"]
+
+    def by_dest(self, res):
+        return {d["destination"]: d for d in res["destinations"]}
+
+    def test_no_password_at_all(self):
+        body = json.dumps({"action": "public_health_qc",
+                           "params": {}}).encode()
+        code, payload = admin.handle_request("POST", {}, body)
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["result"]["count"], 5)
+
+    def test_window_30_days_single_cdr_read(self):
+        res = self.result()
+        self.assertEqual(res["periodDays"], 30)
+        # Une seule lecture, le CDR : aucun autre appel VoIP.ms.
+        self.assertEqual(self.methods_called(), ["getCDR"])
+        sent = self.calls[0][1]
+        today = admin.toronto_today()
+        from datetime import timedelta
+        self.assertEqual(sent["date_to"], today)
+        self.assertEqual(
+            sent["date_from"],
+            (admin.datetime.strptime(today, "%Y-%m-%d")
+             - timedelta(days=29)).strftime("%Y-%m-%d"))
+        self.assertEqual(res["from"], sent["date_from"])
+        self.assertEqual(res["to"], today)
+
+    def test_exact_aggregates(self):
+        res = self.result()
+        self.assertEqual(res["count"], 5)
+        dests = self.by_dest(res)
+        tor = dests["Outbound Toronto"]
+        self.assertEqual(tor["calls"], 5)
+        self.assertEqual(tor["answered"], 5)
+        self.assertEqual(tor["failed"], 0)
+        self.assertEqual(tor["failureRatePct"], 0.0)
+        self.assertEqual(tor["minutes"], 5.0)
+        self.assertEqual(tor["totalCost"], 0.05)
+        self.assertEqual(tor["avgCostPerCall"], 0.01)
+        mtl = dests["Outbound MTL"]
+        self.assertEqual(mtl["calls"], 4)
+        self.assertEqual(mtl["answered"], 2)
+        self.assertEqual(mtl["failed"], 2)
+        self.assertEqual(mtl["failureRatePct"], 50.0)
+        self.assertEqual(mtl["minutes"], 3.0)
+        self.assertEqual(mtl["totalCost"], 0.04)
+        self.assertEqual(mtl["avgCostPerCall"], 0.01)
+        inb = dests["Inbound DID"]
+        self.assertEqual(inb["calls"], 5)
+        self.assertEqual(inb["answered"], 1)
+        self.assertEqual(inb["failed"], 4)
+        self.assertEqual(inb["failureRatePct"], 80.0)
+        self.assertEqual(inb["minutes"], 0.5)
+        self.assertEqual(inb["totalCost"], 0.009)
+        self.assertEqual(inb["avgCostPerCall"], 0.0018)
+        van = dests["Outbound Vancouver"]
+        self.assertEqual(van["calls"], 3)
+        self.assertEqual(van["answered"], 0)
+        # BUSY compte comme un échec, comme dans le snapshot.
+        self.assertEqual(van["failed"], 3)
+        self.assertEqual(van["failureRatePct"], 100.0)
+        self.assertEqual(van["minutes"], 0.0)
+        self.assertEqual(van["totalCost"], 0.0015)
+        self.assertEqual(van["avgCostPerCall"], 0.0005)
+
+    def test_description_fallback_to_number(self):
+        dests = self.by_dest(self.result())
+        fallback = dests["8195550100"]
+        self.assertEqual(fallback["calls"], 1)
+        self.assertEqual(fallback["totalCost"], 0.002)
+        self.assertEqual(fallback["minutes"], 1.0)
+
+    def test_sorted_by_cost_descending(self):
+        res = self.result()
+        costs = [d["totalCost"] for d in res["destinations"]]
+        self.assertEqual(costs, sorted(costs, reverse=True))
+        self.assertEqual(res["destinations"][0]["destination"],
+                         "Outbound Toronto")
+
+    def test_watch_needs_failure_and_cost(self):
+        dests = self.by_dest(self.result())
+        self.assertTrue(dests["Outbound MTL"]["watch"])
+        self.assertTrue(dests["Inbound DID"]["watch"])
+        # Coût nº 1 mais zéro échec : pas de drapeau.
+        self.assertFalse(dests["Outbound Toronto"]["watch"])
+        # 100 % d'échecs mais coût marginal (hors top 3) : pas de
+        # drapeau — c'est tout le point du croisement.
+        self.assertFalse(dests["Outbound Vancouver"]["watch"])
+        self.assertFalse(dests["8195550100"]["watch"])
+
+    def test_cache_5min_avoids_refetch(self):
+        self.result()
+        self.assertEqual(len(self.calls), 1)
+        res = self.result()
+        self.assertIn("cacheAgeSeconds", res)
+        self.assertEqual(len(self.calls), 1)
+        admin._HEALTH_QC_CACHE.update(
+            at=time.time() - admin.HEALTH_QC_TTL - 1)
+        res = self.result()
+        self.assertNotIn("cacheAgeSeconds", res)
+        self.assertEqual(len(self.calls), 2)
+
+    def test_stale_fallback_on_voipms_error(self):
+        first = self.result()
+        admin._HEALTH_QC_CACHE.update(at=time.time() - 400)
+        self.responses["getCDR"] = {"status": "ip_not_enabled"}
+        res = self.result()
+        self.assertTrue(res["stale"])
+        self.assertEqual(res["staleReason"], "ip_not_enabled")
+        self.assertGreaterEqual(res["cacheAgeSeconds"], 399)
+        self.assertEqual(res["count"], first["count"])
+
+    def test_error_without_cache_stays_502(self):
+        self.responses["getCDR"] = {"status": "ip_not_enabled"}
+        code, payload = self.post("public_health_qc", {}, password="")
+        self.assertEqual(code, 502)
+        self.assertEqual(payload["error"], "ip_not_enabled")
+
+    def test_ancient_entry_not_served(self):
+        self.result()
+        admin._HEALTH_QC_CACHE.update(
+            at=time.time() - admin.HEALTH_QC_FALLBACK_MAX_AGE - 1)
+        self.responses["getCDR"] = {"status": "ip_not_enabled"}
+        code, payload = self.post("public_health_qc", {}, password="")
+        self.assertEqual(code, 502)
+        self.assertEqual(payload["error"], "ip_not_enabled")
+
+    def test_empty_month_is_zeroed(self):
+        self.responses["getCDR"] = {"status": "no_cdr"}
+        res = self.result()
+        self.assertEqual(res["count"], 0)
+        self.assertEqual(res["destinations"], [])
