@@ -145,7 +145,8 @@ textarea.field{min-height:74px;resize:vertical;line-height:1.45}
 .hourbars>i{flex:1;background:linear-gradient(180deg,var(--teal),var(--accent));border-radius:4px 4px 0 0;min-height:3px}
 .hourlabels{display:flex;gap:3px;color:var(--muted);font-size:10px;font-family:var(--mono);margin-top:.3rem}
 .hourlabels>span{flex:1;text-align:center}
-.callbtn{display:block;width:100%}
+.callbtn{width:100%;text-align:left}
+.call>*{min-width:0}
 .auditrow{padding:.6rem 0;border-bottom:1px solid var(--border);font-size:13px;line-height:1.45}
 .auditrow:last-child{border-bottom:0}
 .btn.secondary{background:var(--inner);color:var(--text)}
@@ -161,7 +162,7 @@ textarea.field{min-height:74px;resize:vertical;line-height:1.45}
 .hublink small{display:block;color:var(--muted);font-size:12px;margin-top:.15rem;line-height:1.4}
 .adminchip.active{background:var(--accent);color:#fff;border-color:var(--accent);box-shadow:0 0 0 1px var(--accent-light) inset}
 .admin-section{overflow:hidden}
-.admin-section .minitable{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.admin-section .tablewrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
 .auditrow,.admin-section .kv .v{overflow-wrap:anywhere}
 .numcard>span,.numcard .num,.numcard .meta,.trow .city{min-width:0;overflow-wrap:anywhere}
 .relrow>span{min-width:0;overflow-wrap:anywhere}
@@ -648,7 +649,7 @@ function voipmsSection(){
     if(v.smsHist){
       const srows=Array.isArray(v.smsHist.sms)?v.smsHist.sms:[];
       h+='<p class="muted" style="font-size:13px">'+srows.length+' messages ('+esc(v.smsHist.from||"")+' → '+esc(v.smsHist.to||"")+').</p>'
-      +srows.slice(0,40).map(s=>'<div class="call"><span class="avatar out">'+icon("phone")+'</span><span><span class="num">'+esc(maskNum(s.contact||""))+'</span><span class="meta" style="display:block">'+esc(s.date||"")+' · sur '+esc(maskNum(s.did||""))+'</span><span style="display:block;font-size:13.5px">'+esc(s.message||"")+'</span></span></div>').join("");
+      +srows.slice(0,40).map(s=>'<div class="call"><span class="avatar out">'+icon("phone")+'</span><span><span class="num">'+esc(maskNum(s.contact||""))+'</span><span class="meta" style="display:block">'+esc(s.date||"")+' · sur '+esc(maskNum(s.did||""))+'</span><span style="display:block;font-size:13.5px;overflow-wrap:anywhere">'+esc(s.message||"")+'</span></span></div>').join("");
     }
     h+='</section><section class="card admin-section"><h2>Messagerie vocale</h2>'
     +'<button class="btn" data-admin="voipms-voicemails"'+(v.busy?" disabled":"")+'>Charger les boîtes vocales</button>';
@@ -741,9 +742,9 @@ const dirCounts={inbound:0,outbound:0};calls.forEach(call=>{if(dirCounts[call.di
 const hours=Array(24).fill(0);calls.forEach(call=>{const dt=parseDate(call.date);if(dt)hours[dt.getHours()]++});
 const maxHour=Math.max(...hours,1);
 h+='<section class="card admin-section"><h2>Analyse des appels</h2><p class="muted" style="font-size:13px;line-height:1.5;margin:0">Calculée sur les '+calls.length+' appels du journal affiché.</p>'
-+'<h2 style="font-size:15px;margin-top:1rem">Top destinations</h2><table class="minitable"><thead><tr><th>Destination</th><th>Appels</th><th>Minutes</th><th>Coût</th></tr></thead><tbody>'
++'<h2 style="font-size:15px;margin-top:1rem">Top destinations</h2><div class="tablewrap"><table class="minitable"><thead><tr><th>Destination</th><th>Appels</th><th>Minutes</th><th>Coût</th></tr></thead><tbody>'
 +(topDest.length?topDest.map(x=>"<tr><td class=\"mono\">"+esc(maskNum(x.key))+"</td><td>"+x.count+"</td><td>"+nf.format(x.minutes)+"</td><td>"+money4(x.cost)+"</td></tr>").join(""):'<tr><td colspan="4" class="muted">Aucun appel au journal.</td></tr>')
-+"</tbody></table>"
++"</tbody></table></div>"
 +'<div class="frow" style="margin-top:1rem"><div><div class="label">Par statut</div>'+Object.keys(statusLabels).filter(k=>statusCounts[k]).map(k=>kv(statusLabels[k],statusCounts[k])).join("")+"</div>"
 +'<div><div class="label">Par direction</div>'+kv("Entrants",dirCounts.inbound)+kv("Sortants",dirCounts.outbound)+"</div></div>"
 +'<div class="label" style="margin-top:1rem">Par heure</div><div class="hourbars">'+hours.map((n,hr)=>'<i style="height:'+Math.max(4,n/maxHour*100)+'%" title="'+hr+" h : "+n+'"></i>').join("")+'</div><div class="hourlabels">'+hours.map((n,hr)=>"<span>"+(hr%3===0?hr:"")+"</span>").join("")+"</div>";
@@ -771,13 +772,13 @@ const pa=all[idxA],pb=all[idxB];
 const deltaRow=(l,a,b,fmt)=>{const has=a!=null&&b!=null;const dv=has?b-a:null;return"<tr><td>"+l+"</td><td>"+(a==null?"—":fmt(a))+"</td><td>"+(b==null?"—":fmt(b))+"</td><td>"+(has?(dv>0?"+":"")+fmt(dv):"—")+"</td></tr>"};
 h+='<section class="card admin-section"><h2>Comparaison de photos</h2><div class="frow"><div><label class="flabel" for="cmp-a">Photo A</label><select class="field" id="cmp-a">'+photoOpts(idxA)+'</select></div>'
 +'<div><label class="flabel" for="cmp-b">Photo B</label><select class="field" id="cmp-b">'+photoOpts(idxB)+"</select></div></div>";
-if(pa&&pb)h+='<table class="minitable" style="margin-top:.8rem"><thead><tr><th>Mesure</th><th>A</th><th>B</th><th>Delta B−A</th></tr></thead><tbody>'
+if(pa&&pb)h+='<div class="tablewrap"><table class="minitable" style="margin-top:.8rem"><thead><tr><th>Mesure</th><th>A</th><th>B</th><th>Delta B−A</th></tr></thead><tbody>'
 +deltaRow("Solde",pa.balance,pb.balance,v=>money(v))
 +deltaRow("Appels",pa.calls,pb.calls,v=>nf.format(v))
 +deltaRow("Répondus",pa.answered,pb.answered,v=>nf.format(v))
 +deltaRow("Minutes",pa.minutes,pb.minutes,v=>nf.format(v))
 +deltaRow("Coût",pa.cost,pb.cost,v=>money4(v))
-+"</tbody></table>";
++"</tbody></table></div>";
 
 const localPs=(Array.isArray(state.localPhotos)?state.localPhotos:[]).slice().reverse();
 h+='<h2 style="font-size:15px;margin-top:1.2rem">Photos locales ('+localPs.length+')</h2><p class="muted" style="font-size:13px;line-height:1.5;margin:0">Chaque mesure vue par ce navigateur est gardée localement (200 max) pour comparer pour vrai. Supprimer enlève seulement la copie locale — les horodatages d\'archive et les données serveur ne sont pas touchés.</p>'
