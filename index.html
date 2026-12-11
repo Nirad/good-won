@@ -477,6 +477,7 @@ let h=5381;const str="goodone:"+pin;for(let i=0;i<str.length;i++)h=((h<<5)+h+str
 function fmtBytes(n){if(n==null||!isFinite(n))return"—";if(n<1024)return Math.round(n)+" o";if(n<1048576)return nf.format(n/1024)+" Ko";return nf.format(n/1048576)+" Mo"}
 const TABS=[["apercu","Aperçu","grid"],["appels","Appels","phone"],["numeros","Numéros","hash"],["historique","Historique","history"],["sante","Santé","heart"],["admin","Admin","sliders","#/admin"]];
 const VIEWNAMES={apercu:"Aperçu",appels:"Appels",numeros:"Numéros",historique:"Historique",sante:"Santé",detail:"Numéro",admin:"Admin"};
+VIEWNAMES.telephone="Téléphone";/*phone-hook*/
 /* 4. Router — hash routes */
 const ADMIN_SECTIONS=[["vue-ensemble","Vue d'ensemble"],["voipms","Compte VoIP.ms"],["whitelist","Liste blanche IP"],["confidentialite","Confidentialité"],["analyse","Analyse"],["exports","Exports"],["diagnostics","Diagnostics"],["notes","Notes"],["comparaison","Comparaison"],["reglages","Données"],["audit","Journal"],["securite","NIP"],["alertes","Alertes"],["import","Import"]];
 function parseRoute(hash){
@@ -484,6 +485,7 @@ function parseRoute(hash){
   const parts=raw.split("/").filter(Boolean).map(x=>{try{return decodeURIComponent(x)}catch(e){return x}});
   if(!parts.length)return{view:"apercu"};
   const [head,arg]=parts;
+  if(head==="telephone"&&parts.length===1)return{view:"telephone"};/*phone-hook*/
   if(parts.length===1&&["apercu","appels","numeros","historique","sante"].includes(head))return{view:head};
   if(head==="numeros"&&parts.length===2&&arg)return{view:"detail",selected:arg};
   if(head==="admin"&&parts.length===1)return{view:"admin",adminSection:"vue-ensemble"};
@@ -803,6 +805,46 @@ ensureAdmin().then(()=>{if(state.view==="admin")render()}).catch(()=>{if(state.v
 return '<h1>Administration</h1><section class="card admin-section"><p class="muted" style="margin:0">Chargement de l\'administration…</p></section>';
 }
 
+/* PHONE-HOOK-BEGIN — Téléphone en module débranchable (Phase 4) :
+   tout l'accrochage de phone.js vit entre ces marqueurs, plus
+   quelques lignes taguées « phone-hook ». La sonde de présence ne
+   fait qu'un HEAD : aucun octet de code du module n'est téléchargé
+   ni exécuté avant la première ouverture de l'onglet. Fichier
+   absent ou en échec : l'onglet n'apparaît pas, l'app est
+   exactement comme avant. Retrait complet : supprimer ce bloc,
+   les lignes taguées, remettre « TABS.map » à la place de
+   « ALLTABS().map » dans render(), supprimer phone.js et son
+   entrée dans deploy-manifest.json. */
+let gwPhonePresent=false,gwPhoneProbed=false,gwPhonePromise=null,gwPhoneFailed=false;
+function probePhone(){
+if(gwPhoneProbed)return;gwPhoneProbed=true;
+try{
+if(typeof fetch!=="function")return;
+fetch("phone.js",{method:"HEAD"}).then(r=>{if(r&&r.ok){gwPhonePresent=true;render()}}).catch(()=>{});
+}catch(e){}
+}
+function ALLTABS(){return gwPhonePresent?TABS.concat([["telephone","Téléphone","phone"]]):TABS}
+function ensurePhone(){
+if(window.GWPhone)return Promise.resolve();
+if(gwPhonePromise)return gwPhonePromise;
+gwPhoneFailed=false;
+gwPhonePromise=new Promise((resolve,reject)=>{
+const s=document.createElement("script");
+s.src="phone.js";s.async=true;
+s.onload=()=>resolve();
+s.onerror=()=>{gwPhonePromise=null;gwPhoneFailed=true;reject(new Error("phone.js introuvable"))};
+(document.head||document.documentElement).appendChild(s);
+});
+return gwPhonePromise;
+}
+function viewPhone(){
+if(window.GWPhone)return window.GWPhone.viewPhone();
+if(gwPhoneFailed)return '<h1>Téléphone</h1><section class="card admin-section"><h2>Module téléphone non chargé</h2><p class="muted" style="font-size:14px;line-height:1.55;margin:0 0 .8rem">Le module téléphone (phone.js) n\'a pas pu être chargé. Vérifie ta connexion, puis réessaie — le reste du tableau fonctionne normalement.</p><button class="btn" data-phone-retry>Réessayer</button></section>';
+ensurePhone().then(()=>{if(state.view==="telephone")render()}).catch(()=>{if(state.view==="telephone")render()});
+return '<h1>Téléphone</h1><section class="card admin-section"><p class="muted" style="margin:0">Chargement du téléphone…</p></section>';
+}
+/* PHONE-HOOK-END */
+
 /* 9. Render / shell */
 function render(){const hdr=byId("hdr"),app=byId("app"),nav=byId("nav");const d=state.data;
 const ae=typeof document!=="undefined"?document.activeElement:null;const focusId=ae&&ae.id?ae.id:null;const selStart=ae&&typeof ae.selectionStart==="number"?ae.selectionStart:null;const selEnd=ae&&typeof ae.selectionEnd==="number"?ae.selectionEnd:null;
@@ -814,11 +856,13 @@ const importBanner=refreshBanner+(state.imported?'<div class="importbanner"><b>A
 const status=headerStatus();const online=status==="En ligne";
 hdr.innerHTML='<span class="dot '+(online?"on":"off")+'" id="online-dot"></span><span class="online" id="online-label">'+status+'</span><span class="age" id="age">'+esc(headerAgeText())+'</span><button class="refresh'+(state.loading?" spin":"")+'" data-refresh aria-label="Rafraîchir">'+icon("refresh")+"</button>";
 const missed=missedCount();
-nav.innerHTML='<div class="navgrid">'+TABS.map(t=>{const active=state.view===t[0]||(state.view==="detail"&&t[0]==="numeros");return '<button data-view="'+t[0]+'"'+(t[3]?' data-route="'+t[3]+'"':"")+' class="'+(active?"active":"")+((isSimple()&&(t[0]==="sante"||t[0]==="admin"))?" dimtab":"")+'"'+(active?' aria-current="page"':"")+'><span class="ic">'+icon(t[2])+"</span>"+(isSimple()&&t[0]==="admin"?"Plus":t[1])+(t[0]==="appels"&&missed?'<span class="navbdg">'+missed+"</span>":"")+"</button>"}).join("")+"</div>";
+nav.innerHTML='<div class="navgrid">'+ALLTABS().map(t=>{const active=state.view===t[0]||(state.view==="detail"&&t[0]==="numeros");return '<button data-view="'+t[0]+'"'+(t[3]?' data-route="'+t[3]+'"':"")+' class="'+(active?"active":"")+((isSimple()&&(t[0]==="sante"||t[0]==="admin"))?" dimtab":"")+'"'+(active?' aria-current="page"':"")+'><span class="ic">'+icon(t[2])+"</span>"+(isSimple()&&t[0]==="admin"?"Plus":t[1])+(t[0]==="appels"&&missed?'<span class="navbdg">'+missed+"</span>":"")+"</button>"}).join("")+"</div>";
+if(gwPhonePresent){const ng=nav.querySelector(".navgrid");if(ng)ng.style.gridTemplateColumns="repeat(7,minmax(0,1fr))"}/*phone-hook*/
 if(state.view==="appels"&&missed)lsSet(LS_SEEN,String(Date.now()));
 if(state.view==="admin"){app.innerHTML=importBanner+viewAdmin();if(window.GWAdmin){window.GWAdmin.scrollAdminChip();window.GWAdmin.maybeAutoIpStatus()}tick();restoreFocus();
 if(!state.storageAsked&&typeof navigator!=="undefined"&&navigator.storage&&navigator.storage.estimate){state.storageAsked=true;navigator.storage.estimate().then(est=>{state.storageEst=est;if(state.view==="admin")render()}).catch(()=>{})}
 return}
+if(state.view==="telephone"){app.innerHTML=importBanner+viewPhone();tick();restoreFocus();return}/*phone-hook*/
 if(state.error&&!d){app.innerHTML='<div class="center" role="alert">data.json injoignable.<br>'+(state.lastError?esc(state.lastError)+"<br>":"")+'<button class="retry" data-refresh>Réessayer</button></div>';return}
 if(!d){app.innerHTML='<div class="center">Lecture…</div>';return}
 app.innerHTML=importBanner+{apercu:viewApercu,appels:viewAppels,numeros:viewNumeros,detail:viewDetail,historique:viewHistorique,sante:viewSante,admin:viewAdmin}[state.view]();
@@ -850,6 +894,8 @@ function fieldVal(id){const el=byId(id);return el?el.value:""}
 /* 12. Events / init */
 document.addEventListener("click",e=>{const adm=e.target.closest("[data-admin]");if(adm){const act=adm.dataset.admin;if(window.GWAdmin)window.GWAdmin.handle(act,adm);else ensureAdmin().then(()=>{if(window.GWAdmin)window.GWAdmin.handle(act,adm)}).catch(()=>{});return}
 const art=e.target.closest("[data-admin-retry]");if(art){gwAdminFailed=false;ensureAdmin().then(()=>render()).catch(()=>render());return}
+const phb=e.target.closest("[data-phone]");if(phb){const act=phb.dataset.phone;if(window.GWPhone)window.GWPhone.handle(act,phb);else ensurePhone().then(()=>{if(window.GWPhone)window.GWPhone.handle(act,phb)}).catch(()=>{});return}/*phone-hook*/
+const prt=e.target.closest("[data-phone-retry]");if(prt){gwPhoneFailed=false;ensurePhone().then(()=>render()).catch(()=>render());return}/*phone-hook*/
 if(e.target.closest("[data-export-calls]")){exportShownCalls();return}
 if(e.target.closest("[data-export-all]")){exportAllCalls();return}
 if(e.target.closest("[data-calls-apply]")){state.cF={q:fieldVal("calls-q").trim(),direction:fieldVal("calls-direction")||"all",status:fieldVal("calls-status")||"all",period:fieldVal("calls-period")||"today"};state.cS=Number(fieldVal("calls-size"))||20;state.cP=1;state.cD=null;lsSet(LS_CALLSF,JSON.stringify({f:state.cF,s:state.cS}));reloadCalls();return}
@@ -891,6 +937,7 @@ if(!state.imported)state.liveBackup=state.data;state.data=obj;state.imported=tru
 document.addEventListener("dragover",e=>{if(e.target.closest&&e.target.closest(".filedrop"))e.preventDefault()});
 document.addEventListener("drop",e=>{const z=e.target.closest&&e.target.closest(".filedrop");if(!z)return;e.preventDefault();const file=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0];if(file)handleImportFile(file)});
 if(!lsGet(LS_SEEN))lsSet(LS_SEEN,String(Date.now()));
+probePhone();/*phone-hook*/
 if(hydrateCachedSnapshot())noteReg(state.data);applyRoute();load();startRefreshTimer();setInterval(tick,1000);
 if(typeof window!=="undefined"&&window.addEventListener)window.addEventListener("hashchange",applyRoute);
 if(typeof window!=="undefined"&&window.addEventListener){window.addEventListener("online",()=>render());window.addEventListener("offline",()=>render())}
