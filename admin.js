@@ -48,6 +48,13 @@ function loadSms(){const v=state.voipms;
 if(!(ssGet(SS_PWD)||fieldVal("voipms-password"))){const src=v.smsLocalAll||(v.smsHist&&v.smsHist.sms)||[];if(!src.length){v.msg="Session admin inactive : connecte-toi pour charger les SMS.";render();return}
 v.smsLocalAll=src;const q=smsF.q.trim().toLowerCase(),cut=Date.now()-smsF.days*864e5,f=src.filter(s=>(!smsF.did||String(s.did||"")===smsF.did)&&(!q||(String(s.message||"")+" "+String(s.contact||"")).toLowerCase().includes(q))&&(!parseDate(s.date)||parseDate(s.date)>=cut)),pages=Math.max(1,Math.ceil(f.length/20));smsF.page=Math.min(Math.max(1,smsF.page),pages);v.smsHist={sms:f.slice((smsF.page-1)*20,smsF.page*20),total:f.length,page:smsF.page,pages:pages,local:true,from:v.smsHist?v.smsHist.from:"",to:v.smsHist?v.smsHist.to:""};render();return}
 voipmsCall("sms",Object.assign({days:smsF.days,query:smsF.q,page:smsF.page,pageSize:20},smsF.did?{did:smsF.did}:{})).then(r=>{if(r){v.smsHist=r;v.smsLocalAll=null;v.msg="Historique SMS chargé."}render()})}
+/* Vues sauvegardées SMS (Phase 2) : même mécanisme que les vues
+   Appels (savedViewsHTML, puces, persistance goodone.views) —
+   le module expose la lecture/application des filtres parce que
+   smsF vit ici; la délégation de clics de la page appelle ces
+   deux fonctions via GWAdmin. */
+function smsViewFilters(){return Object.assign({},smsF)}
+function applySmsView(vw){smsF=Object.assign({did:"",q:"",days:90,page:1,size:20},(vw&&vw.f)||{});smsF.page=1;lsSet(LS_SMSF,JSON.stringify(smsF));loadSms()}
 function vLoad(action,params,key,msg){voipmsCall(action,params).then(r=>{if(r){state.voipms[key]=r;state.voipms.msg=msg}render()})}
 async function voipmsCall(action,params){
   const pwd=fieldVal("voipms-password")||ssGet(SS_PWD)||"";
@@ -208,6 +215,7 @@ function voipmsSection(){
     +''+LF+'voipms-sms-msg">Message (320 max)</label><textarea '+FD+'voipms-sms-msg" maxlength="320" rows="3"></textarea>'
     +VB("send",v)+'Envoyer le SMS</button>';
     h+=''+ES+''+SEC+'Historique SMS</h2>'
+    +savedViewsHTML("sms")
     +''+LF+'voipms-sms-hist-did">Numéro</label><select '+FD+'voipms-sms-hist-did"><option value=""'+(smsF.did?"":" selected")+'>Tous les numéros</option>'
     +dids.map(x=>'<option value="'+esc(x.did||"")+'"'+(smsF.did===String(x.did||"")?" selected":"")+'>'+esc(maskNum(x.did||""))+'</option>').join("")+'</select>'
     +''+LF+'voipms-sms-q">Recherche</label><input '+FD+'voipms-sms-q" type="search" placeholder="Recherche" value="'+esc(smsF.q)+'">'
@@ -536,4 +544,4 @@ else if(act==="reset"){clearAdminSettings();state.adminMsg="Réglages réinitial
 else if(act==="wipe"){if(typeof confirm!=="undefined"&&!confirm("Supprimer notes, journal, photos, NIP et réglages de ce navigateur ?"))return;[LS_NOTES,LS_AUDIT,LS_PHOTOS].forEach(lsDel);state.notes={};state.audit=[];state.localPhotos=[];clearAdminSettings(true);state.pinUnlocked=false;state.adminMsg="Données locales supprimées.";render()}
 }
 
-window.GWAdmin={viewAdmin:viewAdminImpl,scrollAdminChip:scrollAdminChip,maybeAutoIpStatus:maybeAutoIpStatus,handle:handleAdminAction,handlePin:handlePin};
+window.GWAdmin={viewAdmin:viewAdminImpl,scrollAdminChip:scrollAdminChip,maybeAutoIpStatus:maybeAutoIpStatus,handle:handleAdminAction,handlePin:handlePin,smsViewFilters:smsViewFilters,applySmsView:applySmsView};

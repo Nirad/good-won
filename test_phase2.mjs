@@ -312,6 +312,39 @@ test("CSV admin : plafond signalé quand l'export SMS est tronqué", async () =>
   assert.ok(state.voipms.msg.includes("tronqué à 5 000"), state.voipms.msg);
 });
 
+/* ============ Item 4 : vues sauvegardées SMS ============ */
+test("vues SMS : puces câblées dans la section SMS et pont GWAdmin exposé", () => {
+  const sec = sliceMod("function voipmsSection()", "function viewAdminImpl()");
+  assert.ok(sec.includes('savedViewsHTML("sms")'), "puces de vues absentes de la section SMS");
+  assert.ok(mod.includes("smsViewFilters:smsViewFilters") && mod.includes("applySmsView:applySmsView"),
+    "GWAdmin n'expose pas le pont des vues SMS");
+  assert.ok(html.includes("[data-sview]") && html.includes("[data-sview-x]"),
+    "délégation des puces SMS absente de la page");
+  assert.ok(html.includes('saveView==="sms"'), "branche d'enregistrement SMS absente");
+});
+
+test("vues SMS : smsViewFilters copie, applySmsView applique et recharge", () => {
+  const decl = sliceMod("let smsF=", "\n");
+  const fns = sliceMod("function smsViewFilters", "function vLoad");
+  const lsCalls = [];
+  let loads = 0;
+  const api = new Function(
+    "lsJSON", "LS_SMSF", "lsSet", "loadSms",
+    decl + "\n" + fns + ";return {get:()=>smsF,smsViewFilters,applySmsView}"
+  )(() => ({}), "goodone.smsF", (k, v) => lsCalls.push([k, v]), () => { loads++; });
+  const copie = api.smsViewFilters();
+  copie.q = "modifié";
+  assert.notEqual(api.get().q, "modifié", "smsViewFilters doit retourner une copie");
+  api.applySmsView({ n: "Codes", c: "sms", f: { did: "8734730882", q: "code", days: 30, page: 4 } });
+  const f = api.get();
+  assert.equal(f.did, "8734730882");
+  assert.equal(f.q, "code");
+  assert.equal(f.days, 30);
+  assert.equal(f.page, 1, "l'application d'une vue revient à la page 1");
+  assert.equal(loads, 1, "loadSms relancé après application");
+  assert.ok(lsCalls.some(([k]) => k === "goodone.smsF"), "filtres SMS persistés");
+});
+
 test("CSV admin : l'export transactions envoie format=csv et télécharge l'enveloppe", async () => {
   const state = { voipms: { msg: "" }, data: null, audit: [] };
   const { fn, calls, downloads } = makeHandler(state, { did: "", q: "", days: 90, page: 1, size: 20 }, {
