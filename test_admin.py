@@ -1978,3 +1978,211 @@ class TestTransactionsCsvExport(AdminTestCase):
         self.assertEqual(code, 200, payload)
         self.assertEqual(payload["result"]["count"], 2)
         self.assertNotIn("csv", payload["result"])
+
+
+
+class TestPublicActivity(AdminTestCase):
+    """Action publique public_activity (Phase 3, proposition A) : fil
+    unifié 7 jours appels + SMS, SANS mot de passe. Garanties : fusion
+    triée antichronologique, statuts et causes en langage clair, et —
+    comme public_sms_meta — aucun corps de SMS ni numéro de
+    correspondant ne peut fuiter : les données fictives portent un
+    corps et un contact bien reconnaissables, piégés partout."""
+
+    DID2 = "4385550100"
+    SECRET_BODY = "Code secret 731205 ne me cite pas"
+    SECRET_CONTACT = "8195559999"
+
+    CDR = [
+        {"date": "2026-12-10 11:42:26", "callerid": "8195550100",
+         "destination": DID, "description": "Inbound DID",
+         "disposition": "NO ANSWER", "seconds": "0", "total": "0"},
+        {"date": "2026-12-10 10:00:00", "callerid": DID,
+         "destination": "8195550100", "description": "Outbound",
+         "disposition": "ANSWERED", "seconds": "120", "total": "0.018"},
+        {"date": "2026-12-09 09:00:00", "callerid": DID,
+         "destination": "4385550100", "description": "Outbound MTL",
+         "disposition": "BUSY", "seconds": "0", "total": "0"},
+        {"date": "2026-12-09 08:00:00", "callerid": "8195550100",
+         "destination": DID, "description": "Inbound DID",
+         "disposition": "FAILED", "seconds": "0", "total": "0"},
+    ]
+
+    def setUp(self):
+        super().setUp()
+        self.responses["getDIDsInfo"] = {"status": "success", "dids": [
+            {"did": DID}, {"did": self.DID2}]}
+        self.responses["getCDR"] = {"status": "success",
+                                    "cdr": list(self.CDR)}
+        sms_did1 = [
+            {"id": "1", "date": "2026-12-10 12:00:00", "type": "0",
+             "did": DID, "contact": self.SECRET_CONTACT,
+             "message": self.SECRET_BODY},
+            {"id": "2", "date": "2026-12-08 07:30:00", "type": "1",
+             "did": DID, "contact": self.SECRET_CONTACT,
+             "message": self.SECRET_BODY},
+        ]
+        sms_did2 = [
+            {"id": "3", "date": "2026-12-11 09:15:00", "type": "1",
+             "did": self.DID2, "contact": self.SECRET_CONTACT,
+             "message": self.SECRET_BODY},
+        ]
+        self.responses["getSMS"] = lambda q: {
+            "status": "success",
+            "sms": sms_did1 if q["did"] == DID else sms_did2}
+
+    def result(self, password=""):
+        code, payload = self.post("public_activity", {}, password=password)
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["action"], "public_activity")
+        return payload["result"]
+
+    def test_no_password_at_all(self):
+        body = json.dumps({"action": "public_activity",
+                           "params": {}}).encode()
+        code, payload = admin.handle_request("POST", {}, body)
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["result"]["total"], 7)
+
+    def test_merge_sorted_antichronological(self):
+        res = self.result()
+        self.assertEqual(res["periodDays"], 7)
+        self.assertEqual(res["total"], 7)
+        self.assertEqual(res["count"], 7)
+        self.assertFalse(res["truncated"])
+        dates = [e["date"] for e in res["events"]]
+        self.assertEqual(dates, sorted(dates, reverse=True))
+        kinds = [(e["date"], e["kind"]) for e in res["events"]]
+        self.assertEqual(kinds[0], ("2026-12-11 09:15:00", "sms"))
+        self.assertEqual(kinds[1], ("2026-12-10 12:00:00", "sms"))
+        self.assertEqual(kinds[2], ("2026-12-10 11:42:26", "call"))
+        self.assertEqual(kinds[-1], ("2026-12-08 07:30:00", "sms"))
+
+    def test_window_is_seven_days(self):
+        self.result()
+        today = admin.toronto_today()
+        from datetime import timedelta
+        day_from = (admin.datetime.strptime(today, "%Y-%m-%d")
+                    - timedelta(days=6)).strftime("%Y-%m-%d")
+        cdr = [q for m, q in self.calls if m == "getCDR"]
+        self.assertEqual(len(cdr), 1)
+        self.assertEqual(cdr[0]["date_from"], day_from)
+        self.assertEqual(cdr[0]["date_to"], today)
+        sms = [q for m, q in self.calls if m == "getSMS"]
+        self.assertEqual(len(sms), 2)
+        for q in sms:
+            self.assertEqual(q["from"], day_from)
+            self.assertEqual(q["to"], today)
+
+    def test_call_statuses_and_readable_causes(self):
+        res = self.result()
+        by_date = {e["date"]: e for e in res["events"]
+                   if e["kind"] == "call"}
+        answered = by_date["2026-12-10 10:00:00"]
+        self.assertEqual(answered["status"], "answered")
+        self.assertIsNone(answered["cause"])
+        self.assertEqual(answered["direction"], "outbound")
+        self.assertEqual(answered["durationSeconds"], 120)
+        self.assertEqual(answered["total"], 0.018)
+        missed = by_date["2026-12-10 11:42:26"]
+        self.assertEqual(missed["status"], "missed")
+        self.assertEqual(missed["cause"], "Pas de réponse")
+        self.assertEqual(missed["direction"], "inbound")
+        busy = by_date["2026-12-09 09:00:00"]
+        self.assertEqual(busy["status"], "failed")
+        self.assertEqual(busy["cause"], "Ligne occupée")
+        failed = by_date["2026-12-09 08:00:00"]
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["cause"], "Échec de l'appel")
+        # Jamais de code brut de disposition dans les événements.
+        blob = json.dumps(res["events"])
+        for raw in ("ANSWERED", "NO ANSWER", "BUSY", "FAILED"):
+            self.assertNotIn(raw, blob)
+
+    def test_sms_events_metadata_only(self):
+        res = self.result()
+        sms = [e for e in res["events"] if e["kind"] == "sms"]
+        self.assertEqual(len(sms), 3)
+        by_date = {e["date"]: e for e in sms}
+        received = by_date["2026-12-10 12:00:00"]
+        self.assertEqual(received["direction"], "inbound")
+        self.assertEqual(received["status"], "received")
+        self.assertEqual(received["did"], DID)
+        self.assertIsNone(received["cause"])
+        sent = by_date["2026-12-11 09:15:00"]
+        self.assertEqual(sent["direction"], "outbound")
+        self.assertEqual(sent["status"], "sent")
+        self.assertEqual(sent["did"], self.DID2)
+        for event in sms:
+            self.assertEqual(
+                set(event),
+                {"kind", "date", "direction", "status", "cause", "did"})
+
+    def test_no_sms_content_no_correspondent_anywhere(self):
+        code, payload = self.post("public_activity", {}, password="")
+        self.assertEqual(code, 200, payload)
+        blob = json.dumps(payload)
+        self.assertNotIn(self.SECRET_BODY, blob)
+        self.assertNotIn("731205", blob)
+        self.assertNotIn(self.SECRET_CONTACT, blob)
+        self.assertNotIn("message", json.dumps(payload["result"]))
+
+    def test_cap_500_signalled(self):
+        big = [dict(self.CDR[1], date="2026-12-10 10:%02d:%02d" % (i // 60, i % 60),
+                    callerid="819555%04d" % i) for i in range(600)]
+        self.responses["getCDR"] = {"status": "success", "cdr": big}
+        self.responses["getSMS"] = {"status": "no_sms"}
+        res = self.result()
+        self.assertEqual(res["total"], 600)
+        self.assertEqual(res["count"], admin.ACTIVITY_MAX_EVENTS)
+        self.assertEqual(len(res["events"]), admin.ACTIVITY_MAX_EVENTS)
+        self.assertTrue(res["truncated"])
+
+    def test_cache_60s_avoids_refetch(self):
+        self.result()
+        cdr_calls = len([m for m, _ in self.calls if m == "getCDR"])
+        self.assertEqual(cdr_calls, 1)
+        res = self.result()
+        self.assertIn("cacheAgeSeconds", res)
+        self.assertEqual(len([m for m, _ in self.calls
+                              if m == "getCDR"]), 1)
+        admin._ACTIVITY_CACHE.update(
+            at=time.time() - admin.ACTIVITY_TTL - 1)
+        res = self.result()
+        self.assertNotIn("cacheAgeSeconds", res)
+        self.assertEqual(len([m for m, _ in self.calls
+                              if m == "getCDR"]), 2)
+
+    def test_stale_fallback_on_voipms_error(self):
+        first = self.result()
+        admin._ACTIVITY_CACHE.update(at=time.time() - 120)
+        self.responses["getCDR"] = {"status": "ip_not_enabled"}
+        res = self.result()
+        self.assertTrue(res["stale"])
+        self.assertEqual(res["staleReason"], "ip_not_enabled")
+        self.assertGreaterEqual(res["cacheAgeSeconds"], 119)
+        self.assertEqual(res["total"], first["total"])
+
+    def test_error_without_cache_stays_502(self):
+        self.responses["getCDR"] = {"status": "ip_not_enabled"}
+        code, payload = self.post("public_activity", {}, password="")
+        self.assertEqual(code, 502)
+        self.assertEqual(payload["error"], "ip_not_enabled")
+
+    def test_ancient_entry_not_served(self):
+        self.result()
+        admin._ACTIVITY_CACHE.update(
+            at=time.time() - admin.ACTIVITY_FALLBACK_MAX_AGE - 1)
+        self.responses["getCDR"] = {"status": "ip_not_enabled"}
+        code, payload = self.post("public_activity", {}, password="")
+        self.assertEqual(code, 502)
+        self.assertEqual(payload["error"], "ip_not_enabled")
+
+    def test_empty_week_is_zeroed(self):
+        self.responses["getCDR"] = {"status": "no_cdr"}
+        self.responses["getSMS"] = {"status": "no_sms"}
+        res = self.result()
+        self.assertEqual(res["total"], 0)
+        self.assertEqual(res["count"], 0)
+        self.assertEqual(res["events"], [])
+        self.assertFalse(res["truncated"])

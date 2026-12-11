@@ -285,6 +285,7 @@ def _reset_perf_caches():
     _CALLS_CACHE.clear()
     _AWS_CACHE.update(at=0.0, ranges=None, source="")
     _SMS_META_CACHE.update(at=0.0, payload=None)
+    _ACTIVITY_CACHE.update(at=0.0, payload=None)
 
 
 def get_dids_info():
@@ -1326,6 +1327,124 @@ def do_public_sms_meta(params):
     return result
 
 
+# --- Phase 3 : fil d'activité public unifié (brainstorm, prop. A) ----
+# Action publique SANS mot de passe « public_activity » : chronologie
+# unique des 7 derniers jours fusionnant les appels (même niveau de
+# détail public que public_calls) et les SMS en MÉTADONNÉES seulement
+# (date, sens, DID) — jamais le corps des messages, jamais le numéro
+# du correspondant : les lignes getSMS sont réduites à (did, type,
+# date) dès la lecture, comme public_sms_meta. Chaque événement porte
+# un statut en langage clair et, pour les échecs d'appel, une cause
+# lisible déduite de la disposition (jamais le code brut seul).
+# Plafond 500 événements, signalé (truncated). Cache en processus
+# 60 s; repli honnête identique à public_sms_meta : en cas d'erreur
+# VoIP.ms, la dernière réponse connue de moins d'une heure est servie
+# avec stale=true et son âge, sinon l'erreur d'origine remonte (502).
+ACTIVITY_DAYS = 7
+ACTIVITY_MAX_EVENTS = 500
+ACTIVITY_TTL = 60.0
+ACTIVITY_FALLBACK_MAX_AGE = 3600.0
+_ACTIVITY_CACHE = {"at": 0.0, "payload": None}
+
+# Disposition CDR brute -> (statut en langage clair, cause lisible).
+# La cause ne paraît que quand l'appel n'a pas abouti.
+CALL_EVENT_STATUS = {
+    "ANSWERED": ("answered", None),
+    "NO ANSWER": ("missed", "Pas de réponse"),
+    "NOANSWER": ("missed", "Pas de réponse"),
+    "BUSY": ("failed", "Ligne occupée"),
+    "FAILED": ("failed", "Échec de l'appel"),
+}
+
+
+def _activity_window():
+    today = toronto_today()
+    day_to = datetime.strptime(today, "%Y-%m-%d").date()
+    day_from = day_to - timedelta(days=ACTIVITY_DAYS - 1)
+    return day_from.strftime("%Y-%m-%d"), day_to.strftime("%Y-%m-%d")
+
+
+def _activity_compute():
+    date_from, date_to = _activity_window()
+    events = []
+    # Appels : _filtered_calls applique EXACTEMENT la classification
+    # (direction) et le niveau de détail de public_calls.
+    filtered = _filtered_calls({"from": date_from, "to": date_to})
+    for item, is_inbound in zip(filtered["items"], filtered["inbound"]):
+        status, cause = CALL_EVENT_STATUS.get(
+            item["disposition"], ("failed", "Échec de l'appel"))
+        events.append({
+            "kind": "call",
+            "date": item["date"],
+            "direction": "inbound" if is_inbound else "outbound",
+            "status": status,
+            "cause": cause,
+            "callerid": item["callerid"],
+            "destination": item["destination"],
+            "description": item["description"],
+            "durationSeconds": item["durationSeconds"],
+            "total": item["total"],
+        })
+    # SMS : métadonnées seulement (voir l'en-tête de section) — seuls
+    # le DID, le sens (champ « type » de getSMS, même convention que
+    # public_sms_meta) et la date sont copiés dans l'événement.
+    info = get_dids_info()
+    dids = [
+        str(r.get("did", ""))
+        for r in _rows(info.get("dids", []) if isinstance(info, dict) else [])
+        if DID_RE.match(str(r.get("did", "")))
+    ][:10]
+    for one in dids:
+        resp = call_list("getSMS", "sms", ("no_sms",), did=one,
+                         **{"from": date_from, "to": date_to})
+        for row in _rows(resp.get("sms", [])):
+            outbound = str(row.get("type", "")) == "1"
+            events.append({
+                "kind": "sms",
+                "date": str(row.get("date", "")),
+                "direction": "outbound" if outbound else "inbound",
+                "status": "sent" if outbound else "received",
+                "cause": None,
+                "did": one,
+            })
+    events.sort(key=lambda e: e["date"], reverse=True)
+    total = len(events)
+    return {
+        "periodDays": ACTIVITY_DAYS,
+        "from": date_from,
+        "to": date_to,
+        "total": total,
+        "count": min(total, ACTIVITY_MAX_EVENTS),
+        "truncated": total > ACTIVITY_MAX_EVENTS,
+        "events": events[:ACTIVITY_MAX_EVENTS],
+    }
+
+
+def do_public_activity(params):
+    now = time.time()
+    payload = _ACTIVITY_CACHE["payload"]
+    if payload is not None and now - _ACTIVITY_CACHE["at"] < ACTIVITY_TTL:
+        result = dict(payload)
+        result["cacheAgeSeconds"] = round(now - _ACTIVITY_CACHE["at"], 1)
+        return result
+    try:
+        result = _activity_compute()
+    except Exception as exc:
+        # Même repli honnête que public_sms_meta (voir do_public_sms_meta).
+        if payload is not None and (
+                now - _ACTIVITY_CACHE["at"] < ACTIVITY_FALLBACK_MAX_AGE):
+            stale = dict(payload)
+            stale["stale"] = True
+            stale["cacheAgeSeconds"] = round(now - _ACTIVITY_CACHE["at"], 1)
+            stale["staleReason"] = (
+                exc.code if isinstance(exc, VoipmsError)
+                else type(exc).__name__)
+            return stale
+        raise
+    _ACTIVITY_CACHE.update(at=now, payload=result)
+    return result
+
+
 def do_voicemails(params):
     resp = api_call("getVoicemails")
     boxes = _rows(resp.get("voicemails", []) if isinstance(resp, dict) else [])
@@ -1495,14 +1614,17 @@ ACTIONS = {
 
 # Voie de lecture PUBLIQUE (sans mot de passe admin) : le journal
 # d'appels filtré, que le snapshot public expose déjà pour le jour
-# courant, et les métadonnées SMS (compteurs seulement, aucun contenu
-# ni correspondant — voir do_public_sms_meta). La page est publique
+# courant, les métadonnées SMS (compteurs seulement, aucun contenu
+# ni correspondant — voir do_public_sms_meta) et le fil d'activité
+# unifié 7 jours (appels + métadonnées SMS — voir do_public_activity).
+# La page est publique
 # avec l'autorisation explicite du propriétaire, qui sait que
 # numéros, solde et logs y sont visibles.
 # Aucune action d'administration ne passe par cette voie.
 PUBLIC_ACTIONS = {
     "public_calls": do_calls,
     "public_sms_meta": do_public_sms_meta,
+    "public_activity": do_public_activity,
 }
 
 
