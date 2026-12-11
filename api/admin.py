@@ -1222,6 +1222,14 @@ class handler(BaseHTTPRequestHandler):
             # copie 30 s et la revalider en arrière-plan, ce qui absorbe
             # les cold starts. Tout le reste (POST, admin, erreurs)
             # reste no-store.
+            # Comportement plateforme vérifié le 2026-12-11 (réserve
+            # A3, close) : Vercel consomme s-maxage et
+            # stale-while-revalidate à l'interne et réécrit l'en-tête
+            # vu par le client en « Cache-Control: public » tout court.
+            # Ce « public » seul n'est PAS un échec du cache : la
+            # preuve est dans X-Vercel-Cache (HIT/STALE observés sur
+            # plusieurs PoP) et Age qui croît entre appels. Ne pas
+            # « corriger » l'en-tête en se fiant à sa valeur affichée.
             self.send_header(
                 "Cache-Control",
                 "public, s-maxage=30, stale-while-revalidate=120",

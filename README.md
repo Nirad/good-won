@@ -150,6 +150,20 @@ VoIP.ms API ──(autorun.py, aux 2 min)──> data.json ──(server.py)─�
 Pas un flux en direct : ça avance photo par photo, comme la version hébergée.
 Le mot de passe API ne quitte jamais ta machine.
 
+## Cache edge de `/api/snapshot` (A3 — vérifié le 2026-12-11)
+
+La fonction pose `Cache-Control: public, s-maxage=30,
+stale-while-revalidate=120` sur le snapshot public (et `vercel.json`
+déclare le même en-tête pour la route réécrite). **Vercel consomme
+`s-maxage` et `stale-while-revalidate` à l'interne et réécrit
+l'en-tête visible par le client en `Cache-Control: public` tout
+court** : juger le cache sur l'en-tête affiché mène à un faux
+diagnostic d'échec. La preuve que l'edge absorbe bien les snapshots :
+`X-Vercel-Cache: HIT`/`STALE` et `Age` croissant observés en prod sur
+plusieurs PoP (iad1, sfo1, cle1), avec revalidation en arrière-plan.
+C'est le comportement normal de la plateforme, pas un levier manquant
+côté code.
+
 ## Persistance serveur — historique et Admin « Tableau »
 
 Deux pouvoirs ajoutés le 2026-12-11 :
