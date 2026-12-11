@@ -277,6 +277,28 @@ function voipmsSection(){
   }
   return h+"</section>";
 }
+/* --- Phase 3 (C + S2) : alertes locales généralisées, en langage clair.
+   Une seule évaluation partagée : alertEvalAll() = alertList() (les 3
+   seuils historiques, définis dans index.html) + alertExtras() (échecs
+   d'appels du jour, projection du solde, chutes de ligne « flapping »).
+   La section Alertes et le résumé du hub lisent cette même liste —
+   aucune logique dupliquée. Nouveaux seuils gardés dans state.thresholds
+   (même stockage local que les historiques : goodone.thresholds). --- */
+const ALERTX_DEF={fails:3,projDays:7,flap:3};
+function alertThreshX(){const t=state.thresholds||{};const num=(v,d)=>{const n=Number(v);return isFinite(n)&&n>=0?n:d};return{fails:num(t.fails,ALERTX_DEF.fails),projDays:num(t.projDays,ALERTX_DEF.projDays),flap:num(t.flap,ALERTX_DEF.flap)}}
+function projToFloor(){const d=state.data;if(!d||typeof costTrends!=="function")return null;const ct=costTrends();if(!ct||!(Number(ct.rate)>0))return null;const bal=Number(d.balance),floor=Number((state.thresholds||{}).balance);if(!isFinite(bal)||!isFinite(floor))return null;return{days:bal<=floor?0:(bal-floor)/Number(ct.rate),rate:Number(ct.rate),floor:floor}}
+function regDropsToday(){const d=state.data;if(!d)return 0;const dk=typeof dayKeyOf==="function"?dayKeyOf:(p=>String((p&&p.measuredAt)||"").slice(0,10));const today=dk(d);if(!today)return 0;const ps=measuredPhotos(photos());let n=0;for(let i=1;i<ps.length;i++){if(ps[i-1].registered&&!ps[i].registered&&dk(ps[i])===today)n++}return n}
+function alertExtras(){const d=state.data;if(!d)return[];const t=alertThreshX(),c=d.cdr||{},out=[];
+const failed=Number(c.failed)||0;
+out.push({key:"fails",ok:failed<t.fails,text:failed>=t.fails?(failed===1?"1 appel a échoué":failed+" appels ont échoué")+" aujourd'hui (seuil : "+t.fails+") — vérifie les numéros composés ou réessaie plus tard.":"Échecs d'appels aujourd'hui : "+failed+" (seuil : "+t.fails+")."});
+const pj=projToFloor();
+if(!pj)out.push({key:"proj",ok:true,text:"Projection du solde : aucune dépense mesurée — pas d'épuisement en vue."});
+else{const dj=pj.days<1?"moins d'1 jour":nf.format(Math.round(pj.days))+" jours";out.push({key:"proj",ok:pj.days>=t.projDays,text:pj.days<t.projDays?"Au rythme actuel ("+money4(pj.rate)+" par jour), le solde passera sous "+money(pj.floor)+" dans environ "+dj+" — ton seuil d'alerte est de "+t.projDays+" jours. Pense à recharger.":"Projection du solde : le seuil de "+money(pj.floor)+" serait atteint dans environ "+dj+" (alerte sous "+t.projDays+" jours)."})}
+const drops=regDropsToday();
+out.push({key:"flap",ok:drops<t.flap,text:drops>=t.flap?drops+" chutes de ligne aujourd'hui (seuil : "+t.flap+") — pense à vérifier la batterie ou la veille d'Acrobits.":"Chutes de ligne aujourd'hui : "+drops+" (seuil : "+t.flap+")."});
+return out}
+function alertEvalAll(){return alertList().concat(alertExtras())}
+function alertSummary(){const act=alertEvalAll().filter(a=>!a.ok);return{count:act.length,text:act.length?act.length+" alerte"+(act.length>1?"s":"")+" active"+(act.length>1?"s":"")+" — "+act[0].text:"Aucune alerte — tout va bien."}}
 function viewAdminImpl(){const d=state.data;
 const head="<h1>Administration</h1><p class=\"sub\">Compte VoIP.ms (serveur) + tableau (admin locale de ce navigateur), au même endroit.</p>";let h="";
 if(state.pinHash&&!state.pinUnlocked){
@@ -294,7 +316,9 @@ const costPerMin=c.minutes?c.cost/c.minutes:0;
 const smsCount=(d.dids||[]).filter(x=>x.smsEnabled).length;
 const sections={};ADMIN_SECTIONS.forEach(([id])=>sections[id]="");let sec="voipms";const flush=next=>{sections[sec]=h;h="";sec=next};
 h+=voipmsSection();flush("vue-ensemble");
+const aSum=alertSummary();
 h+=''+SEC+'Vue d\'ensemble admin</h2><p '+M13+';line-height:1.55;margin:0 0 .7rem">'+esc(accountHealthLine())+'</p>'
++'<p '+M13+';line-height:1.5;margin:-.3rem 0 .8rem"><a href="#/admin/alertes">'+(aSum.count?"⚠ ":"✓ ")+esc("Alertes : "+aSum.text)+"</a></p>"
 +'<div class="frow" style="flex-wrap:wrap;gap:.5rem;margin:0 0 .9rem" aria-label="Actions rapides">'
 +[["voipms","SMS"],["voipms","Transactions"],["whitelist","Liste blanche"],["audit","Journal"]].map(([id,label])=>'<a class="adminchip" href="#/admin/'+id+'">'+label+"</a>").join("")
 +"</div>"
@@ -309,7 +333,7 @@ h+=''+SEC+'Vue d\'ensemble admin</h2><p '+M13+';line-height:1.55;margin:0 0 .7re
 +ST("Disponibilité",measuredPhotos(all).length?pct(stats(all).disp):"—",measuredPhotos(all).length+" photo(s) mesurée(s)"+(archiveCount(all)?" · "+archiveCount(all)+" horodatages d'archive exclus":""))
 +"</div></section>";
 h+=''+SEC+'Sections</h2>'
-+[["voipms","Compte VoIP.ms","Routage · SMS · POP · sous-comptes · CDR live","cloud"],["whitelist","Liste blanche IP (API VoIP.ms)","IP de sortie Vercel, état d'autorisation, marche à suivre portail","check"],["analyse","Analyse des appels","Top destinations, statuts, heures, recherche","dashboard"],["alertes","Alertes locales","Seuils solde / âge / taux répondu","heart"],["notes","Notes par numéro","Notes locales, visibles dans le détail","hash"],["confidentialite","Confidentialité — masquage","Numéros, solde, coûts, compte SIP","check"],["securite","Verrou NIP local","Haché SHA-256, session seulement","gear"],["exports","Exports","Appels CSV · données JSON · historique CSV","download"],["comparaison","Comparaison + photos locales","Comparer deux photos, supprimer les copies locales","history"],["audit","Journal d\\'audit local","Actions admin de ce navigateur","clock"],["diagnostics","Diagnostics","Fraîcheur, pipeline, payload, stockage","sliders"],["import","Import","Aperçu local d\\'un data.json exporté","download"],["reglages","Données / suppression","Rafraîchissement, lien public, suppression locale","gear"]].map(([id,label,sub,ic])=>'<a class="hublink" href="#/admin/'+id+'"><span class="admin-ic">'+icon(ic)+'</span><span class="txt">'+label+'<small>'+sub+'</small></span><span class="chev">'+icon("chev")+'</span></a>').join("")+"</section>";
++[["voipms","Compte VoIP.ms","Routage · SMS · POP · sous-comptes · CDR live","cloud"],["whitelist","Liste blanche IP (API VoIP.ms)","IP de sortie Vercel, état d'autorisation, marche à suivre portail","check"],["analyse","Analyse des appels","Top destinations, statuts, heures, recherche","dashboard"],["alertes","Alertes locales","Seuils solde / âge / taux / échecs / projection / chutes","heart"],["notes","Notes par numéro","Notes locales, visibles dans le détail","hash"],["confidentialite","Confidentialité — masquage","Numéros, solde, coûts, compte SIP","check"],["securite","Verrou NIP local","Haché SHA-256, session seulement","gear"],["exports","Exports","Appels CSV · données JSON · historique CSV","download"],["comparaison","Comparaison + photos locales","Comparer deux photos, supprimer les copies locales","history"],["audit","Journal d\\'audit local","Actions admin de ce navigateur","clock"],["diagnostics","Diagnostics","Fraîcheur, pipeline, payload, stockage","sliders"],["import","Import","Aperçu local d\\'un data.json exporté","download"],["reglages","Données / suppression","Rafraîchissement, lien public, suppression locale","gear"]].map(([id,label,sub,ic])=>'<a class="hublink" href="#/admin/'+id+'"><span class="admin-ic">'+icon(ic)+'</span><span class="txt">'+label+'<small>'+sub+'</small></span><span class="chev">'+icon("chev")+'</span></a>').join("")+"</section>";
 flush("whitelist");
 h+=''+SEC+'Liste blanche IP — API VoIP.ms</h2>'
 +'<p class="muted" style="font-size:13.5px;line-height:1.55;margin:0">L\'API VoIP.ms ne peut ni lire ni modifier sa liste d\'IP autorisées — elle se gère dans le portail seulement. Ici, on vérifie l\'IP de sortie de la fonction Vercel (via getIP, seule méthode qui contourne la liste) et si elle est autorisée (un appel normal, getBalance, doit passer). Mot de passe admin requis.</p>'
@@ -334,12 +358,15 @@ h+='<h2 style="font-size:15px;margin-top:1.1rem">Couverture en place</h2>'
 h+='<p '+M13+';line-height:1.55;margin:.8rem 0 0">Pour autoriser une IP : portail VoIP.ms → <b>Main Menu → SOAP &amp; REST/JSON API → Enable IP Addresses</b>, colle l\'IP vérifiée ci-dessus, puis sauvegarde. Attention : l\'IP de sortie de Vercel tourne dans de grandes plages AWS — une IP seule peut cesser de fonctionner; la liste en place couvre ces plages en format wildcard/CSV.</p>';
 h+="</section>";
 flush("alertes");
-const alerts=alertList(),t=state.thresholds;
+const alerts=alertEvalAll(),t=state.thresholds,tx=alertThreshX();
 h+=''+SEC+'Alertes locales</h2><p '+M13+';line-height:1.5;margin:0">Seuils gardés dans ce navigateur, évalués sur les données affichées. Aucune notification n\'est envoyée.</p>'
 +alerts.map(a=>'<div class="'+(a.ok?"alertok":"alertbad")+'">'+(a.ok?"✓ ":"⚠ ")+esc(a.text)+"</div>").join("")
 +''+FR+'<div>'+LF+'th-balance">Solde bas ($)</label><input '+FD+'th-balance" type="number" min="0" step="0.5" value="'+esc(t.balance)+'"></div>'
 +'<div>'+LF+'th-age">Âge données max (min)</label><input '+FD+'th-age" type="number" min="1" step="1" value="'+esc(t.age)+'"></div></div>'
 +''+LF+'th-rate">Taux répondu min (%)</label><input '+FD+'th-rate" type="number" min="0" max="100" step="1" value="'+esc(t.rate)+'">'
++''+LF+'th-fails">Échecs d\'appels du jour (max)</label><input '+FD+'th-fails" type="number" min="1" step="1" value="'+esc(tx.fails)+'">'
++''+LF+'th-proj">Projection du solde (jours min avant le seuil bas)</label><input '+FD+'th-proj" type="number" min="1" step="1" value="'+esc(tx.projDays)+'">'
++''+LF+'th-flap">Chutes de ligne du jour (max)</label><input '+FD+'th-flap" type="number" min="1" step="1" value="'+esc(tx.flap)+'">'
 +''+BB+'thresholds-save">Enregistrer les seuils</button>'+ES+'';
 flush("analyse");
 const destMap={};calls.forEach(call=>{const key=String(call.destination||"—");if(!destMap[key])destMap[key]={key,count:0,minutes:0,cost:0};destMap[key].count++;destMap[key].minutes+=(Number(call.durationSeconds)||0)/60;destMap[key].cost+=Number(call.total)||0});
@@ -475,7 +502,7 @@ return head+adminSubnav()+(state.adminMsg?'<div class="adminmsg" aria-live="poli
 
 function scrollAdminChip(){try{const bar=document.querySelector(".adminnav"),chip=bar&&bar.querySelector(".adminchip.active");if(bar&&chip)bar.scrollLeft=Math.max(0,chip.offsetLeft-(bar.clientWidth-chip.offsetWidth)/2)}catch(e){}}
 
-function clearAdminSettings(clearPin){[LS_MASK,LS_REFRESH,LS_THRESH].forEach(lsDel);state.mask=false;state.refreshSec=30;state.thresholds={balance:5,age:5,rate:20};if(clearPin){lsDel(LS_PIN);state.pinHash="";state.pinUnlocked=false}startRefreshTimer()}
+function clearAdminSettings(clearPin){[LS_MASK,LS_REFRESH,LS_THRESH].forEach(lsDel);state.mask=false;state.refreshSec=30;state.thresholds={balance:5,age:5,rate:20,fails:3,projDays:7,flap:3};if(clearPin){lsDel(LS_PIN);state.pinHash="";state.pinUnlocked=false}startRefreshTimer()}
 async function handlePin(act){
 if(act==="pin-unlock"){const pin=fieldVal("pin-unlock").trim();if(await hashPin(pin)===state.pinHash){state.pinUnlocked=true;if(!lsGet(LS_MODE))state.mode="complet";state.pinMsg="";audit("Déverrouillage admin","")}else{state.pinMsg="NIP incorrect."}render();return}
 if(act==="pin-forgot"){if(typeof confirm!=="undefined"&&!confirm("Effacer le NIP et les réglages admin de ce navigateur ?"))return;clearAdminSettings(true);state.pinMsg="";state.adminMsg="NIP et réglages admin effacés de ce navigateur.";audit("Réinitialisation (NIP oublié)","");render();return}
@@ -502,9 +529,9 @@ else if(act==="export-json")exportData("json");
 else if(act==="export-history")exportData("history");
 else if(act==="test")testData();
 else if(act==="copy")copyLink();
-else if(act==="thresholds-save"){const b=Number(fieldVal("th-balance")),a=Number(fieldVal("th-age")),r=Number(fieldVal("th-rate"));
-if(!isFinite(b)||b<0||!isFinite(a)||a<1||!isFinite(r)||r<0||r>100){state.adminMsg="Seuils invalides : vérifie les valeurs.";render();return}
-state.thresholds={balance:b,age:a,rate:r};lsSet(LS_THRESH,JSON.stringify(state.thresholds));state.adminMsg="Seuils d'alerte enregistrés.";audit("Seuils d'alerte modifiés","solde "+b+" $, âge "+a+" min, taux "+r+" %");render()}
+else if(act==="thresholds-save"){const b=Number(fieldVal("th-balance")),a=Number(fieldVal("th-age")),r=Number(fieldVal("th-rate")),f=Number(fieldVal("th-fails")),p=Number(fieldVal("th-proj")),fl=Number(fieldVal("th-flap"));
+if(!isFinite(b)||b<0||!isFinite(a)||a<1||!isFinite(r)||r<0||r>100||!isFinite(f)||f<1||!isFinite(p)||p<1||!isFinite(fl)||fl<1){state.adminMsg="Seuils invalides : vérifie les valeurs.";render();return}
+state.thresholds={balance:b,age:a,rate:r,fails:f,projDays:p,flap:fl};lsSet(LS_THRESH,JSON.stringify(state.thresholds));state.adminMsg="Seuils d'alerte enregistrés.";audit("Seuils d'alerte modifiés","solde "+b+" $, âge "+a+" min, taux "+r+" %, échecs "+f+", projection "+p+" j, chutes "+fl);render()}
 else if(act==="note-save"){const idx=Number(adm.dataset.noteIndex);const num=((state.data&&state.data.dids)||[])[idx]&&state.data.dids[idx].number;if(!num)return;const txt=fieldVal("note-"+idx);if(txt.trim())state.notes[num]=txt;else delete state.notes[num];lsSet(LS_NOTES,JSON.stringify(state.notes));state.adminMsg="Note enregistrée pour •••-"+String(num).slice(-4)+".";audit("Note enregistrée","numéro •••-"+String(num).slice(-4));render()}
 else if(act==="audit-export"){const rows=[["at","action","detail"]].concat(state.audit.map(x=>[x.at,x.action,x.detail]));downloadFile("journal-audit.csv",rows.map(r=>r.map(csvCell).join(",")).join("\n"),"text/csv;charset=utf-8");state.adminMsg="Journal d'audit téléchargé ("+state.audit.length+" entrées).";audit("Export","journal d'audit CSV");render()}
 else if(act==="photo-delete"){const at=adm.dataset.photoAt;state.localPhotos=(state.localPhotos||[]).filter(x=>x.measuredAt!==at);lsSet(LS_PHOTOS,JSON.stringify(state.localPhotos));state.adminMsg="Photo locale supprimée.";audit("Photo locale supprimée",at);render()}
