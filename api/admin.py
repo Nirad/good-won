@@ -13,7 +13,7 @@ import re
 import time
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler
 
 API_URL = "https://voip.ms/api/v1/rest.php"
@@ -575,6 +575,188 @@ def do_tableau_set(params):
     return {"stored": True, "updatedAt": doc["updatedAt"]}
 
 
+# --- Extension 2026-12-11 : SMS, messagerie vocale, enregistrements,
+# transactions, configuration (lecture). Noms de méthodes vérifiés en
+# direct (lecture seule) le 2026-12-11 : getSMS (no_sms = vide),
+# getVoicemails, getVoicemailMessages (mailbox requis, no_messages =
+# vide), getCallRecordings (account + date_from + date_to requis),
+# getTransactionHistory, getPhonebook (no_phonebook), getIVRs (no_ivr),
+# getRingGroups (no_ringgroup), getQueues (no_queue — getCallQueues
+# n'existe pas : invalid_method), getTimeConditions (no_timecondition).
+# Écritures vocales codées mais JAMAIS exercées ici :
+# markListenedVoicemailMessage (doc officielle) et delMessages (seule
+# suppression offerte par l'API : toute la boîte, pas par message).
+MAILBOX_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
+FOLDER_RE = re.compile(r"^[A-Za-z]{1,32}$")
+
+
+def date_range(days, default=90, maximum=365):
+    try:
+        days = int(days)
+    except (TypeError, ValueError):
+        days = default
+    days = max(1, min(days, maximum))
+    now = toronto_now()
+    return (now - timedelta(days=days)).strftime("%Y-%m-%d"), now.strftime("%Y-%m-%d")
+
+
+def call_list(method, list_key, empty_codes=(), **params):
+    """api_call où certains statuts 'no_*' sont des états vides normaux."""
+    try:
+        resp = api_call(method, **params)
+    except VoipmsError as exc:
+        if exc.code in empty_codes:
+            return {"status": "success", list_key: []}
+        raise
+    if isinstance(resp, dict):
+        rows = resp.get(list_key)
+        if isinstance(rows, dict):
+            resp = dict(resp)
+            resp[list_key] = list(rows.values())
+    return resp
+
+
+def do_sms_history(params):
+    date_from, date_to = date_range(params.get("days"), default=90)
+    did = str(params.get("did", "")).strip()
+    if did:
+        if not DID_RE.match(did):
+            raise BadParams("did doit contenir exactement 10 chiffres")
+        dids = [did]
+    else:
+        info = api_call("getDIDsInfo")
+        dids = [
+            str(r.get("did", ""))
+            for r in _rows(info.get("dids", []) if isinstance(info, dict) else [])
+            if DID_RE.match(str(r.get("did", "")))
+        ][:10]
+    merged = []
+    for one in dids:
+        resp = call_list("getSMS", "sms", ("no_sms",), did=one,
+                         **{"from": date_from, "to": date_to})
+        merged.extend(_rows(resp.get("sms", [])))
+    merged.sort(key=lambda r: str(r.get("date", "")), reverse=True)
+    return {"sms": merged[:200], "count": len(merged),
+            "from": date_from, "to": date_to}
+
+
+def do_voicemails(params):
+    resp = api_call("getVoicemails")
+    boxes = _rows(resp.get("voicemails", []) if isinstance(resp, dict) else [])
+    # sanitize() retire déjà le champ "password" de chaque boîte.
+    return {"voicemails": boxes, "count": len(boxes)}
+
+
+def need_mailbox(params):
+    mailbox = str(params.get("mailbox", "")).strip()
+    if not MAILBOX_RE.match(mailbox):
+        raise BadParams("mailbox invalide")
+    return mailbox
+
+
+def need_folder(params):
+    folder = str(params.get("folder", "INBOX")).strip() or "INBOX"
+    if not FOLDER_RE.match(folder):
+        raise BadParams("folder invalide")
+    return folder
+
+
+def do_voicemail_messages(params):
+    mailbox = need_mailbox(params)
+    folder = need_folder(params)
+    resp = call_list("getVoicemailMessages", "messages", ("no_messages",),
+                     mailbox=mailbox, folder=folder)
+    rows = _rows(resp.get("messages", []))
+    return {"messages": rows, "count": len(rows),
+            "mailbox": mailbox, "folder": folder}
+
+
+def do_voicemail_mark(params):
+    # Écriture codée, protégée par le mot de passe admin; non exercée
+    # pendant le développement (aucun test réel sur le compte).
+    mailbox = need_mailbox(params)
+    folder = need_folder(params)
+    num = str(params.get("message_num", "")).strip()
+    if not num.isdigit() or not (1 <= int(num) <= 999999):
+        raise BadParams("message_num invalide")
+    listened = as_bool(params.get("listened"), "listened")
+    return api_call("markListenedVoicemailMessage", mailbox=mailbox,
+                    folder=folder, message_num=int(num),
+                    listened="yes" if listened else "no")
+
+
+def do_voicemail_delete_all(params):
+    # delMessages efface TOUS les messages de la boîte (l'API n'offre
+    # pas de suppression par message). Garde-fou : le paramètre confirm
+    # doit répéter exactement le numéro de boîte. Codé, non exercé.
+    mailbox = need_mailbox(params)
+    if str(params.get("confirm", "")).strip() != mailbox:
+        raise BadParams(
+            "confirm doit répéter exactement le numéro de boîte : "
+            "delMessages efface TOUS ses messages")
+    return api_call("delMessages", mailbox=mailbox)
+
+
+def do_recordings(params):
+    sip = env("VOIPMS_SIP_ACCOUNT")
+    if not sip:
+        return {"ok": False, "error": "VOIPMS_SIP_ACCOUNT manquant",
+                "recordings": []}
+    date_from, date_to = date_range(params.get("days"), default=30)
+    resp = api_call("getCallRecordings", account=sip,
+                    date_from=date_from, date_to=date_to)
+    rows = _rows(resp.get("recordings", []) if isinstance(resp, dict) else [])
+    return {"recordings": rows[:100], "count": len(rows),
+            "total": resp.get("recordsTotal") if isinstance(resp, dict) else None,
+            "from": date_from, "to": date_to}
+
+
+def do_transactions(params):
+    date_from, date_to = date_range(params.get("days"), default=90)
+    resp = call_list("getTransactionHistory", "transactions", (),
+                     date_from=date_from, date_to=date_to)
+    rows = _rows(resp.get("transactions", []))
+    rows.sort(key=lambda r: str(r.get("date", "")), reverse=True)
+    return {"transactions": rows[:200], "count": len(rows),
+            "from": date_from, "to": date_to}
+
+
+DIRECTORY_PARTS = (
+    ("phonebook", "getPhonebook", "phonebook", ("no_phonebook",)),
+    ("ivrs", "getIVRs", "ivrs", ("no_ivr",)),
+    ("ring_groups", "getRingGroups", "ringgroups", ("no_ringgroup",)),
+    ("queues", "getQueues", "queues", ("no_queue",)),
+    ("time_conditions", "getTimeConditions", "timeconditions",
+     ("no_timecondition",)),
+)
+
+
+def do_directory(params):
+    # Lecture seule : chaque partie est tolérante (état vide normal ou
+    # erreur rapportée par partie, jamais un 500 global).
+    result = {}
+    for name, method, list_key, empty_codes in DIRECTORY_PARTS:
+        part = call_tolerant(method)
+        if not part["ok"] and part.get("error") in empty_codes:
+            part = {"ok": True, "empty": True,
+                    "result": {"status": "success", list_key: []}}
+        if part["ok"]:
+            rows = _rows((part["result"] or {}).get(list_key, []))
+            # getPhonebook peut retourner sa liste sous une autre clé :
+            # repli sur la première liste trouvée dans la réponse.
+            if not rows and isinstance(part["result"], dict):
+                for value in part["result"].values():
+                    if isinstance(value, (list, dict)):
+                        rows = _rows(value)
+                        if rows:
+                            break
+            part = dict(part)
+            part["rows"] = rows
+            part["count"] = len(rows)
+        result[name] = part
+    return result
+
+
 ACTIONS = {
     "ip": do_ip,
     "status": do_status,
@@ -585,6 +767,14 @@ ACTIONS = {
     "send_sms": do_send_sms,
     "tableau_get": do_tableau_get,
     "tableau_set": do_tableau_set,
+    "sms_history": do_sms_history,
+    "voicemails": do_voicemails,
+    "voicemail_messages": do_voicemail_messages,
+    "voicemail_mark": do_voicemail_mark,
+    "voicemail_delete_all": do_voicemail_delete_all,
+    "recordings": do_recordings,
+    "transactions": do_transactions,
+    "directory": do_directory,
 }
 
 

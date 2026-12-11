@@ -285,7 +285,7 @@ let state={data:null,view:"apercu",period:"tout",chart:"solde",selected:null,loa
 thresholds:Object.assign({balance:5,age:10,rate:20},lsJSON(LS_THRESH,{})),notes:lsJSON(LS_NOTES,{}),audit:lsJSON(LS_AUDIT,[]),
 adminFilter:{q:"",status:"tout",direction:"tout"},callFilter:{q:"",status:"tout",direction:"tout"},selectedCall:null,compareA:0,compareB:null,imported:false,liveBackup:null,importMsg:"",importFileName:"",
 pinHash:lsGet(LS_PIN)||"",localPhotos:lsJSON(LS_PHOTOS,[]),pinUnlocked:false,pinMsg:"",storageEst:null,storageAsked:false,adminSection:"vue-ensemble",
-voipms:{status:null,cdr:null,msg:"",error:"",missing:[],busy:false,egressIp:""}};
+voipms:{status:null,cdr:null,msg:"",error:"",missing:[],busy:false,egressIp:"",smsHist:null,voicemails:null,vmMessages:null,recordings:null,transactions:null,directory:null}};
 function audit(action,detail){state.audit.unshift({at:new Date().toISOString(),action:action,detail:detail||""});state.audit=state.audit.slice(0,100);lsSet(LS_AUDIT,JSON.stringify(state.audit))}
 function recordPhoto(d){if(!d||!parseDate(d.measuredAt))return;const c=d.cdr||{};const rec={measuredAt:d.measuredAt,balance:Number(d.balance)||0,calls:c.total||0,answered:c.answered||0,registered:!!(d.account||{}).registered,minutes:c.minutes,cost:c.cost};const list=Array.isArray(state.localPhotos)?state.localPhotos:[];const i=list.findIndex(x=>x.measuredAt===rec.measuredAt);if(i>=0)list[i]=rec;else list.push(rec);list.sort((x,y)=>parseDate(x.measuredAt)-parseDate(y.measuredAt));state.localPhotos=list.slice(-200);lsSet(LS_PHOTOS,JSON.stringify(state.localPhotos))}
 /* Speed: last good snapshot cached local */
@@ -641,6 +641,56 @@ function voipmsSection(){
     +'<label class="flabel" for="voipms-sms-dst">À (10 chiffres)</label><input class="field" id="voipms-sms-dst" inputmode="tel" autocomplete="off" placeholder="5145551234">'
     +'<label class="flabel" for="voipms-sms-msg">Message (320 max)</label><textarea class="field" id="voipms-sms-msg" maxlength="320" rows="3"></textarea>'
     +'<button class="btn" data-admin="voipms-send"'+(v.busy?" disabled":"")+'>Envoyer le SMS</button>';
+    h+='</section><section class="card admin-section"><h2>Historique SMS (90 jours)</h2>'
+    +'<label class="flabel" for="voipms-sms-hist-did">Numéro</label><select class="field" id="voipms-sms-hist-did"><option value="">Tous les numéros</option>'
+    +dids.map(x=>'<option value="'+esc(x.did||"")+'">'+esc(maskNum(x.did||""))+'</option>').join("")+'</select>'
+    +'<button class="btn" data-admin="voipms-sms-history"'+(v.busy?" disabled":"")+'>Charger l\'historique SMS</button>';
+    if(v.smsHist){
+      const srows=Array.isArray(v.smsHist.sms)?v.smsHist.sms:[];
+      h+='<p class="muted" style="font-size:13px">'+srows.length+' messages ('+esc(v.smsHist.from||"")+' → '+esc(v.smsHist.to||"")+').</p>'
+      +srows.slice(0,40).map(s=>'<div class="call"><span class="avatar out">'+icon("phone")+'</span><span><span class="num">'+esc(maskNum(s.contact||""))+'</span><span class="meta" style="display:block">'+esc(s.date||"")+' · sur '+esc(maskNum(s.did||""))+'</span><span style="display:block;font-size:13.5px">'+esc(s.message||"")+'</span></span></div>').join("");
+    }
+    h+='</section><section class="card admin-section"><h2>Messagerie vocale</h2>'
+    +'<button class="btn" data-admin="voipms-voicemails"'+(v.busy?" disabled":"")+'>Charger les boîtes vocales</button>';
+    if(v.voicemails){
+      const boxes=Array.isArray(v.voicemails.voicemails)?v.voicemails.voicemails:[];
+      if(!boxes.length)h+='<p class="muted" style="font-size:13px">Aucune boîte vocale.</p>';
+      boxes.forEach(b=>{
+        const mb=String(b.mailbox||"");
+        h+='<div class="inner" style="padding:.85rem;margin:.6rem 0"><div class="spread"><b class="mono">'+esc(maskNum(mb))+'</b><span class="muted" style="font-size:13px">'+esc(b.name||"")+'</span></div>'
+        +'<p class="muted" style="font-size:13px;margin:.4rem 0">'+esc(b.new||"0")+' nouveaux · '+esc(b.urgent||"0")+' urgents</p>'
+        +'<button class="btn secondary" data-admin="voipms-vm-messages" data-mailbox="'+esc(mb)+'"'+(v.busy?" disabled":"")+'>Voir les messages</button>'
+        +'<button class="btn danger" data-admin="voipms-vm-delete-all" data-mailbox="'+esc(mb)+'">Tout effacer (boîte)</button></div>';
+      });
+    }
+    if(v.vmMessages){
+      const msgs=Array.isArray(v.vmMessages.messages)?v.vmMessages.messages:[];
+      h+='<h3>Messages — boîte '+esc(maskNum(v.vmMessages.mailbox||""))+'</h3>'
+      +(msgs.length?msgs.map(m=>{const listened=String(m.listened)==="1"||m.listened===true||m.listened==="yes";
+        return '<div class="call"><span class="avatar out">'+icon("phone")+'</span><span><span class="num">'+esc(maskNum(m.callerid||""))+'</span><span class="meta" style="display:block">'+esc(m.date||"")+' · '+esc(m.duration||"")+' · '+(listened?"écouté":"nouveau")+'</span></span><span class="right"><button class="btn secondary" style="width:auto;margin:0;padding:.4rem .7rem" data-admin="voipms-vm-mark" data-mailbox="'+esc(v.vmMessages.mailbox||"")+'" data-folder="'+esc(m.folder||v.vmMessages.folder||"INBOX")+'" data-num="'+esc(m.message_num||"")+'" data-listened="'+(listened?"0":"1")+'">'+(listened?"Marquer non écouté":"Marquer écouté")+'</button></span></div>'}).join(""):'<p class="muted" style="font-size:13px">Aucun message dans cette boîte.</p>');
+    }
+    h+='</section><section class="card admin-section"><h2>Enregistrements d\'appels (30 jours)</h2>'
+    +'<button class="btn" data-admin="voipms-recordings"'+(v.busy?" disabled":"")+'>Charger les enregistrements</button>';
+    if(v.recordings){
+      const rrows=Array.isArray(v.recordings.recordings)?v.recordings.recordings:[];
+      h+='<p class="muted" style="font-size:13px">'+rrows.length+' enregistrements ('+esc(v.recordings.from||"")+' → '+esc(v.recordings.to||"")+').</p>'
+      +rrows.slice(0,30).map(r=>'<div class="kv"><span class="k">'+esc(r.date||r.datetime||"")+'</span><span class="v">'+esc(maskNum(r.callerid||r.source||""))+' → '+esc(maskNum(r.destination||""))+' · '+esc(r.duration||"")+'</span></div>').join("");
+    }
+    h+='</section><section class="card admin-section"><h2>Transactions (90 jours)</h2>'
+    +'<button class="btn" data-admin="voipms-transactions"'+(v.busy?" disabled":"")+'>Charger les transactions</button>';
+    if(v.transactions){
+      const trows=Array.isArray(v.transactions.transactions)?v.transactions.transactions:[];
+      h+='<p class="muted" style="font-size:13px">'+trows.length+' transactions.</p>'
+      +trows.slice(0,40).map(t=>'<div class="kv"><span class="k">'+esc(t.date||"")+'</span><span class="v">'+esc(t.description||t.type||"")+' · <b class="mono">'+esc(t.ammount||t.amount||"")+' $</b></span></div>').join("");
+    }
+    h+='</section><section class="card admin-section"><h2>Configuration (lecture seule)</h2>'
+    +'<p class="muted" style="font-size:13px;line-height:1.5;margin:0 0 .6rem">Répertoire, IVR, groupes d\'appel, files d\'attente et conditions de temps, tels que configurés chez VoIP.ms.</p>'
+    +'<button class="btn" data-admin="voipms-directory"'+(v.busy?" disabled":"")+'>Charger la configuration</button>';
+    if(v.directory){
+      const labels={phonebook:"Répertoire",ivrs:"IVR",ring_groups:"Groupes d'appel",queues:"Files d'attente",time_conditions:"Conditions de temps"};
+      h+=Object.keys(labels).map(k=>{const p=v.directory[k]||{};const rows=Array.isArray(p.rows)?p.rows:[];
+        return '<div class="kv"><span class="k">'+labels[k]+'</span><span class="v">'+(p.ok?(rows.length?rows.map(r=>esc(r.name||r.description||r.id||"—")).join(", "):"aucun"):"erreur : "+esc(p.error||""))+'</span></div>'}).join("");
+    }
   }
   return h+"</section>";
 }
@@ -887,7 +937,7 @@ else if(act==="photo-delete"){const at=adm.dataset.photoAt;state.localPhotos=(st
 else if(act==="photos-clear"){if(typeof confirm!=="undefined"&&!confirm("Supprimer toutes les photos locales de ce navigateur ?"))return;state.localPhotos=[];lsSet(LS_PHOTOS,"[]");state.adminMsg="Photos locales supprimées.";audit("Photos locales supprimées","");render()}
 else if(act==="audit-clear"){state.audit=[];lsSet(LS_AUDIT,"[]");state.adminMsg="Journal d'audit effacé.";render()}
 else if(act==="import-live"){state.imported=false;state.importMsg="";if(state.liveBackup){state.data=state.liveBackup;state.liveBackup=null;render()}audit("Retour à la dernière photo","");load(true)}
-else if(act==="voipms-disconnect"){ssDel("goodone.adminPassword");state.voipms={status:null,cdr:null,msg:"Mot de passe oublié pour cette session.",error:"",missing:[],busy:false,egressIp:""};audit("VoIP.ms admin","déconnexion session");render()}
+else if(act==="voipms-disconnect"){ssDel("goodone.adminPassword");state.voipms={status:null,cdr:null,msg:"Mot de passe oublié pour cette session.",error:"",missing:[],busy:false,egressIp:"",smsHist:null,voicemails:null,vmMessages:null,recordings:null,transactions:null,directory:null};audit("VoIP.ms admin","déconnexion session");render()}
 else if(act==="voipms-connect"){voipmsCall("status",{}).then(r=>{if(r){state.voipms.status=r;state.voipms.msg="Compte VoIP.ms chargé."}render()})}
 else if(act==="voipms-cdr"){voipmsCall("cdr",{}).then(r=>{if(r){state.voipms.cdr=r;state.voipms.msg="CDR du jour chargé."}render()})}
 else if(act==="voipms-sms-toggle"){const did=adm.dataset.did,enable=adm.dataset.enable==="1";
@@ -902,6 +952,18 @@ voipmsCall("set_pop",{did:did,pop:pop}).then(r=>{if(r){state.voipms.msg="POP app
 else if(act==="voipms-send"){const did=fieldVal("voipms-sms-from"),dst=fieldVal("voipms-sms-dst").trim(),message=fieldVal("voipms-sms-msg");
 if(typeof confirm!=="undefined"&&!confirm("Envoyer ce SMS de "+fmtNum(did)+" à "+fmtNum(dst)+" ?\n\n"+message))return;
 voipmsCall("send_sms",{did:did,dst:dst,message:message}).then(r=>{if(r){state.voipms.msg="SMS envoyé à "+fmtNum(dst)+".";audit("VoIP.ms SMS envoyé","vers •••-"+dst.slice(-4))}render()})}
+else if(act==="voipms-sms-history"){const did=fieldVal("voipms-sms-hist-did");voipmsCall("sms_history",did?{did:did}:{}).then(r=>{if(r){state.voipms.smsHist=r;state.voipms.msg="Historique SMS chargé."}render()})}
+else if(act==="voipms-voicemails"){voipmsCall("voicemails",{}).then(r=>{if(r){state.voipms.voicemails=r;state.voipms.msg="Boîtes vocales chargées."}render()})}
+else if(act==="voipms-vm-messages"){const mb=adm.dataset.mailbox;voipmsCall("voicemail_messages",{mailbox:mb}).then(r=>{if(r){state.voipms.vmMessages=r;state.voipms.msg="Messages vocaux chargés."}render()})}
+else if(act==="voipms-vm-mark"){const mb=adm.dataset.mailbox,folder=adm.dataset.folder,num=adm.dataset.num,listened=adm.dataset.listened==="1";
+if(typeof confirm!=="undefined"&&!confirm("Marquer ce message comme "+(listened?"écouté":"non écouté")+" ?"))return;
+voipmsCall("voicemail_mark",{mailbox:mb,folder:folder,message_num:Number(num),listened:listened}).then(r=>{if(r){state.voipms.msg="Message marqué.";return voipmsCall("voicemail_messages",{mailbox:mb})}return null}).then(r=>{if(r)state.voipms.vmMessages=r;render()})}
+else if(act==="voipms-vm-delete-all"){const mb=adm.dataset.mailbox;
+if(typeof confirm!=="undefined"&&!confirm("Effacer TOUS les messages de la boîte "+fmtNum(mb)+" ? C'est irréversible."))return;
+voipmsCall("voicemail_delete_all",{mailbox:mb,confirm:mb}).then(r=>{if(r){state.voipms.msg="Boîte vocale vidée.";state.voipms.vmMessages=null}render()})}
+else if(act==="voipms-recordings"){voipmsCall("recordings",{}).then(r=>{if(r){state.voipms.recordings=r;state.voipms.msg="Enregistrements chargés."}render()})}
+else if(act==="voipms-transactions"){voipmsCall("transactions",{}).then(r=>{if(r){state.voipms.transactions=r;state.voipms.msg="Transactions chargées."}render()})}
+else if(act==="voipms-directory"){voipmsCall("directory",{}).then(r=>{if(r){state.voipms.directory=r;state.voipms.msg="Configuration chargée."}render()})}
 else if(act.startsWith("pin-"))handlePin(act);
 else if(act==="reset"){clearAdminSettings();state.adminMsg="Réglages réinitialisés.";audit("Réinitialisation des réglages","");render()}
 else if(act==="wipe"){if(typeof confirm!=="undefined"&&!confirm("Supprimer notes, journal, photos, NIP et réglages de ce navigateur ?"))return;[LS_NOTES,LS_AUDIT,LS_PHOTOS].forEach(lsDel);state.notes={};state.audit=[];state.localPhotos=[];clearAdminSettings(true);state.pinUnlocked=false;state.adminMsg="Données locales supprimées.";render()}

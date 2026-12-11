@@ -471,3 +471,151 @@ class TestTableauStorage(PersistenceTestCase):
         code, _ = self.post("tableau_set", {"data": {"notes": []}})
         self.assertEqual(code, 400)
         self.assertEqual(self.blob_store, {})
+
+
+class TestSmsHistory(AdminTestCase):
+    SMS_ROW = {"id": "1", "date": "2026-12-10 19:10:59", "type": "0",
+               "did": DID, "contact": "8195550100", "message": "Yo",
+               "carrier_status": "Information not available"}
+
+    def test_single_did_and_no_sms_is_empty(self):
+        self.responses["getSMS"] = {"status": "no_sms"}
+        code, payload = self.post("sms_history", {"did": DID})
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["result"]["sms"], [])
+        self.assertEqual(payload["result"]["count"], 0)
+        sent = [q for m, q in self.calls if m == "getSMS"]
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0]["did"], DID)
+        self.assertIn("from", sent[0])
+        self.assertIn("to", sent[0])
+
+    def test_all_dids_merged_sorted(self):
+        self.responses["getDIDsInfo"] = {"status": "success", "dids": [
+            {"did": DID}, {"did": "4385550100"}]}
+        older = dict(self.SMS_ROW, id="2", date="2026-12-01 10:00:00")
+        self.responses["getSMS"] = lambda q: {
+            "status": "success",
+            "sms": [self.SMS_ROW] if q["did"] == DID else [older]}
+        code, payload = self.post("sms_history", {})
+        self.assertEqual(code, 200, payload)
+        rows = payload["result"]["sms"]
+        self.assertEqual([r["id"] for r in rows], ["1", "2"])
+        self.assertEqual(payload["result"]["count"], 2)
+
+    def test_bad_did_rejected(self):
+        code, payload = self.post("sms_history", {"did": "123"})
+        self.assertEqual(code, 400)
+        self.assertEqual(self.calls, [])
+
+    def test_requires_auth(self):
+        code, _ = self.post("sms_history", {"did": DID}, password="wrong")
+        self.assertEqual(code, 401)
+        self.assertEqual(self.calls, [])
+
+
+class TestVoicemail(AdminTestCase):
+    def test_boxes_password_stripped(self):
+        self.responses["getVoicemails"] = {"status": "success", "voicemails": [
+            {"mailbox": DID, "name": "one", "password": "1075", "new": "0"}]}
+        code, payload = self.post("voicemails")
+        self.assertEqual(code, 200, payload)
+        box = payload["result"]["voicemails"][0]
+        self.assertEqual(box["mailbox"], DID)
+        self.assertNotIn("password", box)
+        self.assertNotIn("1075", json.dumps(payload))
+
+    def test_messages_no_messages_is_empty(self):
+        self.responses["getVoicemailMessages"] = {"status": "no_messages"}
+        code, payload = self.post("voicemail_messages", {"mailbox": DID})
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["result"]["messages"], [])
+        sent = [q for m, q in self.calls if m == "getVoicemailMessages"]
+        self.assertEqual(sent[0]["mailbox"], DID)
+        self.assertEqual(sent[0]["folder"], "INBOX")
+
+    def test_messages_bad_mailbox_rejected(self):
+        code, _ = self.post("voicemail_messages", {"mailbox": "!!"})
+        self.assertEqual(code, 400)
+        self.assertEqual(self.calls, [])
+
+    def test_mark_builds_documented_call(self):
+        code, payload = self.post("voicemail_mark", {
+            "mailbox": DID, "folder": "INBOX", "message_num": 3,
+            "listened": True})
+        self.assertEqual(code, 200, payload)
+        sent = [q for m, q in self.calls
+                if m == "markListenedVoicemailMessage"]
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0]["listened"], "yes")
+        self.assertEqual(sent[0]["message_num"], "3")
+
+    def test_mark_bad_num_rejected(self):
+        code, _ = self.post("voicemail_mark", {
+            "mailbox": DID, "message_num": "abc", "listened": True})
+        self.assertEqual(code, 400)
+        self.assertNotIn("markListenedVoicemailMessage", self.methods_called())
+
+    def test_delete_all_requires_confirm_matching_mailbox(self):
+        code, payload = self.post("voicemail_delete_all", {"mailbox": DID})
+        self.assertEqual(code, 400)
+        self.assertNotIn("delMessages", self.methods_called())
+        code, payload = self.post("voicemail_delete_all",
+                                  {"mailbox": DID, "confirm": DID})
+        self.assertEqual(code, 200, payload)
+        self.assertIn("delMessages", self.methods_called())
+
+
+class TestRecordingsTransactions(AdminTestCase):
+    def test_recordings_uses_sip_account_and_dates(self):
+        self.responses["getCallRecordings"] = {
+            "status": "success", "recordings": [], "recordsTotal": 0}
+        code, payload = self.post("recordings")
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["result"]["recordings"], [])
+        sent = [q for m, q in self.calls if m == "getCallRecordings"]
+        self.assertEqual(sent[0]["account"], ENV["VOIPMS_SIP_ACCOUNT"])
+        self.assertIn("date_from", sent[0])
+        self.assertIn("date_to", sent[0])
+
+    def test_transactions_sorted_desc(self):
+        self.responses["getTransactionHistory"] = {
+            "status": "success", "transactions": [
+                {"date": "2026-11-01 00:00:00", "ammount": "-1.10"},
+                {"date": "2026-12-10 14:13:43", "ammount": "-1.10"}]}
+        code, payload = self.post("transactions", {"days": 90})
+        self.assertEqual(code, 200, payload)
+        dates = [r["date"] for r in payload["result"]["transactions"]]
+        self.assertEqual(dates, sorted(dates, reverse=True))
+        sent = [q for m, q in self.calls if m == "getTransactionHistory"]
+        from datetime import timedelta
+        now = admin.toronto_now()
+        self.assertEqual(sent[0]["date_to"], now.strftime("%Y-%m-%d"))
+        self.assertEqual(sent[0]["date_from"],
+                         (now - timedelta(days=90)).strftime("%Y-%m-%d"))
+
+
+class TestDirectory(AdminTestCase):
+    def test_empty_states_normalized(self):
+        self.responses.update({
+            "getPhonebook": {"status": "no_phonebook"},
+            "getIVRs": {"status": "no_ivr"},
+            "getRingGroups": {"status": "no_ringgroup"},
+            "getQueues": {"status": "no_queue"},
+            "getTimeConditions": {"status": "no_timecondition"},
+        })
+        code, payload = self.post("directory")
+        self.assertEqual(code, 200, payload)
+        for name in ("phonebook", "ivrs", "ring_groups", "queues",
+                     "time_conditions"):
+            part = payload["result"][name]
+            self.assertTrue(part["ok"], (name, part))
+            self.assertEqual(part["rows"], [])
+            self.assertEqual(part["count"], 0)
+
+    def test_one_part_error_does_not_500(self):
+        self.responses["getIVRs"] = {"status": "ip_not_enabled"}
+        code, payload = self.post("directory")
+        self.assertEqual(code, 200, payload)
+        self.assertFalse(payload["result"]["ivrs"]["ok"])
+        self.assertTrue(payload["result"]["queues"]["ok"])
