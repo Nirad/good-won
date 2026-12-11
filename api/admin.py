@@ -8,11 +8,17 @@ Credentials come ONLY from Vercel environment variables set by the owner:
   SIPERB_DEVICE_TOKEN (optional) — Device Token of the Siperb Script
   device used by the ADMIN action phone_bootstrap (native web phone);
   absent means that action honestly reports deviceConfigured:false.
+  UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN (optional) — L2
+  shared cache (Upstash Redis via the Vercel Marketplace); the
+  integration injects them as KV_REST_API_URL / KV_REST_API_TOKEN.
+  Absent means the in-process L1 caches behave exactly as before
+  (the L2 layer is fail-open, see the KV section below).
   Never hardcode or log any of them. POST JSON {"action": ..., "params": {...}} with
 header X-Admin-Password. Allowlisted actions only; no order/cancel/delete/
 billing actions, no arbitrary method passthrough.
 """
 import csv
+import hashlib
 import hmac
 import io
 import json
@@ -296,20 +302,129 @@ def _reset_perf_caches():
     _HEALTH_QC_CACHE.update(at=0.0, payload=None)
     _PHONE_STATE_CACHE.update(at=0.0, payload=None)
     _SIPERB_SESSION.update(at=0.0, user_id="", token="")
+    _KV_STATE.update(down_until=0.0)
+
+
+# --- Cache L2 partagé : Upstash Redis (Phase 4, 2026-12-11) --------
+# Les caches en processus ci-dessus vivent dans la mémoire d'UNE
+# instance de fonction : chaque instance froide repartait à zéro et
+# son premier visiteur payait la reconstruction VoIP.ms complète
+# (~5,6-7,4 s mesurés, voir EVAL-CACHE-STOCKAGE.md). Le L2 est un
+# Redis REST (Upstash, palier gratuit, créé via la Marketplace
+# Vercel) partagé par toutes les instances, branché DERRIÈRE le L1 :
+# lecture L1 -> L2 -> reconstruction; écriture L2 à chaque
+# reconstruction réussie. FAIL-OPEN TOTAL : variables absentes,
+# erreur ou lenteur (> 300 ms) de Redis = le comportement actuel,
+# bit pour bit; un coupe-circuit en processus suspend le L2 30 s
+# après un échec, pour ne pas repayer le timeout à chaque requête.
+# Contenu : uniquement les mêmes métadonnées/agrégats que les
+# actions publiques servent déjà (snapshot sanitisé, liste DID déjà
+# sanitisée par api_call, résultats calls) — aucun secret, aucun
+# corps de SMS. Chaque valeur est une enveloppe {"at", "data"} : le
+# TTL Redis borne la rétention (1 h, comme les replis stale du L1),
+# l'âge dans l'enveloppe décide de la fraîcheur, comme en L1.
+KV_TIMEOUT = 0.3
+KV_BREAKER_SECONDS = 30.0
+KV_STALE_MAX_AGE = 3600.0
+KV_SNAPSHOT_KEY = "gw:snapshot"
+KV_DIDS_KEY = "gw:dids"
+_KV_STATE = {"down_until": 0.0}
+
+
+def _kv_config():
+    base = env("UPSTASH_REDIS_REST_URL") or env("KV_REST_API_URL")
+    token = env("UPSTASH_REDIS_REST_TOKEN") or env("KV_REST_API_TOKEN")
+    if not base or not token:
+        return None
+    return base.rstrip("/"), token
+
+
+def _kv_command(command):
+    """Une commande Redis via l'API REST Upstash; None sur échec.
+
+    Fail-open : configuration absente, coupe-circuit ouvert, erreur
+    réseau/HTTP, timeout ou réponse inattendue donnent tous None,
+    et l'appelant poursuit exactement comme sans L2.
+    """
+    config = _kv_config()
+    if config is None or time.time() < _KV_STATE["down_until"]:
+        return None
+    base, token = config
+    req = urllib.request.Request(
+        base,
+        data=json.dumps(command).encode(),
+        headers={
+            "Authorization": "Bearer " + token,
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=KV_TIMEOUT) as resp:
+            payload = json.loads(resp.read().decode("utf-8", "replace"))
+    except Exception:
+        _KV_STATE["down_until"] = time.time() + KV_BREAKER_SECONDS
+        return None
+    if not isinstance(payload, dict) or "result" not in payload:
+        _KV_STATE["down_until"] = time.time() + KV_BREAKER_SECONDS
+        return None
+    return payload["result"]
+
+
+def _kv_get_envelope(key):
+    """Enveloppe {"at": epoch, "data": ...} lue du L2, ou None."""
+    raw = _kv_command(["GET", key])
+    if not isinstance(raw, str):
+        return None
+    try:
+        envelope = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(envelope, dict) or "at" not in envelope \
+            or "data" not in envelope:
+        return None
+    return envelope
+
+
+def _kv_set_envelope(key, data, ttl):
+    """Écrit l'enveloppe dans le L2; tout échec est silencieux."""
+    envelope = json.dumps(
+        {"at": time.time(), "data": data}, ensure_ascii=False)
+    _kv_command(["SET", key, envelope, "EX", max(1, int(ttl))])
+
+
+def _kv_calls_key(key):
+    # La clé L1 d'appels est un JSON de paramètres (texte de
+    # recherche inclus, longueur libre) : le L2 la hache.
+    return "gw:calls:" + hashlib.sha256(key.encode()).hexdigest()
 
 
 def get_dids_info():
     """getDIDsInfo caché (TTL 600 s), partagé par toutes les vues."""
     payload = _DID_CACHE["payload"]
-    if payload is not None and time.time() - _DID_CACHE["at"] < DID_CACHE_TTL:
+    now = time.time()
+    if payload is not None and now - _DID_CACHE["at"] < DID_CACHE_TTL:
         return payload
+    # Instance froide (ou copie L1 périmée) : le L2 connaît peut-être
+    # déjà la liste, écrite par une autre instance. Sans L2
+    # (enveloppe None), le chemin est exactement l'ancien.
+    envelope = _kv_get_envelope(KV_DIDS_KEY)
+    if envelope is not None and now - envelope["at"] < DID_CACHE_TTL:
+        _DID_CACHE.update(at=envelope["at"], payload=envelope["data"])
+        return envelope["data"]
     try:
         fresh = api_call("getDIDsInfo")
     except Exception:
         if payload is not None:
             return payload
+        if envelope is not None:
+            # Même repli honnête qu'en L1, depuis le L2 : une liste
+            # connue d'une autre instance vaut mieux qu'une erreur.
+            _DID_CACHE.update(at=envelope["at"], payload=envelope["data"])
+            return envelope["data"]
         raise
     _DID_CACHE.update(at=time.time(), payload=fresh)
+    _kv_set_envelope(KV_DIDS_KEY, fresh, KV_STALE_MAX_AGE)
     return fresh
 
 
@@ -578,6 +693,19 @@ def do_calls(params):
         result = dict(entry["result"])
         result["cacheAgeSeconds"] = round(now - entry["at"], 1)
         return result
+    # L1 non frais : le L2 a peut-être la réponse, écrite par une
+    # autre instance (même fraîcheur exigée, même âge signalé, et la
+    # copie remonte en L1). Sans L2, enveloppe None et rien ne change.
+    kv_key = _kv_calls_key(key)
+    envelope = _kv_get_envelope(kv_key)
+    if envelope is not None and now - envelope["at"] < CALLS_CACHE_TTL:
+        if len(_CALLS_CACHE) > 128:
+            _CALLS_CACHE.clear()
+        _CALLS_CACHE[key] = {
+            "at": envelope["at"], "result": envelope["data"]}
+        result = dict(envelope["data"])
+        result["cacheAgeSeconds"] = round(now - envelope["at"], 1)
+        return result
     try:
         result = _do_calls_compute(params, fmt, page, page_size)
     except BadParams:
@@ -587,6 +715,8 @@ def do_calls(params):
         # erreur — si une réponse connue existe pour ces paramètres,
         # la servir avec son âge explicite plutôt qu'une erreur nue.
         # Au-delà d'une heure, ou sans rien en cache, l'erreur remonte.
+        # Le repli cherche en L1 d'abord (comportement historique),
+        # puis dans le L2, qui rend le repli indépendant de l'instance.
         if entry is not None and (
                 now - entry["at"] < CALLS_CACHE_FALLBACK_MAX_AGE):
             stale = dict(entry["result"])
@@ -596,10 +726,20 @@ def do_calls(params):
                 exc.code if isinstance(exc, VoipmsError)
                 else type(exc).__name__)
             return stale
+        if envelope is not None and (
+                now - envelope["at"] < CALLS_CACHE_FALLBACK_MAX_AGE):
+            stale = dict(envelope["data"])
+            stale["stale"] = True
+            stale["cacheAgeSeconds"] = round(now - envelope["at"], 1)
+            stale["staleReason"] = (
+                exc.code if isinstance(exc, VoipmsError)
+                else type(exc).__name__)
+            return stale
         raise
     if len(_CALLS_CACHE) > 128:
         _CALLS_CACHE.clear()
     _CALLS_CACHE[key] = {"at": now, "result": result}
+    _kv_set_envelope(kv_key, result, CALLS_CACHE_FALLBACK_MAX_AGE)
     return result
 
 
@@ -805,7 +945,10 @@ def do_send_sms(params):
 # refresh reconstruit en arrière-plan) — le cache en processus ne
 # survit pas aux cold starts serverless, mais il évite qu'une requête
 # chanceuse paie la reconstruction complète pendant que les autres
-# continuent de servir le cache tiède.
+# continuent de servir le cache tiède. Depuis la Phase 4, le L2
+# Redis (section plus haut) couvre le cold start lui-même : une
+# instance neuve sert la dernière photo du L2 pendant qu'une seule
+# reconstruction rafraîchit.
 _SNAP_CACHE = {"at": 0.0, "payload": None}
 _SNAP_REFRESH = {"active": False}
 _SNAP_LOCK = threading.Lock()
@@ -965,11 +1108,23 @@ def _refresh_snapshot_background():
     try:
         payload = sanitize(build_snapshot())
         _SNAP_CACHE.update(at=time.time(), payload=payload)
+        _kv_set_envelope(KV_SNAPSHOT_KEY, payload, KV_STALE_MAX_AGE)
     except Exception:
         pass  # le payload en place reste servi; un prochain appel réessaiera
     finally:
         with _SNAP_LOCK:
             _SNAP_REFRESH["active"] = False
+
+
+def _start_snapshot_refresh():
+    """Démarre au plus une reconstruction en arrière-plan (SWR)."""
+    with _SNAP_LOCK:
+        if _SNAP_REFRESH["active"]:
+            return
+        _SNAP_REFRESH["active"] = True
+    threading.Thread(
+        target=_refresh_snapshot_background, daemon=True
+    ).start()
 
 
 def public_snapshot():
@@ -979,17 +1134,24 @@ def public_snapshot():
         if age < 60:
             return payload
         if age < 300:
-            with _SNAP_LOCK:
-                start = not _SNAP_REFRESH["active"]
-                if start:
-                    _SNAP_REFRESH["active"] = True
-            if start:
-                threading.Thread(
-                    target=_refresh_snapshot_background, daemon=True
-                ).start()
+            _start_snapshot_refresh()
             return payload
+    # Instance froide (ou copie locale trop vieille) : le L2 sert la
+    # dernière bonne photo immédiatement — fraîche (< 60 s) telle
+    # quelle, sinon avec la même reconstruction en arrière-plan que
+    # le SWR en processus. C'est le chemin qui scelle le cold start :
+    # < 1 s au lieu de ~5,6-7,4 s de reconstruction. Sans L2
+    # (enveloppe None), reconstruction synchrone comme avant.
+    envelope = _kv_get_envelope(KV_SNAPSHOT_KEY)
+    if envelope is not None and (
+            time.time() - envelope["at"] < KV_STALE_MAX_AGE):
+        _SNAP_CACHE.update(at=envelope["at"], payload=envelope["data"])
+        if time.time() - envelope["at"] >= 60:
+            _start_snapshot_refresh()
+        return envelope["data"]
     payload = sanitize(build_snapshot())
     _SNAP_CACHE.update(at=time.time(), payload=payload)
+    _kv_set_envelope(KV_SNAPSHOT_KEY, payload, KV_STALE_MAX_AGE)
     return payload
 
 
