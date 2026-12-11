@@ -229,6 +229,11 @@ select.field{appearance:none;-webkit-appearance:none;padding-right:2.4rem;backgr
 .vchip .vx{font-weight:800;opacity:.75;padding:.1rem .2rem}
 .navbdg{position:absolute;top:1px;right:calc(50% - 21px);background:var(--rose);color:#fff;border-radius:999px;font-size:10px;font-weight:800;line-height:1.35;padding:.02rem .34rem}
 .dimtab{opacity:.5}
+.sheetwrap{position:fixed;inset:0;z-index:40;display:flex;align-items:flex-end;justify-content:center}
+.sheetbg{position:absolute;inset:0;background:rgba(2,6,20,.72)}
+.sheet{position:relative;background:var(--card);border:1px solid var(--border);border-radius:18px 18px 0 0;padding:1.1rem;width:100%;max-width:560px;max-height:84vh;overflow:auto}
+.custrow{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.5rem 0;border-bottom:1px solid var(--border)}
+.custrow:last-child{border-bottom:none}
 </style>
 </head>
 <body>
@@ -299,7 +304,7 @@ function photoStale(){const sec=photoAgeSec();if(sec==null||sec<0)return true;co
 function headerStatus(){const d=state.data;if(!d)return state.error?"Injoignable":"Lecture…";if(!d.account||!d.account.registered)return"Hors ligne";if(state.error)return"Photo ancienne";return photoStale()?"Photo ancienne":"En ligne"}
 /* */
 const SS_PWD="goodone.adminPassword";
-const LS_MASK="goodone.mask",LS_REFRESH="goodone.refreshSec",LS_THRESH="goodone.thresholds",LS_NOTES="goodone.notes",LS_AUDIT="goodone.audit",LS_PIN="goodone.pinHash",LS_PHOTOS="goodone.photos",LS_SNAP="goodone.snapshotCache",LS_MODE="goodone.mode",LS_CALLSF="goodone.callsF",LS_SMSF="goodone.smsF",LS_PERIOD="goodone.period",LS_VIEWS="goodone.views",LS_SEEN="goodone.lastSeen",LS_CARDS="goodone.cards";
+const LS_MASK="goodone.mask",LS_REFRESH="goodone.refreshSec",LS_THRESH="goodone.thresholds",LS_NOTES="goodone.notes",LS_AUDIT="goodone.audit",LS_PIN="goodone.pinHash",LS_PHOTOS="goodone.photos",LS_SNAP="goodone.snapshotCache",LS_MODE="goodone.mode",LS_CALLSF="goodone.callsF",LS_SMSF="goodone.smsF",LS_PERIOD="goodone.period",LS_VIEWS="goodone.views",LS_SEEN="goodone.lastSeen",LS_CARDS="goodone.cards",LS_LASTREG="goodone.lastReg";
 const lsGet=k=>{try{return typeof localStorage!=="undefined"?localStorage.getItem(k):null}catch(e){return null}};
 const lsSet=(k,v)=>{try{if(typeof localStorage!=="undefined")localStorage.setItem(k,v)}catch(e){}if(typeof scheduleTableauPush==="function"&&(k===LS_MASK||k===LS_REFRESH||k===LS_THRESH||k===LS_NOTES||k===LS_AUDIT))scheduleTableauPush()};
 const lsDel=k=>{try{if(typeof localStorage!=="undefined")localStorage.removeItem(k)}catch(e){}};
@@ -311,7 +316,7 @@ const savedCF=lsJSON(LS_CALLSF,{});
 const voipmsInit=()=>({status:null,cdr:null,msg:"",error:"",missing:[],busy:false,egressIp:"",smsHist:null,voicemails:null,vmMessages:null,recordings:null,transactions:null,directory:null,ipStatus:null,ipCheckedAt:0});
 let state={data:null,view:"apercu",period:["1h","6h","tout"].includes(lsGet(LS_PERIOD))?lsGet(LS_PERIOD):"tout",chart:"solde",selected:null,loading:false,error:false,mask:lsGet(LS_MASK)==="1",refreshSec:[15,30,60,0].includes(Number(lsGet(LS_REFRESH)))?Number(lsGet(LS_REFRESH)):30,lastFetch:null,lastFetchMs:null,lastStatus:null,lastError:"",testResult:"",adminMsg:"",
 thresholds:Object.assign({balance:5,age:5,rate:20},lsJSON(LS_THRESH,{})),notes:lsJSON(LS_NOTES,{}),audit:lsJSON(LS_AUDIT,[]),
-adminFilter:{q:"",status:"tout",direction:"tout"},cF:Object.assign({q:"",direction:"all",status:"all",period:"today"},savedCF.f||{}),cP:1,cS:savedCF.s||20,cD:null,cL:false,cE:"",selectedCall:null,compareA:0,compareB:null,imported:false,liveBackup:null,importMsg:"",importFileName:"",
+adminFilter:{q:"",status:"tout",direction:"tout"},cF:Object.assign({q:"",direction:"all",status:"all",period:"today"},savedCF.f||{}),cP:1,cS:savedCF.s||20,cD:null,cL:false,cE:"",smsMeta:null,smsMetaBusy:false,smsMetaErr:false,customize:false,numQ:"",selectedCall:null,compareA:0,compareB:null,imported:false,liveBackup:null,importMsg:"",importFileName:"",
 pinHash:lsGet(LS_PIN)||"",localPhotos:lsJSON(LS_PHOTOS,[]),pinUnlocked:false,pinMsg:"",storageEst:null,storageAsked:false,adminSection:"vue-ensemble",mode:lsGet(LS_MODE)==="complet"?"complet":"simple",views:lsJSON(LS_VIEWS,[]),cards:lsJSON(LS_CARDS,null),
 voipms:voipmsInit()};
 function audit(action,detail){state.audit.unshift({at:new Date().toISOString(),action:action,detail:detail||""});state.audit=state.audit.slice(0,100);lsSet(LS_AUDIT,JSON.stringify(state.audit))}
@@ -326,9 +331,11 @@ function alertList(){const d=state.data;if(!d)return[];const t=state.thresholds,
 {key:"rate",ok:rate>=Number(t.rate),text:"Taux répondu : "+pct(rate)+" (min : "+pct(t.rate)+")"}]}
 /* --- Framework UX : mécanismes génériques (densité, cartes, alertes,
    santé de compte, puces) réutilisés par toutes les vues. --- */
-const SIMPLE_CARDS=["hero","solde","numeros"];
+const SIMPLE_CARDS=["hero","solde","sms","numeros"];
+const ALL_CARDS=["flow","hero","stats","solde","sms","chart","sante","numeros"];
+const CARD_LABELS={flow:"Pipeline technique",hero:"État de la ligne",stats:"Statistiques et période",solde:"Solde et appels du jour",sms:"Messages — compteurs SMS",chart:"Graphique solde / appels",sante:"Santé et historique",numeros:"Tes numéros"};
 function isSimple(){return state.mode!=="complet"}
-function showCard(id){if(isSimple())return SIMPLE_CARDS.includes(id);return!state.cards||state.cards.includes(id)}
+function showCard(id){const uni=isSimple()?SIMPLE_CARDS:ALL_CARDS;if(!uni.includes(id))return false;return!state.cards||state.cards.includes(id)}
 function segModeHTML(){return '<div style="margin-top:.7rem"><span class="seg" role="group" aria-label="Mode d\'affichage">'+[["simple","Simple"],["complet","Complet"]].map(([v,l])=>'<button data-mode="'+v+'" class="'+(state.mode===v?"active":"")+'" aria-pressed='+(state.mode===v)+">"+l+"</button>").join("")+"</span></div>"}
 function missedCount(){const seen=Number(lsGet(LS_SEEN)||0);if(!seen||!state.data)return 0;return (state.data.recentCalls||[]).filter(c=>{const k=callStatusKey(c);if(k!=="noanswer"&&k!=="failed"&&k!=="busy")return false;const dt=parseDate(c.date);return dt&&dt.getTime()>seen}).length}
 function alertBandHTML(){const a=alertList().find(x=>x.key==="balance");if(!a||a.ok)return"";return '<div class="banner" role="alert">⚠ <b>Solde bas</b> — '+esc(a.text)+".<br>"+esc(forecastText())+"</div>"}
@@ -454,15 +461,72 @@ return '<svg class="chart" viewBox="0 0 340 190" role="img" aria-label="Graphiqu
 function numberCard(d){return '<button class="card numcard" data-number="'+esc(d.number)+'">'+AO+''+icon("hash")+'</span><span>'+NM+''+esc(maskNum(d.number))+'</span>'+MT+''+esc(city(d))+" · "+(d.smsEnabled?"SMS actif":"SMS inactif")+'</span></span><span class="chev">'+icon("chev")+"</span></button>"}
 function billingShort(s){const d=parseDate(s);return d?new Intl.DateTimeFormat("fr-CA",{day:"numeric",month:"short"}).format(d):"—"}
 function billingFull(s){const d=parseDate(s);return d?new Intl.DateTimeFormat("fr-CA",{day:"numeric",month:"long",year:"numeric"}).format(d):"—"}
+/* --- Chutes d'enregistrement : dernier état connu ---
+   Quand la ligne tombe, VoIP.ms ne renvoie plus aucun détail
+   d'enregistrement (serveur, POP, application, renouvellement) :
+   la photo dit juste « non enregistré ». Plutôt que des cases
+   vides (« · POP · »), on conserve le dernier état complet vu
+   dans une photo enregistrée (localStorage, ce navigateur) et on
+   l'affiche grisé, étiqueté « dernier état connu ». Aucune valeur
+   inventée : sans état connu, on n'affiche que « Non enregistré ». */
+function noteReg(d){const a=d&&d.account;if(!a||!a.registered||!a.server)return;lsSet(LS_LASTREG,JSON.stringify({server:a.server,pop:a.pop,protocol:a.protocol,clientApp:a.clientApp,registerNext:a.registerNext}))}
+function lastRegKnown(){const k=lsJSON(LS_LASTREG,null);return k&&k.server?k:null}
+function downSince(){const ps=measuredPhotos(photos());let t=null;for(let i=ps.length-1;i>=0;i--){if(ps[i].registered===false)t=ps[i].measuredAt;else break}return t?parseDate(t):null}
+function regLineOf(rk){return [rk.server,rk.pop?"POP "+rk.pop:"",rk.protocol].filter(Boolean).join(" · ")}
+/* --- Carte SMS client (Phase 2) ---
+   Compteurs publics seulement : l'action serveur
+   « public_sms_meta » ne renvoie AUCUN contenu de message ni
+   aucun correspondant — total, entrants, sortants sur 30 jours,
+   dernier SMS, détail par numéro du compte. Le contenu des
+   messages reste derrière le mot de passe admin, dans l'Admin.
+   Échec de l'appel : la carte se masque, jamais de chiffres
+   inventés. */
+async function loadSmsMeta(){
+if(state.smsMetaBusy||state.smsMeta)return;state.smsMetaBusy=true;
+try{
+const r=await fetch("./api/admin",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"public_sms_meta",params:{}})});
+const payload=await r.json().catch(()=>null);
+if(!r.ok||!payload||!payload.ok||!payload.result)throw new Error("réponse serveur invalide");
+state.smsMeta=payload.result;state.smsMetaErr=false;
+}catch(e){state.smsMetaErr=true}
+state.smsMetaBusy=false;if(state.view==="apercu")render()}
+function smsCardHTML(){
+if(state.smsMetaErr)return"";
+const m=state.smsMeta;
+if(!m)return ''+SC+'Messages — SMS</h2><p '+M13+';margin:0">Chargement des compteurs…</p>'+ES+'';
+return ''+SC+'Messages — SMS</h2>'
++'<div class="stats" style="margin:0 0 .4rem">'+ST("Total (30 j)",esc(m.total))+ST("Entrants",esc(m.inbound))+ST("Sortants",esc(m.outbound))+"</div>"
++'<p '+M13+';margin:.2rem 0">Dernier SMS : '+(m.lastSmsAt?esc(dayLabel(parseDate(m.lastSmsAt)))+" · "+esc(hmOf(m.lastSmsAt)):"aucun sur la période")+"</p>"
++(Array.isArray(m.byDid)?m.byDid.map(x=>'<div class="kv"><span class="k">'+esc(maskNum(x.did))+'</span><span class="v">'+esc(x.total)+" au total · "+esc(x.inbound)+" entrants · "+esc(x.outbound)+" sortants</span></div>").join(""):"")
++(m.stale?'<p '+M13+';margin:.4rem 0 0">Serveur injoignable : dernière copie connue affichée.</p>':"")
++'<p '+M12+';margin:.45rem 0 0">Compteurs seulement — le contenu des messages reste dans l\'Admin, derrière le mot de passe.</p>'+ES+''}
+/* --- Personnaliser l'Aperçu (Phase 2, P5) ---
+   Feuille d'interrupteurs, un par carte : appliqué dès le tap,
+   persisté en local seulement (goodone.cards) — un goût
+   personnel, jamais synchronisé au serveur. En Mode Simple,
+   seules les cartes client peuvent s'afficher (showCard). */
+function customizeSheetHTML(){
+const on=id=>!state.cards||state.cards.includes(id);
+return '<div class="sheetwrap"><div class="sheetbg" data-customize-close></div><div class="sheet" role="dialog" aria-modal="true" aria-label="Personnaliser l\'Aperçu">'
++'<div class="spread"><h2 style="margin:0">Personnaliser l\'Aperçu</h2><button class="linkbtn" data-customize-close>Fermer</button></div>'
++ALL_CARDS.map(id=>'<div class="custrow"><span style="font-size:14.5px">'+esc(CARD_LABELS[id]||id)+'</span><button class="switch'+(on(id)?" on":"")+'" data-card-toggle="'+id+'" role="switch" aria-checked="'+on(id)+'" aria-label="'+esc(CARD_LABELS[id]||id)+'"><i></i></button></div>').join("")
++'<p '+M13+';line-height:1.55;margin:.8rem 0 0">Appliqué tout de suite, gardé dans ce navigateur. En Mode Simple, seules les cartes client (état de la ligne, solde, messages, numéros) peuvent s\'afficher. Masquer l\'état de la ligne masque aussi le sélecteur Simple / Complet.</p>'
++"</div></div>"}
 /* --- 6. Views — Aperçu --- */
 function viewApercu(){const d=state.data,a=d.account,ps=periodPhotos(),all=photos(),s=stats(ps);const nextBilling=(d.dids[0]||{}).nextBilling;
 const flow=[["cloud","VoIP.ms","API"],["bot","Vercel","en direct"],["camera","Photo","snapshot"],["dashboard","Ici","ce tableau"]];
 let h=alertBandHTML()+(showCard("flow")?'<section class="card"><div class="flow">'+flow.map((f,i)=>(i?'<span class="flowarrow">'+icon("arrow")+"</span>":"")+'<div class="flowstep"><div class="flowtile'+(i===3?" last":"")+'">'+icon(f[0])+"</div><b>"+f[1]+"</b><span>"+f[2]+"</span></div>").join("")+'</div><p class="flowtext">Données récupérées en direct via Vercel, sans redéploiement.</p>'+ES+"":"");
-h+='<section class="card"><div class="statehead"><div><div class="big"><span class="dot '+(a.registered?"on":"off")+'"></span>'+(a.registered?"Enregistré":"Non enregistré")+'</div><div class="muted" style="margin-top:.4rem;font-size:14px">'+esc(a.server)+" · POP "+esc(a.pop)+" · "+esc(a.protocol)+'</div><div '+M14+'">Compte '+esc(maskAcct(a.sipAccount))+" · "+esc(a.clientApp)+'</div></div></div>'
-+'<div style="margin-top:.6rem"><div class="timerline">'+icon("timer")+'<span>Prochain renouvellement</span></div><div class="countdown" id="countdown">—</div></div><div class="progress"><i id="regbar" style="width:0%"></i></div><div class="muted" style="font-size:13px;margin-top:.55rem">Photo : '+esc(hmsOf(d.measuredAt))+'</div>'+segModeHTML()+freshBadgeHTML()+ES+'';
+const known=a.registered?null:lastRegKnown(),rk=known||a,ds=a.registered?null:downSince(),regLine=regLineOf(rk);
+if(showCard("hero"))h+='<section class="card"><div class="statehead"><div><div class="big"><span class="dot '+(a.registered?"on":"off")+'"></span>'+(a.registered?"Enregistré":"Non enregistré")+'</div>'
++(regLine?'<div class="muted" style="margin-top:.4rem;font-size:14px'+(known?";opacity:.55":"")+'">'+esc(regLine)+(known?' · <i>dernier état connu</i>':"")+'</div>':"")
++'<div '+M14+'">Compte '+esc(maskAcct(a.sipAccount))+(rk.clientApp?" · "+esc(rk.clientApp):"")+'</div>'
++(ds?'<div style="margin-top:.35rem;font-size:14px;color:var(--rose)"><b>Désenregistré depuis '+esc(hms(ds))+'</b></div>':"")
++'</div></div>'
++'<div style="margin-top:.6rem"><div class="timerline">'+icon("timer")+'<span>'+(known?"Dernier renouvellement connu":"Prochain renouvellement")+'</span></div><div class="countdown" id="countdown">—</div></div><div class="progress"><i id="regbar" style="width:0%"></i></div><div class="muted" style="font-size:13px;margin-top:.55rem">Photo : '+esc(hmsOf(d.measuredAt))+'</div>'+segModeHTML()+freshBadgeHTML()+ES+'';
 if(showCard("stats"))h+='<section class="card">'+statsBlock(ps)+"</section>";
 if(showCard("solde"))h+='<div class="grid2"><section class="card"><div class="row muted">'+icon("wallet")+'<span class="label">Solde</span></div><div '+MF+'32px;font-weight:700;margin-top:.5rem">'+money(d.balance)+'</div><div '+M13+';margin-top:.3rem">Facturation '+esc(billingShort(nextBilling))+'</div><div class="muted" style="font-size:12.5px;line-height:1.5;margin-top:.45rem">'+esc(forecastText())+'</div>'+ES+''
 +'<button class="card" data-view="appels"><div class="label">Appels aujourd\'hui</div><div '+MF+'32px;font-weight:700;margin-top:.5rem">'+esc(d.cdr.total)+'</div><div '+M13+';margin-top:.3rem">'+esc(d.cdr.outbound)+(Number(d.cdr.outbound)===1?" sortant":" sortants")+'</div></button></div>';
+if(showCard("sms"))h+=smsCardHTML();
 const mode=state.chart;const mps=measuredPhotos(ps);const dPs=(mode==="appels"&&mps.length)?mps.filter(p=>dayKeyOf(p)===dayKeyOf(mps[mps.length-1])):mps;const vals=dPs.map(p=>mode==="solde"?p.balance:p.calls);const delta=vals.length>1?vals[vals.length-1]-vals[0]:null;
 if(showCard("chart"))h+='<section class="card"><div class="spread" style="flex-wrap:wrap"><div><div class="label">Solde total</div><div '+MF+'28px;font-weight:700;margin-top:.3rem">'+money(d.balance)+'</div></div><div class="seg" role="group" aria-label="Série">'+[["solde","Solde"],["appels","Appels"]].map(([v,l])=>'<button data-chart="'+v+'" class="'+(mode===v?"active":"")+'" aria-pressed='+(mode===v)+'>'+l+"</button>").join("")+'</div></div>'
 +'<div '+M13+';margin:.5rem 0">Delta sur la période : '+(delta==null?"— (moins de deux photos mesurées)":(delta>0?"+":"")+(mode==="solde"?money(delta):nf.format(delta)))+"</div>"+chartSVG(ps,mode)
@@ -471,6 +535,8 @@ const dispAll=stats(all).disp;const measuredAll=measuredPhotos(all).length;
 if(showCard("sante"))h+='<div class="grid2"><button class="card" data-view="sante"><div class="row muted">'+icon("heart")+'<span class="label">Santé</span></div><div '+MF+'20px;font-weight:700;margin-top:.5rem">'+pct(dispAll)+' en ligne</div><div '+M13+';margin-top:.3rem">sur '+measuredAll+' photo'+(measuredAll===1?"":"s")+' mesurée'+(measuredAll===1?"":"s")+'</div></button>'
 +'<button class="card" data-view="historique"><div class="row muted">'+icon("clock")+'<span class="label">Historique</span></div><div '+MF+'20px;font-weight:700;margin-top:.5rem">'+all.length+' horodatages</div><div '+M13+';margin-top:.3rem">depuis '+(all.length?hmOf(all[0].measuredAt):"—")+' · valeurs d\'archive non conservées</div></button></div>';
 if(showCard("numeros"))h+='<div class="spread" style="margin:.4rem 0 .8rem"><h2 style="margin:0">Tes numéros · '+d.dids.length+'</h2><button class="linkbtn" data-view="numeros">Tout voir</button></div>'+(d.dids.length?d.dids.map(numberCard).join(""):'<section class="card"><p class="muted" style="margin:0;font-size:14px">Aucun numéro dans la dernière photo.</p>'+ES+'');
+h+='<div style="margin-top:1rem"><button class="btn secondary" data-customize>Personnaliser l\'Aperçu</button></div>';
+if(state.customize)h+=customizeSheetHTML();
 return h}
 function statusPill(dis){const u=String(dis||"").toUpperCase();if(u.includes("ANSWER")&&!u.includes("NO"))return'<span class="pill ok">Répondu</span>';if(u.includes("NO ANSWER"))return'<span class="pill amber">Sans réponse</span>';if(u.includes("BUSY"))return'<span class="pill amber">Occupé</span>';if(u.includes("CANCEL"))return'<span class="pill gray">Annulé</span>';if(u.includes("FAIL"))return'<span class="pill rose">Échoué</span>';return'<span class="pill gray">'+esc(dis||"—")+"</span>"}
 /* --- Views — Appels --- */
@@ -519,10 +585,17 @@ function healthOf(d){return state.data.account.registered&&d.smsEnabled}
 /* --- Views — Numéros --- */
 function viewNumeros(){const d=state.data;const sms=d.dids.filter(x=>x.smsEnabled).length,healthy=d.dids.filter(healthOf).length;
 let h="<h1>Numéros</h1><p class=\"sub\">Touche un numéro pour voir son détail.</p>";
+h+='<div style="margin:0 0 1rem">'+LF+'num-q">Recherche</label><input '+FD+'num-q" type="search" placeholder="Numéro, ville ou routage" value="'+esc(state.numQ)+'"></div>';
+const fold=s=>String(s||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
+const nq=fold(state.numQ).trim(),nqd=nq.replace(/\D/g,"");
+const matchNum=x=>{if(!nq)return true;const dig=String(x.number||"").replace(/\D/g,"");if(nqd&&dig.includes(nqd))return true;return fold(String(x.number||"")+" "+String(x.description||"")+" "+String(x.routing||"")).includes(nq)};
+const dids=d.dids.filter(matchNum);
 h+='<div class="stats" style="grid-template-columns:repeat(3,1fr);margin:0 0 1rem">'+ST("Numéros",d.dids.length)+ST("SMS actifs",sms)+ST("En santé",healthy)+"</div>";
-h+=d.dids.length?'<section class="card"><div class="thead"><span>Numéro</span><span>Ligne</span><span>SMS</span><span>2FA</span><span>Santé</span></div>'
-+d.dids.map(x=>{const ok=healthOf(x);const rej=x.twoFactorStatus==="rejected";return '<button class="trow" data-number="'+esc(x.number)+'" aria-label="'+esc(maskNum(x.number))+" "+esc(city(x))+", ligne "+(d.account.registered?"oui":"non")+", SMS "+(x.smsEnabled?"oui":"non")+", 2FA "+(rej?"rejeté":"non testé")+", "+(ok?"en santé":"à vérifier")+'"><span>'+NM+''+esc(maskNum(x.number))+'</span><span class="city" style="display:block">'+esc(city(x))+'</span></span><span class="'+(d.account.registered?"ok-ic":"bad-ic")+'">'+icon(d.account.registered?"check":"x")+'</span><span class="'+(x.smsEnabled?"ok-ic":"bad-ic")+'">'+icon(x.smsEnabled?"check":"x")+'</span><span style="'+(rej?"color:var(--rose);font-weight:700":"color:var(--muted)")+'">'+(rej?"Rejeté":"Non testé")+'</span><span class="row" style="gap:.4rem"><span class="dot '+(ok?"on":"off")+'"></span>'+(ok?"En santé":"À vérifier")+"</span></button>"}).join("")+"</section>":'<section class="card"><p class="muted" style="margin:0;font-size:14px">Aucun numéro dans la dernière photo. Rien à afficher pour l\'instant.</p>'+ES+'';
-h+=d.dids.map(numberCard).join("");
+h+=!d.dids.length?'<section class="card"><p class="muted" style="margin:0;font-size:14px">Aucun numéro dans la dernière photo. Rien à afficher pour l\'instant.</p>'+ES+''
+:dids.length?'<section class="card"><div class="thead"><span>Numéro</span><span>Ligne</span><span>SMS</span><span>2FA</span><span>Santé</span></div>'
++dids.map(x=>{const ok=healthOf(x);const rej=x.twoFactorStatus==="rejected";return '<button class="trow" data-number="'+esc(x.number)+'" aria-label="'+esc(maskNum(x.number))+" "+esc(city(x))+", ligne "+(d.account.registered?"oui":"non")+", SMS "+(x.smsEnabled?"oui":"non")+", 2FA "+(rej?"rejeté":"non testé")+", "+(ok?"en santé":"à vérifier")+'"><span>'+NM+''+esc(maskNum(x.number))+'</span><span class="city" style="display:block">'+esc(city(x))+'</span></span><span class="'+(d.account.registered?"ok-ic":"bad-ic")+'">'+icon(d.account.registered?"check":"x")+'</span><span class="'+(x.smsEnabled?"ok-ic":"bad-ic")+'">'+icon(x.smsEnabled?"check":"x")+'</span><span style="'+(rej?"color:var(--rose);font-weight:700":"color:var(--muted)")+'">'+(rej?"Rejeté":"Non testé")+'</span><span class="row" style="gap:.4rem"><span class="dot '+(ok?"on":"off")+'"></span>'+(ok?"En santé":"À vérifier")+"</span></button>"}).join("")+"</section>"
+:'<section class="card"><p class="muted" style="margin:0;font-size:14px">Aucun numéro ne correspond à « '+esc(state.numQ)+' ».</p>'+ES+'';
+h+=dids.map(numberCard).join("");
 const pns=perNumberStats();
 h+=''+SC+'Stats par numéro</h2><p class="sub" style="margin-bottom:.4rem">Calculées sur les '+(d.recentCalls||[]).length+' appels du journal affiché, pas sur tout le CDR du jour.</p><div class="tablewrap"><table class="minitable"><thead><tr><th>Numéro</th><th>Appels</th><th>Répondus</th><th>Minutes</th><th>Coût</th></tr></thead><tbody>'
 +pns.map(r=>"<tr><td class=\"mono\">"+(r.number?esc(maskNum(r.number)):"Autre / non rattaché")+"</td><td>"+r.calls+"</td><td>"+r.answered+"</td><td>"+nf.format(r.minutes)+"</td><td>"+money4(r.cost)+"</td></tr>").join("")
@@ -532,10 +605,10 @@ return h}
 /* --- Views — Détail numéro --- */
 function viewDetail(){const d=state.data,a=d.account;const x=d.dids.find(n=>n.number===state.selected)||d.dids[0];if(!x)return viewNumeros();const ok=healthOf(x),rej=x.twoFactorStatus==="rejected";const acct=String(x.routing||"").split(":").pop();
 
-const regNext=parseDate(a.registerNext);const regNextText=regNext&&regNext>Date.now()?hms(regNext):"En attente de la prochaine photo";
+const knownD=a.registered?null:lastRegKnown(),rkD=knownD||a;const regNext=parseDate(a.registerNext)||(knownD?parseDate(knownD.registerNext):null);const regNextText=knownD&&regNext?hms(regNext)+" (dernier connu)":regNext&&regNext>Date.now()?hms(regNext):"En attente de la prochaine photo";
 let h='<button class="backpill" data-view="numeros">← Tous les numéros</button>';
 h+='<section class="card"><div '+MF+'30px;font-weight:700">'+esc(maskNum(x.number))+'</div><div class="muted" style="margin-top:.35rem">'+esc(city(x))+" · routé au compte "+esc(maskAcct(acct))+'</div><div class="row" style="margin-top:.7rem"><span class="dot '+(ok?"on":"off")+'"></span><b>'+(ok?"En santé":"À vérifier")+'</b></div><p class="muted" style="line-height:1.55;font-size:14px;margin:.7rem 0 0">'+(ok?"La ligne est enregistrée et les SMS sont actifs sur ce numéro.":"Quelque chose demande une vérification sur ce numéro : enregistrement ou SMS.")+"</p></section>";
-h+=''+SC+'Ligne</h2>'+kv("Enregistrement SIP",a.registered?"Enregistré":"Non enregistré")+kv("Serveur POP",esc(a.server)+" · POP "+esc(x.pop||a.pop))+kv("Protocole",esc(a.protocol))+kv("Application",esc(a.clientApp))+kv("Renouvellement",esc(regNextText))+kv("Dernière photo",esc(hmsOf(d.measuredAt)))+"</section>";
+h+=''+SC+'Ligne</h2>'+kv("Enregistrement SIP",a.registered?"Enregistré":"Non enregistré")+kv("Serveur POP",esc(rkD.server||"—")+" · POP "+esc(x.pop||rkD.pop||"—")+(knownD?" (dernier état connu)":""))+kv("Protocole",esc(rkD.protocol||"—"))+kv("Application",esc(rkD.clientApp||"—"))+kv("Renouvellement",esc(regNextText))+kv("Dernière photo",esc(hmsOf(d.measuredAt)))+"</section>";
 h+=''+SC+'SMS et vérification</h2>'+kv("SMS",x.smsEnabled?"Actif":"Inactif")+kv("Canaux",x.smsChannels?esc(x.smsChannels):"Compte SIP et courriel")+kv("2FA",rej?'<span style="color:var(--rose);font-weight:700">Rejeté comme VoIP</span>':"Non testé")
 +(rej?'<p class="muted" style="line-height:1.55;font-size:14px;margin:.8rem 0 0">Credit Karma a rejeté ce numéro : le transporteur actuel est détecté comme VoIP, même si le bloc d\'origine ne l\'était pas. La ligne n\'est pas brisée : appels et SMS fonctionnent, c\'est la vérification qui refuse ce type de numéro.</p>':"")+"</section>";
 const own=perNumberStats().find(r=>r.number===x.number)||{calls:0,answered:0,minutes:0,cost:0};
@@ -624,15 +697,17 @@ return}
 if(state.error&&!d){app.innerHTML='<div class="center" role="alert">data.json injoignable.<br>'+(state.lastError?esc(state.lastError)+"<br>":"")+'<button class="retry" data-refresh>Réessayer</button></div>';return}
 if(!d){app.innerHTML='<div class="center">Lecture…</div>';return}
 app.innerHTML=importBanner+{apercu:viewApercu,appels:viewAppels,numeros:viewNumeros,detail:viewDetail,historique:viewHistorique,sante:viewSante,admin:viewAdmin}[state.view]();
-tick();restoreFocus();if(state.view==="appels"&&!state.cD&&!state.cL&&!state.cE)reloadCalls()}
+tick();restoreFocus();if(state.view==="appels"&&!state.cD&&!state.cL&&!state.cE)reloadCalls();if(state.view==="apercu"&&d&&showCard("sms")&&!state.smsMeta&&!state.smsMetaBusy&&!state.smsMetaErr)loadSmsMeta()}
 /* */
-function tick(){const age=byId("age");if(age)age.textContent=headerAgeText();const fb=byId("fresh-badge"),fbt=byId("fresh-badge-text");if(fb&&fbt){fbt.textContent=freshBadgeText();fb.className="freshbadge"+(photoStale()?" stale":"")}const ol=byId("online-label");if(ol)ol.textContent=headerStatus();const od=byId("online-dot");if(od)od.className="dot "+(headerStatus()==="En ligne"?"on":"off");const cd=byId("countdown");if(!cd||!state.data)return;const next=parseDate(state.data.account.registerNext);const bar=byId("regbar");const wait=()=>{cd.textContent="En attente de la prochaine photo";cd.style.fontSize="18px";cd.style.whiteSpace="normal"};if(!next){wait();return}const diff=next-Date.now();if(diff<=0){wait();if(bar)bar.style.width="100%";return}cd.style.fontSize="";cd.style.whiteSpace="nowrap";const sec=Math.ceil(diff/1000);cd.textContent=Math.floor(sec/60)+" : "+String(sec%60).padStart(2,"0");if(bar){const total=300;bar.style.width=Math.min(100,Math.max(0,(1-sec/total)*100))+"%"}}
+function tick(){const age=byId("age");if(age)age.textContent=headerAgeText();const fb=byId("fresh-badge"),fbt=byId("fresh-badge-text");if(fb&&fbt){fbt.textContent=freshBadgeText();fb.className="freshbadge"+(photoStale()?" stale":"")}const ol=byId("online-label");if(ol)ol.textContent=headerStatus();const od=byId("online-dot");if(od)od.className="dot "+(headerStatus()==="En ligne"?"on":"off");const cd=byId("countdown");if(!cd||!state.data)return;const acct=state.data.account,next=parseDate(acct.registerNext);const bar=byId("regbar");const wait=()=>{cd.textContent="En attente de la prochaine photo";cd.style.fontSize="18px";cd.style.whiteSpace="normal"};
+if(!acct.registered){const k=lastRegKnown(),kn=k?parseDate(k.registerNext):null;if(kn){cd.textContent=hms(kn);cd.style.fontSize="18px";cd.style.whiteSpace="normal";if(bar)bar.style.width="0%"}else wait();return}
+if(!next){wait();return}const diff=next-Date.now();if(diff<=0){wait();if(bar)bar.style.width="100%";return}cd.style.fontSize="";cd.style.whiteSpace="nowrap";const sec=Math.ceil(diff/1000);cd.textContent=Math.floor(sec/60)+" : "+String(sec%60).padStart(2,"0");if(bar){const total=300;bar.style.width=Math.min(100,Math.max(0,(1-sec/total)*100))+"%"}}
 async function fetchSnapshot(url,timeoutMs,cacheMode){const ctl=typeof AbortController!=="undefined"?new AbortController():null;const timer=ctl?setTimeout(()=>{try{ctl.abort()}catch(_){}},timeoutMs||6000):null;try{const r=await fetch(url,{cache:cacheMode||"no-store",signal:ctl?ctl.signal:undefined});state.lastStatus=r.status;if(!r.ok)throw new Error("HTTP "+r.status);const fresh=normalizeData(await r.json());const problem=validateImport(fresh);if(problem)throw new Error(problem);return fresh}finally{if(timer)clearTimeout(timer)}}
 /* Resolve with the first fulfilled promi */
 function firstSuccess(promises){return new Promise((resolve,reject)=>{let left=promises.length,lastErr;if(!left)reject(new Error("aucune source"));promises.forEach(p=>{p.then(resolve).catch(e=>{lastErr=e;if(--left===0)reject(lastErr)})})})}
 function mergeHistoryStrings(a,b){const rows={};const put=s=>{if(typeof s!=="string"||!s)return;s.split(";").forEach(r=>{if(r)rows[r.split(",")[0]]=r})};put(a);put(b);return Object.keys(rows).sort().map(k=>rows[k]).join(";")}
 function mergeLive(fresh){const prev=state.data;if(prev){if(!fresh.history&&prev.history)fresh.history=prev.history;else if(fresh.history&&prev.history)fresh.history=mergeHistoryStrings(prev.history,fresh.history);const known={};(prev.dids||[]).forEach(d=>{if(d.twoFactorStatus&&d.twoFactorStatus!=="unknown")known[d.number]=d.twoFactorStatus});(fresh.dids||[]).forEach(d=>{if(known[d.number])d.twoFactorStatus=known[d.number]})}return fresh}
-function applySnapshot(fresh){state.data=mergeLive(fresh);recordPhoto(state.data);cacheSnapshot(state.data);state.error=false;state.lastError=""}
+function applySnapshot(fresh){state.data=mergeLive(fresh);noteReg(state.data);recordPhoto(state.data);cacheSnapshot(state.data);state.error=false;state.lastError=""}
 async function load(force){if(state.loading)return;if(state.imported&&!force)return;state.loading=true;render();const t0=Date.now();const onPages=/\.github\.io$/.test(location.hostname);const LIVE="https://good-one-live.vercel.app/api/snapshot";
 /* All sources start in parallel now (was: sequential, up to ~17 s */
 const DJ=[["./data.json",3000,"default",false],["https://good-one-live.vercel.app/data.json",4000,"default",false],["https://nirad.github.io/good-won/data.json",4000,"default",false]];
@@ -658,12 +733,18 @@ const pgB=e.target.closest("[data-calls-page],[data-calls-goto]");if(pgB&&state.
 const setF=(id,val)=>{const el=byId(id);if(el)el.value=val};
 const vx=e.target.closest("[data-cview-x]");if(vx){state.views.splice(Number(vx.dataset.cviewX),1);lsSet(LS_VIEWS,JSON.stringify(state.views));render();return}
 const vc=e.target.closest("[data-cview]");if(vc){const vw=state.views[Number(vc.dataset.cview)];if(vw){state.cF=Object.assign({q:"",direction:"all",status:"all",period:"today"},vw.f);state.cS=vw.s||20;state.cP=1;state.cD=null;["q","direction","status","period"].forEach(k=>setF("calls-"+k,state.cF[k]));setF("calls-size",String(state.cS));lsSet(LS_CALLSF,JSON.stringify({f:state.cF,s:state.cS}));reloadCalls()}return}
-const svb=e.target.closest("[data-save-view]");if(svb){const nm=typeof prompt!=="undefined"?(prompt("Nom de la vue :")||"").trim():"";if(nm){state.views.push({n:nm,c:"calls",f:Object.assign({},state.cF),s:state.cS});lsSet(LS_VIEWS,JSON.stringify(state.views));render()}return}
+const svx=e.target.closest("[data-sview-x]");if(svx){state.views.splice(Number(svx.dataset.sviewX),1);lsSet(LS_VIEWS,JSON.stringify(state.views));render();return}
+const svv=e.target.closest("[data-sview]");if(svv){const vw=state.views[Number(svv.dataset.sview)];if(vw&&window.GWAdmin&&window.GWAdmin.applySmsView)window.GWAdmin.applySmsView(vw);return}
+const svb=e.target.closest("[data-save-view]");if(svb){const nm=typeof prompt!=="undefined"?(prompt("Nom de la vue :")||"").trim():"";if(nm){if(svb.dataset.saveView==="sms"&&window.GWAdmin&&window.GWAdmin.smsViewFilters)state.views.push({n:nm,c:"sms",f:window.GWAdmin.smsViewFilters()});else state.views.push({n:nm,c:"calls",f:Object.assign({},state.cF),s:state.cS});lsSet(LS_VIEWS,JSON.stringify(state.views));render()}return}
 const callBtn=e.target.closest("[data-call-index]");if(callBtn){state.selectedCall=Number(callBtn.dataset.callIndex);render();return}
 const rs=e.target.closest("[data-refreshsec]");if(rs){state.refreshSec=Number(rs.dataset.refreshsec);lsSet(LS_REFRESH,String(state.refreshSec));startRefreshTimer();state.adminMsg=state.refreshSec?"Rafraîchissement auto : "+state.refreshSec+" s.":"Rafraîchissement auto arrêté.";audit("Réglage modifié","rafraîchissement "+(state.refreshSec?state.refreshSec+" s":"arrêté"));render();return}
-const num=e.target.closest("[data-number]");if(num){navigate("#/numeros/"+encodeURIComponent(num.dataset.number));return}const md=e.target.closest("[data-mode]");if(md){state.mode=md.dataset.mode;lsSet(LS_MODE,state.mode);render();return}const per=e.target.closest("[data-period]");if(per){state.period=per.dataset.period;lsSet(LS_PERIOD,state.period);render();return}const ch=e.target.closest("[data-chart]");if(ch){state.chart=ch.dataset.chart;render();return}if(e.target.closest("[data-refresh]")){if(state.imported){state.imported=false;state.liveBackup=null;audit("Retour à la dernière photo","rafraîchissement manuel")}load(true);return}const v=e.target.closest("[data-view]");if(v){navigate(v.dataset.route||"#/"+v.dataset.view)}});
+const num=e.target.closest("[data-number]");if(num){navigate("#/numeros/"+encodeURIComponent(num.dataset.number));return}
+if(e.target.closest("[data-customize]")){state.customize=true;render();return}
+if(e.target.closest("[data-customize-close]")){state.customize=false;render();return}
+const ctg=e.target.closest("[data-card-toggle]");if(ctg){const cid=ctg.dataset.cardToggle;const cur=state.cards?state.cards.slice():ALL_CARDS.slice();const ix=cur.indexOf(cid);if(ix>=0)cur.splice(ix,1);else cur.push(cid);state.cards=cur;lsSet(LS_CARDS,JSON.stringify(state.cards));audit("Personnalisation","carte "+cid+" "+(ix>=0?"masquée":"affichée"));render();return}
+const md=e.target.closest("[data-mode]");if(md){state.mode=md.dataset.mode;lsSet(LS_MODE,state.mode);render();return}const per=e.target.closest("[data-period]");if(per){state.period=per.dataset.period;lsSet(LS_PERIOD,state.period);render();return}const ch=e.target.closest("[data-chart]");if(ch){state.chart=ch.dataset.chart;render();return}if(e.target.closest("[data-refresh]")){if(state.imported){state.imported=false;state.liveBackup=null;audit("Retour à la dernière photo","rafraîchissement manuel")}load(true);return}const v=e.target.closest("[data-view]");if(v){navigate(v.dataset.route||"#/"+v.dataset.view)}});
 document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.id==="pin-unlock"){if(window.GWAdmin)window.GWAdmin.handlePin("pin-unlock");else ensureAdmin().then(()=>{if(window.GWAdmin)window.GWAdmin.handlePin("pin-unlock")}).catch(()=>{})}});
-document.addEventListener("input",e=>{if(e.target.id==="call-q"){state.adminFilter.q=e.target.value;state.selectedCall=null;render()}});
+document.addEventListener("input",e=>{if(e.target.id==="num-q"){state.numQ=e.target.value;render()}else if(e.target.id==="call-q"){state.adminFilter.q=e.target.value;state.selectedCall=null;render()}});
 document.addEventListener("change",e=>{const id=e.target.id;
 if(id.indexOf("calls-")==0&&id!="calls-q"){const b=appEl.querySelector("[data-calls-apply]");if(b)b.click();return}
 if(id==="call-status"){state.adminFilter.status=e.target.value;state.selectedCall=null;render()}
@@ -678,7 +759,7 @@ if(!state.imported)state.liveBackup=state.data;state.data=obj;state.imported=tru
 document.addEventListener("dragover",e=>{if(e.target.closest&&e.target.closest(".filedrop"))e.preventDefault()});
 document.addEventListener("drop",e=>{const z=e.target.closest&&e.target.closest(".filedrop");if(!z)return;e.preventDefault();const file=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0];if(file)handleImportFile(file)});
 if(!lsGet(LS_SEEN))lsSet(LS_SEEN,String(Date.now()));
-hydrateCachedSnapshot();applyRoute();load();startRefreshTimer();setInterval(tick,1000);
+if(hydrateCachedSnapshot())noteReg(state.data);applyRoute();load();startRefreshTimer();setInterval(tick,1000);
 if(typeof window!=="undefined"&&window.addEventListener)window.addEventListener("hashchange",applyRoute);
 if(typeof window!=="undefined"&&window.addEventListener){window.addEventListener("online",()=>render());window.addEventListener("offline",()=>render())}
 try{if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){})})}}catch(e){}
