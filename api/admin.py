@@ -1217,7 +1217,8 @@ def handle_request(method, headers, body, path=""):
 
 
 class handler(BaseHTTPRequestHandler):
-    def _send(self, code, payload, cors=False, edge_cache=False):
+    def _send(self, code, payload, cors=False, edge_cache=False,
+              head_only=False):
         body = json.dumps(payload, ensure_ascii=False).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
@@ -1244,7 +1245,8 @@ class handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if not head_only:
+            self.wfile.write(body)
 
     def do_GET(self):
         code, payload = handle_request("GET", self.headers, b"", self.path)
@@ -1253,6 +1255,19 @@ class handler(BaseHTTPRequestHandler):
             code, payload,
             cors=is_snapshot,
             edge_cache=is_snapshot and code == 200,
+        )
+
+    def do_HEAD(self):
+        # Sans do_HEAD, BaseHTTPRequestHandler répond 501 — observé en
+        # prod sur /api/snapshot (curl -I, sondes de santé). Même
+        # traitement que GET, en-têtes identiques, aucun corps.
+        code, payload = handle_request("GET", self.headers, b"", self.path)
+        is_snapshot = "action=snapshot" in (self.path or "")
+        self._send(
+            code, payload,
+            cors=is_snapshot,
+            edge_cache=is_snapshot and code == 200,
+            head_only=True,
         )
 
     def do_POST(self):

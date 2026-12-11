@@ -256,6 +256,49 @@ class TestInvalidCredentials(AdminTestCase):
         self.assertIn("VOIPMS_API_PASSWORD", payload["message"])
 
 
+class TestHeadRequests(AdminTestCase):
+    """HEAD doit répondre les en-têtes du GET, sans corps (pas de 501)."""
+
+    def setUp(self):
+        super().setUp()
+        import http.server
+
+        self.server = http.server.ThreadingHTTPServer(
+            ("127.0.0.1", 0), admin.handler
+        )
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(
+            target=self.server.serve_forever, daemon=True
+        )
+        self.thread.start()
+        self.addCleanup(self.server.shutdown)
+
+    def _request(self, method, path):
+        import http.client
+
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request(method, path)
+        resp = conn.getresponse()
+        body = resp.read()
+        headers = {k.lower(): v for k, v in resp.getheaders()}
+        conn.close()
+        return resp.status, headers, body
+
+    def test_head_matches_get_headers_without_body(self):
+        get_code, get_headers, get_body = self._request("GET", "/api/admin")
+        head_code, head_headers, head_body = self._request(
+            "HEAD", "/api/admin"
+        )
+        self.assertEqual(get_code, 200)
+        self.assertGreater(len(get_body), 0)
+        self.assertEqual(head_code, 200)
+        self.assertEqual(head_body, b"")
+        self.assertEqual(
+            head_headers.get("content-length"),
+            get_headers.get("content-length"),
+        )
+
+
 class TestSubaccountsEmptyState(AdminTestCase):
     def _status_with_subaccounts(self, payload):
         self.responses["getBalance"] = {"status": "success", "balance": {}}
