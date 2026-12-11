@@ -1,1 +1,1 @@
-{}
+{"rewrites":[{"destination":"/api/icon?v=192","source":"/icon-192.png"},{"destination":"/api/icon?v=512","source":"/icon-512.png"},{"destination":"/api/icon?v=maskable","source":"/icon-maskable-512.png"}]}

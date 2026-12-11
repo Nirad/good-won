@@ -79,6 +79,38 @@ def convert(s: dict) -> dict:
     }
 
 
+def compact_history(rows, now_text):
+    """Élagage de l'historique (2026-12-11) : pleine résolution sous 48 h,
+    dernière ligne de chaque heure entre 48 h et 30 jours, rien au-delà.
+    Les lignes illisibles sont conservées (jamais de perte sur un doute).
+    Le format des lignes gardées est inchangé."""
+    from datetime import datetime, timedelta
+
+    try:
+        now = datetime.fromisoformat(now_text)
+    except Exception:
+        return rows
+    full_after = now - timedelta(hours=48)
+    drop_after = now - timedelta(days=30)
+    kept = []
+    hourly = {}
+    for row in rows:
+        try:
+            ts = datetime.fromisoformat(row.split(",", 1)[0])
+        except Exception:
+            kept.append(row)
+            continue
+        if ts < drop_after:
+            continue
+        if ts >= full_after:
+            kept.append(row)
+        else:
+            hourly[ts.strftime("%Y-%m-%dT%H")] = row
+    merged = kept + [hourly[k] for k in sorted(hourly)]
+    merged.sort(key=lambda r: r.split(",", 1)[0])
+    return merged
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         print(__doc__, file=sys.stderr)
@@ -114,6 +146,7 @@ def main() -> int:
         rows = [r for r in hist.split(";") if r]
         if not rows or rows[-1].split(",")[0] not in (measured[:19], measured[11:19]):
             rows.append(entry)
+        rows = compact_history(rows, measured[:19])
         payload["history"] = ";".join(rows)
     elif hist:
         payload["history"] = hist

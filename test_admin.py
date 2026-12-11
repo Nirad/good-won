@@ -1,8 +1,11 @@
 """Tests hors-ligne de api/admin.py : urlopen mocké, aucun appel réel,
 aucun identifiant réel. Lancer : python3 -m unittest test_admin -v"""
 import importlib.util
+import io
 import json
 import os
+import threading
+import time
 import unittest
 import urllib.parse
 from pathlib import Path
@@ -644,3 +647,155 @@ class TestDirectory(AdminTestCase):
         self.assertEqual(code, 200, payload)
         self.assertFalse(payload["result"]["ivrs"]["ok"])
         self.assertTrue(payload["result"]["queues"]["ok"])
+
+
+class TestSnapshotParallel(AdminTestCase):
+    def test_five_reads_run_concurrently(self):
+        # Barrière à 5 parties : si les lectures redevenaient
+        # séquentielles, la première attendrait seule et la barrière
+        # casserait (BrokenBarrierError) au lieu de produire un snapshot.
+        barrier = threading.Barrier(5)
+        payloads = {
+            "getBalance": {"status": "success",
+                           "balance": {"current_balance": "1.5"}},
+            "getDIDsInfo": {"status": "success", "dids": []},
+            "getCDR": {"status": "success", "cdr": []},
+            "getRegistrationStatus": {"status": "success",
+                                      "registrations": []},
+        }
+
+        def fake_api(method, **params):
+            barrier.wait(timeout=10)
+            return payloads[method]
+
+        def fake_history():
+            barrier.wait(timeout=10)
+            return None
+
+        with mock.patch.object(admin, "api_call", side_effect=fake_api), \
+                mock.patch.object(admin, "fetch_history",
+                                  side_effect=fake_history):
+            snap = admin.build_snapshot()
+        self.assertEqual(snap["status"], "ok")
+        self.assertEqual(snap["balance"], 1.5)
+        self.assertNotIn("history", snap)
+
+    def test_parallel_error_still_propagates(self):
+        self.responses["getBalance"] = {"status": "ip_not_enabled"}
+        with self.assertRaises(admin.VoipmsError) as ctx:
+            admin.build_snapshot()
+        self.assertEqual(ctx.exception.code, "ip_not_enabled")
+
+
+class TestSnapshotStaleWhileRevalidate(AdminTestCase):
+    def setUp(self):
+        super().setUp()
+        admin._SNAP_CACHE.update(at=0.0, payload=None)
+        admin._SNAP_REFRESH.update(active=False)
+        self.addCleanup(admin._SNAP_CACHE.update, at=0.0, payload=None)
+        self.addCleanup(admin._SNAP_REFRESH.update, active=False)
+
+    def _wait_for_cache(self, expected, timeout=5.0):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if admin._SNAP_CACHE["payload"] == expected:
+                return True
+            time.sleep(0.01)
+        return False
+
+    def test_fresh_under_60s_served_without_build(self):
+        admin._SNAP_CACHE.update(at=time.time() - 30,
+                                 payload={"status": "cached"})
+        with mock.patch.object(admin, "build_snapshot",
+                               side_effect=AssertionError("build inattendu")):
+            self.assertEqual(admin.public_snapshot(), {"status": "cached"})
+
+    def test_stale_served_immediately_and_refreshed_in_background(self):
+        admin._SNAP_CACHE.update(at=time.time() - 120,
+                                 payload={"status": "stale"})
+        with mock.patch.object(admin, "build_snapshot",
+                               return_value={"status": "fresh"}) as build:
+            self.assertEqual(admin.public_snapshot(), {"status": "stale"})
+            self.assertTrue(self._wait_for_cache({"status": "fresh"}))
+            self.assertEqual(build.call_count, 1)
+
+    def test_background_refresh_is_single_flight(self):
+        admin._SNAP_CACHE.update(at=time.time() - 120,
+                                 payload={"status": "stale"})
+        release = threading.Event()
+        calls = []
+
+        def slow_build():
+            calls.append(1)
+            release.wait(timeout=10)
+            return {"status": "fresh"}
+
+        with mock.patch.object(admin, "build_snapshot",
+                               side_effect=slow_build):
+            self.assertEqual(admin.public_snapshot(), {"status": "stale"})
+            self.assertEqual(admin.public_snapshot(), {"status": "stale"})
+            deadline = time.monotonic() + 5
+            while not calls and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(len(calls), 1)
+            release.set()
+            self.assertTrue(self._wait_for_cache({"status": "fresh"}))
+            self.assertEqual(len(calls), 1)
+
+    def test_older_than_300s_builds_synchronously(self):
+        admin._SNAP_CACHE.update(at=time.time() - 400,
+                                 payload={"status": "ancient"})
+        with mock.patch.object(admin, "build_snapshot",
+                               return_value={"status": "fresh"}) as build:
+            self.assertEqual(admin.public_snapshot(), {"status": "fresh"})
+            self.assertEqual(build.call_count, 1)
+
+    def test_no_payload_builds_synchronously(self):
+        with mock.patch.object(admin, "build_snapshot",
+                               return_value={"status": "fresh"}):
+            self.assertEqual(admin.public_snapshot(), {"status": "fresh"})
+
+
+class TestSnapshotEdgeCacheHeaders(unittest.TestCase):
+    def _handler(self):
+        h = admin.handler.__new__(admin.handler)
+        sent = {"headers": {}}
+        h.send_response = lambda code: sent.update(code=code)
+        h.send_header = lambda k, v: sent["headers"].__setitem__(k, v)
+        h.end_headers = lambda: None
+        h.wfile = io.BytesIO()
+        return h, sent
+
+    def _get(self, path, result):
+        h, sent = self._handler()
+        h.path = path
+        h.headers = {}
+        with mock.patch.object(admin, "handle_request", return_value=result):
+            h.do_GET()
+        return sent
+
+    def test_snapshot_200_gets_edge_cache(self):
+        sent = self._get("/api/admin?action=snapshot", (200, {"ok": True}))
+        self.assertEqual(
+            sent["headers"].get("Cache-Control"),
+            "public, s-maxage=30, stale-while-revalidate=120")
+        self.assertEqual(
+            sent["headers"].get("Access-Control-Allow-Origin"), "*")
+
+    def test_snapshot_error_stays_no_store(self):
+        sent = self._get("/api/admin?action=snapshot",
+                         (502, {"ok": False}))
+        self.assertEqual(sent["headers"].get("Cache-Control"), "no-store")
+
+    def test_plain_get_stays_no_store(self):
+        sent = self._get("/api/admin", (200, {"ok": True}))
+        self.assertEqual(sent["headers"].get("Cache-Control"), "no-store")
+
+    def test_post_stays_no_store(self):
+        h, sent = self._handler()
+        h.headers = {"Content-Length": "2"}
+        h.rfile = io.BytesIO(b"{}")
+        with mock.patch.object(admin, "handle_request",
+                               return_value=(200, {"ok": True})):
+            h.do_POST()
+        self.assertEqual(sent["headers"].get("Cache-Control"), "no-store")

@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <title>Good won - Tableau de bord des stats</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#040918">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="preconnect" href="https://good-one-live.vercel.app" crossorigin>
 <link rel="dns-prefetch" href="https://good-one-live.vercel.app">
 <link rel="preload" href="./data.json" as="fetch" crossorigin="anonymous">
@@ -1035,6 +1041,7 @@ document.addEventListener("drop",e=>{const z=e.target.closest&&e.target.closest(
 hydrateCachedSnapshot();applyRoute();load();startRefreshTimer();setInterval(tick,1000);
 if(typeof window!=="undefined"&&window.addEventListener)window.addEventListener("hashchange",applyRoute);
 if(typeof window!=="undefined"&&window.addEventListener){window.addEventListener("online",()=>{if(state.view==="admin")render()});window.addEventListener("offline",()=>{if(state.view==="admin")render()})}
+try{if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){})})}}catch(e){}
 </script>
 </body>
 </html>

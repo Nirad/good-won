@@ -10,9 +10,11 @@ import hmac
 import json
 import os
 import re
+import threading
 import time
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler
 
@@ -377,7 +379,15 @@ def do_send_sms(params):
 
 # Public live snapshot GET ?action=snapshot: public dashboard data,
 # credentials stay in env, response sanitized, cached 60s in-process.
+# Au-delà de 60 s et jusqu'à 300 s : stale-while-revalidate en
+# processus (le payload en place est servi immédiatement, un seul
+# refresh reconstruit en arrière-plan) — le cache en processus ne
+# survit pas aux cold starts serverless, mais il évite qu'une requête
+# chanceuse paie la reconstruction complète pendant que les autres
+# continuent de servir le cache tiède.
 _SNAP_CACHE = {"at": 0.0, "payload": None}
+_SNAP_REFRESH = {"active": False}
+_SNAP_LOCK = threading.Lock()
 
 
 def _rows(value):
@@ -427,12 +437,32 @@ def build_snapshot():
     today = now.strftime("%Y-%m-%d")
     offset = int(now.utcoffset().total_seconds() // 3600) if now.utcoffset() else -5
     sip = env("VOIPMS_SIP_ACCOUNT")
-    balance_resp = api_call("getBalance")
-    dids_resp = api_call("getDIDsInfo")
-    cdr_resp = call_cdr(today, today, offset)
-    reg_resp = (
-        api_call("getRegistrationStatus", account=sip) if sip else {}
-    )
+    # Les 5 lectures sont indépendantes : en séquence elles coûtaient
+    # ~6 s en production (4 appels VoIP.ms + l'historique distant, au
+    # bord du timeout du frontend). En parallèle, le snapshot coûte le
+    # plus lent des appels, pas leur somme. Mêmes erreurs qu'avant :
+    # api_call lève VoipmsError (relancée par Future.result), call_cdr
+    # reste tolérant au no_cdr, fetch_history n'échoue jamais.
+    pool = ThreadPoolExecutor(max_workers=5)
+    try:
+        f_balance = pool.submit(api_call, "getBalance")
+        f_dids = pool.submit(api_call, "getDIDsInfo")
+        f_cdr = pool.submit(call_cdr, today, today, offset)
+        f_reg = pool.submit(
+            lambda: api_call("getRegistrationStatus", account=sip) if sip else {}
+        )
+        f_history = pool.submit(fetch_history)
+        balance_resp = f_balance.result()
+        dids_resp = f_dids.result()
+        cdr_resp = f_cdr.result()
+        reg_resp = f_reg.result()
+        history = f_history.result()
+    finally:
+        # wait=False : sur le chemin d'erreur, ne pas attendre les
+        # appels encore en vol (le comportement d'échec reste immédiat,
+        # comme en séquentiel); sur le chemin de succès, tout est déjà
+        # récolté.
+        pool.shutdown(wait=False)
     bal = _first(balance_resp.get("balance", balance_resp))
     dids = [
         {
@@ -500,15 +530,38 @@ def build_snapshot():
                     cost=round(cost_total, 4), **c),
         "recentCalls": recent[:50],
     }
-    history = fetch_history()
     if history:
         snapshot["history"] = history
     return snapshot
 
 
+def _refresh_snapshot_background():
+    try:
+        payload = sanitize(build_snapshot())
+        _SNAP_CACHE.update(at=time.time(), payload=payload)
+    except Exception:
+        pass  # le payload en place reste servi; un prochain appel réessaiera
+    finally:
+        with _SNAP_LOCK:
+            _SNAP_REFRESH["active"] = False
+
+
 def public_snapshot():
-    if _SNAP_CACHE["payload"] and time.time() - _SNAP_CACHE["at"] < 60:
-        return _SNAP_CACHE["payload"]
+    payload = _SNAP_CACHE["payload"]
+    if payload:
+        age = time.time() - _SNAP_CACHE["at"]
+        if age < 60:
+            return payload
+        if age < 300:
+            with _SNAP_LOCK:
+                start = not _SNAP_REFRESH["active"]
+                if start:
+                    _SNAP_REFRESH["active"] = True
+            if start:
+                threading.Thread(
+                    target=_refresh_snapshot_background, daemon=True
+                ).start()
+            return payload
     payload = sanitize(build_snapshot())
     _SNAP_CACHE.update(at=time.time(), payload=payload)
     return payload
@@ -876,20 +929,35 @@ def handle_request(method, headers, body, path=""):
 
 
 class handler(BaseHTTPRequestHandler):
-    def _send(self, code, payload, cors=False):
+    def _send(self, code, payload, cors=False, edge_cache=False):
         body = json.dumps(payload, ensure_ascii=False).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         if cors:
             self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Cache-Control", "no-store")
+        if edge_cache:
+            # Snapshot public seulement : l'edge Vercel peut servir la
+            # copie 30 s et la revalider en arrière-plan, ce qui absorbe
+            # les cold starts. Tout le reste (POST, admin, erreurs)
+            # reste no-store.
+            self.send_header(
+                "Cache-Control",
+                "public, s-maxage=30, stale-while-revalidate=120",
+            )
+        else:
+            self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
     def do_GET(self):
         code, payload = handle_request("GET", self.headers, b"", self.path)
-        self._send(code, payload, cors="action=snapshot" in (self.path or ""))
+        is_snapshot = "action=snapshot" in (self.path or "")
+        self._send(
+            code, payload,
+            cors=is_snapshot,
+            edge_cache=is_snapshot and code == 200,
+        )
 
     def do_POST(self):
         try:
