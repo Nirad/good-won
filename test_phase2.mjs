@@ -251,3 +251,76 @@ test("SMS public : câblage — carte dans l'Aperçu et déclencheur au rendu", 
   assert.ok(view.includes('showCard("sms")') && view.includes("smsCardHTML()"), "carte SMS absente de l'Aperçu");
   assert.ok(html.includes('loadSmsMeta()'), "déclencheur loadSmsMeta absent du rendu");
 });
+
+/* ============ Item 3 : exports CSV SMS et transactions (Admin) ============ */
+function makeHandler(state, smsF, results) {
+  const calls = [], downloads = [];
+  const code = sliceMod("function handleAdminAction", "window.GWAdmin");
+  const fn = new Function(
+    "state", "smsF", "voipmsCall", "downloadFile", "render", "lsSet", "LS_SMSF",
+    "loadSms", "vLoad", "fieldVal", "fmtNum", "audit", "ssDel", "SS_PWD",
+    "voipmsInit", "exportData", "testData", "copyLink", "handlePin", "clearAdminSettings",
+    code + ";return handleAdminAction"
+  )(
+    state, smsF,
+    async (action, params) => { calls.push({ action, params }); return results[action] || null; },
+    (name, content, type) => downloads.push({ name, content, type }),
+    () => {}, () => {}, "goodone.smsF",
+    () => {}, () => {}, () => "", (n) => String(n || ""), () => {}, () => {}, "goodone.adminPassword",
+    () => ({}), () => {}, () => {}, () => {}, () => {}, () => {}
+  );
+  return { fn, calls, downloads };
+}
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+test("CSV admin : boutons d'export présents dans les sections SMS et Transactions", () => {
+  const sec = sliceMod("function voipmsSection()", "function viewAdminImpl()");
+  const iSms = sec.indexOf("voipms-sms-csv"), iVm = sec.indexOf("Messagerie vocale");
+  assert.ok(iSms > 0 && iSms < iVm, "bouton CSV SMS absent de la section SMS");
+  const iTr = sec.indexOf("voipms-transactions-csv"), iCfg = sec.indexOf("Configuration (lecture seule)");
+  assert.ok(iTr > 0 && iTr < iCfg, "bouton CSV transactions absent de la section Transactions");
+});
+
+test("CSV admin : l'export SMS envoie format=csv avec les filtres appliqués et télécharge l'enveloppe", async () => {
+  const state = { voipms: { msg: "" }, data: null, audit: [] };
+  const smsF = { did: "4388208491", q: "code", days: 30, page: 1, size: 20 };
+  const { fn, calls, downloads } = makeHandler(state, smsF, {
+    sms: { csv: "date,direction\n2026-12-11,entrant", count: 3, total: 3, truncated: false, from: "2026-11-11", to: "2026-12-11" },
+  });
+  fn("voipms-sms-csv", {});
+  await flush();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].action, "sms");
+  assert.equal(calls[0].params.format, "csv");
+  assert.equal(calls[0].params.days, 30);
+  assert.equal(calls[0].params.query, "code");
+  assert.equal(calls[0].params.did, "4388208491");
+  assert.equal(downloads.length, 1);
+  assert.equal(downloads[0].name, "sms-filtres.csv");
+  assert.ok(downloads[0].content.includes("date,direction"));
+  assert.ok(state.voipms.msg.includes("3 lignes"), state.voipms.msg);
+  assert.ok(!state.voipms.msg.includes("tronqué"));
+});
+
+test("CSV admin : plafond signalé quand l'export SMS est tronqué", async () => {
+  const state = { voipms: { msg: "" }, data: null, audit: [] };
+  const { fn } = makeHandler(state, { did: "", q: "", days: 90, page: 1, size: 20 }, {
+    sms: { csv: "date\n", count: 5000, total: 8123, truncated: true, from: "", to: "" },
+  });
+  fn("voipms-sms-csv", {});
+  await flush();
+  assert.ok(state.voipms.msg.includes("tronqué à 5 000"), state.voipms.msg);
+});
+
+test("CSV admin : l'export transactions envoie format=csv et télécharge l'enveloppe", async () => {
+  const state = { voipms: { msg: "" }, data: null, audit: [] };
+  const { fn, calls, downloads } = makeHandler(state, { did: "", q: "", days: 90, page: 1, size: 20 }, {
+    transactions: { csv: "date,description,ammount\n2026-12-01,Frais,1.10", count: 12, total: 12, truncated: false, from: "2026-09-12", to: "2026-12-11" },
+  });
+  fn("voipms-transactions-csv", {});
+  await flush();
+  assert.equal(calls[0].action, "transactions");
+  assert.equal(calls[0].params.format, "csv");
+  assert.equal(downloads[0].name, "transactions.csv");
+  assert.ok(state.voipms.msg.includes("12 lignes"), state.voipms.msg);
+});

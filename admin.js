@@ -212,7 +212,8 @@ function voipmsSection(){
     +dids.map(x=>'<option value="'+esc(x.did||"")+'"'+(smsF.did===String(x.did||"")?" selected":"")+'>'+esc(maskNum(x.did||""))+'</option>').join("")+'</select>'
     +''+LF+'voipms-sms-q">Recherche</label><input '+FD+'voipms-sms-q" type="search" placeholder="Recherche" value="'+esc(smsF.q)+'">'
     +''+LF+'voipms-sms-days">Période</label><select '+FD+'voipms-sms-days">'+[[90,"90 jours"],[30,"30 jours"],[7,"7 jours"]].map(([n,l])=>'<option value="'+n+'"'+(smsF.days===n?" selected":"")+'>'+l+"</option>").join("")+'</select>'
-    +VB("sms-history",v)+'Charger et filtrer les SMS</button>';
+    +VB("sms-history",v)+'Charger et filtrer les SMS</button>'
+    +''+BB2+'voipms-sms-csv"'+BD(v)+'>Exporter les SMS filtrés (CSV serveur)</button>';
     if(v.smsHist){
       const srows=Array.isArray(v.smsHist.sms)?v.smsHist.sms:[];
       const tot=v.smsHist.total!=null?v.smsHist.total:srows.length;
@@ -248,7 +249,8 @@ function voipmsSection(){
       +rrows.slice(0,30).map(r=>'<div class="kv"><span class="k">'+esc(r.date||r.datetime||"")+'</span><span class="v">'+esc(maskNum(r.callerid||r.source||""))+' → '+esc(maskNum(r.destination||""))+' · '+esc(r.duration||"")+'</span></div>').join("");
     }
     h+=''+ES+''+SEC+'Transactions (90 jours)</h2>'
-    +VB("transactions",v)+'Charger les transactions</button>';
+    +VB("transactions",v)+'Charger les transactions</button>'
+    +''+BB2+'voipms-transactions-csv"'+BD(v)+'>Exporter les transactions (CSV serveur)</button>';
     if(v.transactions){
       const trows=Array.isArray(v.transactions.transactions)?v.transactions.transactions:[];
       h+='<p '+M13+'">'+trows.length+' transactions.</p>'
@@ -513,6 +515,8 @@ if(typeof confirm!=="undefined"&&!confirm("Envoyer ce SMS de "+fmtNum(did)+" à 
 voipmsCall("send_sms",{did:did,dst:dst,message:message}).then(r=>{if(r){state.voipms.msg="SMS envoyé à "+fmtNum(dst)+".";audit("VoIP.ms SMS envoyé","vers •••-"+dst.slice(-4))}render()})}
 else if(act==="voipms-sms-history"){smsF={did:fieldVal("voipms-sms-hist-did"),q:fieldVal("voipms-sms-q").trim(),days:Number(fieldVal("voipms-sms-days"))||90,page:1};lsSet(LS_SMSF,JSON.stringify(smsF));loadSms()}
 else if(act==="voipms-sms-page"){smsF.page=Math.max(1,smsF.page+(Number(adm.dataset.delta)||0));lsSet(LS_SMSF,JSON.stringify(smsF));loadSms()}
+else if(act==="voipms-sms-csv"){voipmsCall("sms",Object.assign({days:smsF.days,query:smsF.q,format:"csv"},smsF.did?{did:smsF.did}:{})).then(r=>{if(r&&typeof r.csv==="string"){downloadFile("sms-filtres.csv","\ufeff"+r.csv,"text/csv;charset=utf-8");state.voipms.msg="Export SMS téléchargé ("+r.count+" lignes"+(r.truncated?", tronqué à 5 000 — plafond serveur":"")+")"}render()})}
+else if(act==="voipms-transactions-csv"){voipmsCall("transactions",{format:"csv"}).then(r=>{if(r&&typeof r.csv==="string"){downloadFile("transactions.csv","\ufeff"+r.csv,"text/csv;charset=utf-8");state.voipms.msg="Export transactions téléchargé ("+r.count+" lignes"+(r.truncated?", tronqué à 5 000 — plafond serveur":"")+")"}render()})}
 else if(act==="voipms-voicemails"){vLoad("voicemails",{},"voicemails","Boîtes vocales chargées.")}
 else if(act==="voipms-vm-messages"){const mb=adm.dataset.mailbox;vLoad("voicemail_messages",{mailbox:mb},"vmMessages","Messages vocaux chargés.")}
 else if(act==="voipms-vm-mark"){const mb=adm.dataset.mailbox,folder=adm.dataset.folder,num=adm.dataset.num,listened=adm.dataset.listened==="1";
