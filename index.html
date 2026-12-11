@@ -1126,6 +1126,7 @@ const num=e.target.closest("[data-number]");if(num){navigate("#/numeros/"+encode
 document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.id==="pin-unlock")handlePin("pin-unlock")});
 document.addEventListener("input",e=>{if(e.target.id==="call-q"){state.adminFilter.q=e.target.value;state.selectedCall=null;render()}});
 document.addEventListener("change",e=>{const id=e.target.id;
+if(id.indexOf("calls-")==0&&id!="calls-q"){const b=appEl.querySelector("[data-calls-apply]");if(b)b.click();return}
 if(id==="call-status"){state.adminFilter.status=e.target.value;state.selectedCall=null;render()}
 else if(id==="call-direction"){state.adminFilter.direction=e.target.value;state.selectedCall=null;render()}
 else if(id==="cmp-a"){state.compareA=Number(e.target.value);render()}
