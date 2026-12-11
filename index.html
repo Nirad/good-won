@@ -251,6 +251,7 @@ const ICONS={
 grid:'<rect x=3 y=3 width=7 height=7 rx=1/><rect x=14 y=3 width=7 height=7 rx=1/><rect x=14 y=14 width=7 height=7 rx=1/><rect x=3 y=14 width=7 height=7 rx=1/>',
 phone:'<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/><path d="M15 3a6 6 0 0 1 6 6"/><path d="M15 7a2 2 0 0 1 2 2"/>',
 hash:'<line x1=4 x2=20 y1=9 y2=9/><line x1=4 x2=20 y1=15 y2=15/><line x1=10 x2=8 y1=3 y2=21/><line x1=16 x2=14 y1=3 y2=21/>',
+msg:'<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
 history:'<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
 heart:'<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/><path d="M3.22 12H9.5l.5-1 2 4.5 2-7 1.5 3.5h5.27"/>',
 cloud:'<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
@@ -304,7 +305,7 @@ function photoStale(){const sec=photoAgeSec();if(sec==null||sec<0)return true;co
 function headerStatus(){const d=state.data;if(!d)return state.error?"Injoignable":"Lecture…";if(!d.account||!d.account.registered)return"Hors ligne";if(state.error)return"Photo ancienne";return photoStale()?"Photo ancienne":"En ligne"}
 /* */
 const SS_PWD="goodone.adminPassword";
-const LS_MASK="goodone.mask",LS_REFRESH="goodone.refreshSec",LS_THRESH="goodone.thresholds",LS_NOTES="goodone.notes",LS_AUDIT="goodone.audit",LS_PIN="goodone.pinHash",LS_PHOTOS="goodone.photos",LS_SNAP="goodone.snapshotCache",LS_MODE="goodone.mode",LS_CALLSF="goodone.callsF",LS_SMSF="goodone.smsF",LS_PERIOD="goodone.period",LS_VIEWS="goodone.views",LS_SEEN="goodone.lastSeen",LS_CARDS="goodone.cards",LS_LASTREG="goodone.lastReg";
+const LS_MASK="goodone.mask",LS_REFRESH="goodone.refreshSec",LS_THRESH="goodone.thresholds",LS_NOTES="goodone.notes",LS_AUDIT="goodone.audit",LS_PIN="goodone.pinHash",LS_PHOTOS="goodone.photos",LS_SNAP="goodone.snapshotCache",LS_MODE="goodone.mode",LS_CALLSF="goodone.callsF",LS_SMSF="goodone.smsF",LS_PERIOD="goodone.period",LS_VIEWS="goodone.views",LS_SEEN="goodone.lastSeen",LS_CARDS="goodone.cards",LS_LASTREG="goodone.lastReg",LS_ATAB="goodone.aTab",LS_ACTF="goodone.actF";
 const lsGet=k=>{try{return typeof localStorage!=="undefined"?localStorage.getItem(k):null}catch(e){return null}};
 const lsSet=(k,v)=>{try{if(typeof localStorage!=="undefined")localStorage.setItem(k,v)}catch(e){}if(typeof scheduleTableauPush==="function"&&(k===LS_MASK||k===LS_REFRESH||k===LS_THRESH||k===LS_NOTES||k===LS_AUDIT))scheduleTableauPush()};
 const lsDel=k=>{try{if(typeof localStorage!=="undefined")localStorage.removeItem(k)}catch(e){}};
@@ -316,7 +317,7 @@ const savedCF=lsJSON(LS_CALLSF,{});
 const voipmsInit=()=>({status:null,cdr:null,msg:"",error:"",missing:[],busy:false,egressIp:"",smsHist:null,voicemails:null,vmMessages:null,recordings:null,transactions:null,directory:null,ipStatus:null,ipCheckedAt:0});
 let state={data:null,view:"apercu",period:["1h","6h","tout"].includes(lsGet(LS_PERIOD))?lsGet(LS_PERIOD):"tout",chart:"solde",selected:null,loading:false,error:false,mask:lsGet(LS_MASK)==="1",refreshSec:[15,30,60,0].includes(Number(lsGet(LS_REFRESH)))?Number(lsGet(LS_REFRESH)):30,lastFetch:null,lastFetchMs:null,lastStatus:null,lastError:"",testResult:"",adminMsg:"",
 thresholds:Object.assign({balance:5,age:5,rate:20},lsJSON(LS_THRESH,{})),notes:lsJSON(LS_NOTES,{}),audit:lsJSON(LS_AUDIT,[]),
-adminFilter:{q:"",status:"tout",direction:"tout"},cF:Object.assign({q:"",direction:"all",status:"all",period:"today"},savedCF.f||{}),cP:1,cS:savedCF.s||20,cD:null,cL:false,cE:"",smsMeta:null,smsMetaBusy:false,smsMetaErr:false,customize:false,numQ:"",selectedCall:null,compareA:0,compareB:null,imported:false,liveBackup:null,importMsg:"",importFileName:"",
+adminFilter:{q:"",status:"tout",direction:"tout"},cF:Object.assign({q:"",direction:"all",status:"all",period:"today"},savedCF.f||{}),cP:1,cS:savedCF.s||20,cD:null,cL:false,cE:"",aTab:["appels","activite"].includes(lsGet(LS_ATAB))?lsGet(LS_ATAB):"appels",actF:Object.assign({kind:"all"},lsJSON(LS_ACTF,{})),actD:null,actL:false,actE:"",hqcD:null,hqcL:false,hqcE:"",smsMeta:null,smsMetaBusy:false,smsMetaErr:false,customize:false,numQ:"",selectedCall:null,compareA:0,compareB:null,imported:false,liveBackup:null,importMsg:"",importFileName:"",
 pinHash:lsGet(LS_PIN)||"",localPhotos:lsJSON(LS_PHOTOS,[]),pinUnlocked:false,pinMsg:"",storageEst:null,storageAsked:false,adminSection:"vue-ensemble",mode:lsGet(LS_MODE)==="complet"?"complet":"simple",views:lsJSON(LS_VIEWS,[]),cards:lsJSON(LS_CARDS,null),
 voipms:voipmsInit()};
 function audit(action,detail){state.audit.unshift({at:new Date().toISOString(),action:action,detail:detail||""});state.audit=state.audit.slice(0,100);lsSet(LS_AUDIT,JSON.stringify(state.audit))}
@@ -341,7 +342,7 @@ function missedCount(){const seen=Number(lsGet(LS_SEEN)||0);if(!seen||!state.dat
 function alertBandHTML(){const a=alertList().find(x=>x.key==="balance");if(!a||a.ok)return"";return '<div class="banner" role="alert">⚠ <b>Solde bas</b> — '+esc(a.text)+".<br>"+esc(forecastText())+"</div>"}
 function accountHealthLine(){const d=state.data;if(!d)return"";const f=balanceForecast(),s=stats(photos()),failed=(d.cdr||{}).failed||0;return "Solde "+money(d.balance)+(f?" · ≈ "+(f.days<1?nf.format(Math.round(f.days*24))+" h":new Intl.NumberFormat("fr-CA",{maximumFractionDigits:1}).format(f.days)+" j")+" de réserve":"")+" · ligne en ligne "+pct(s.disp)+" ("+s.measured+" photos) · "+(failed?failed+" appel(s) échoué(s) aujourd'hui":"aucun incident aujourd'hui")}
 function chipsHTML(items,attr){return '<div class="chiprow">'+items.map(it=>'<button class="vchip" data-'+attr+'="'+it.v+'">'+esc(it.label)+(it.x?'<span class="vx" data-'+attr+'-x="'+it.v+'" aria-label="Supprimer">×</span>':"")+"</button>").join("")+"</div>"}
-function savedViewsHTML(ctx){const items=[];(state.views||[]).forEach((v,i)=>{if(v.c===ctx)items.push({label:v.n,v:i,x:true})});return (items.length?chipsHTML(items,ctx==="calls"?"data-cview":"data-sview"):"")+'<button class="btn secondary" style="margin:0 0 .7rem" data-save-view="'+ctx+'">☆ Enregistrer la vue</button>'}
+function savedViewsHTML(ctx){const items=[];(state.views||[]).forEach((v,i)=>{if(v.c===ctx)items.push({label:v.n,v:i,x:true})});return (items.length?chipsHTML(items,ctx==="calls"?"cview":ctx==="sms"?"sview":"aview"):"")+'<button class="btn secondary" style="margin:0 0 .7rem" data-save-view="'+ctx+'">☆ Enregistrer la vue</button>'}
 function callStatusKey(call){const u=String(call.disposition||"").toUpperCase();if(u.includes("NO ANSWER"))return"noanswer";if(u.includes("ANSWER"))return"answered";if(u.includes("BUSY"))return"busy";if(u.includes("CANCEL"))return"cancelled";if(u.includes("FAIL"))return"failed";return"other"}
 function callOther(call){return call.direction==="inbound"?String(call.callerid||"").replace(/\D/g,""):String(call.destination||"")}
 function filteredCalls(filter){const calls=(state.data&&state.data.recentCalls)||[];const f=filter||state.adminFilter;const q=f.q.trim().toLowerCase();return calls.map((call,index)=>({call,index})).filter(({call})=>{
@@ -387,6 +388,74 @@ const res=await publicCalls({period:f.period,direction:{inbound:"in",outbound:"o
 state.cL=false;
 if(res&&Array.isArray(res.items)){state.cD=res;state.cP=res.page||state.cP;render();return}
 state.cD=null;state.cE="Le serveur n'a pas répondu. Vérifie ta connexion, puis réessaie.";render()}
+/* --- Phase 3 : voie publique générique ---
+   Même patron que publicCalls : POST ./api/admin {action, params},
+   aucun mot de passe, jamais de session admin. Échec réseau, HTTP
+   non-200 ou action absente côté serveur : null — l'UI affiche
+   alors son repli honnête, jamais de données inventées. */
+async function publicAction(action,params){
+try{
+const r=await fetch("./api/admin",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:action,params:params||{}})});
+const payload=await r.json().catch(()=>null);
+if(!r.ok||!payload||!payload.ok)return null;
+return payload.result;
+}catch(e){return null}
+}
+/* --- Phase 3 (A) : fil d'activité unifié ---
+   L'action publique « public_activity » fusionne appels + SMS des
+   7 derniers jours côté serveur. Contrat réel : {periodDays,from,
+   to,total,count,truncated,events} (+ stale/staleReason/
+   cacheAgeSeconds en repli). Événement appel : {kind:"call",date,
+   direction:"inbound"|"outbound",status:"answered"|"missed"|
+   "failed",cause (langage clair ou null),callerid,destination,
+   description,durationSeconds,total}. Événement SMS : {kind:"sms",
+   date,direction,status:"sent"|"received",cause:null,did} —
+   AUCUN corps, AUCUN correspondant : seuls le DID, le sens, la
+   date et le statut existent, et c'est tout ce qui est rendu.
+   Le filtre Appels/SMS se fait ici, sur le fil déjà chargé (un
+   compte personnel : le volume est petit, le basculement est
+   instantané). */
+let activityLoadInFlight=false;
+function reloadActivity(){if(activityLoadInFlight)return;activityLoadInFlight=true;loadActivity().catch(()=>{}).then(()=>{activityLoadInFlight=false})}
+async function loadActivity(){
+state.actL=true;state.actE="";render();
+const res=await publicAction("public_activity",{});
+state.actL=false;
+if(res&&Array.isArray(res.events)){state.actD=res;render();return}
+state.actD=null;state.actE="Le fil d'activité n'est pas encore disponible côté serveur. Les appels restent consultables dans la vue Appels ci-dessus.";render()}
+function actNumber(ev){if(!ev)return"";if(ev.kind==="sms")return String(ev.did||"");return String(ev.direction==="inbound"?ev.callerid||"":ev.destination||"")}
+function actDigits(ev){return actNumber(ev).replace(/\D/g,"")}
+function actLabel(ev){const n=actNumber(ev),dg=n.replace(/\D/g,"");return dg.length>=7?esc(maskNum(n)):esc(n||"—")}
+function actPill(ev){
+if(ev.kind==="sms")return '<span class="pill gray">'+(ev.status==="sent"?"Envoyé":"Reçu")+"</span>";
+if(ev.status==="answered")return '<span class="pill ok">Répondu</span>';
+if(ev.status==="missed")return '<span class="pill amber">Sans réponse</span>';
+if(ev.status==="failed")return '<span class="pill rose">Échoué</span>';
+return '<span class="pill gray">'+esc(ev.status||"—")+"</span>"}
+function activityRowHTML(ev){
+const isCall=ev.kind==="call";
+const inbound=ev.direction==="inbound";
+const dg=actDigits(ev);
+const meta=[inbound?(isCall?"Entrant":"Reçu"):(isCall?"Sortant":"Envoyé"),dayLabel(parseDate(ev.date))+" · "+hmOf(ev.date),ev.cause||""].filter(Boolean).join(" · ");
+return '<div class="call"><span class="avatar '+(inbound?"in":"out")+'">'+icon(isCall?(inbound?"downleft":"upright"):"msg")+'</span><div style="min-width:0"><span class="num">'+actLabel(ev)+"</span> "+actPill(ev)
++'<div class="meta">'+esc(meta)+"</div>"
++(isCall&&ev.description?'<div class="desc">'+esc(ev.description)+"</div>":"")
++(dg.length>=7?'<div><button class="linkbtn" data-act-hist="'+dg+'">Historique du numéro</button></div>':"")
++"</div>"
++'<div class="right">'+(isCall&&ev.durationSeconds!=null?'<div class="mono" style="font-weight:700">'+dur(ev.durationSeconds)+"</div>":"")+(isCall&&ev.total!=null?'<div class="mono" style="font-weight:700">'+money4(ev.total)+"</div>":"")+"</div></div>"}
+function activitySectionHTML(){
+const f=state.actF,ad=state.actD;
+let h=''+SC+'Activité — appels et SMS</h2><p class="sub" style="margin-bottom:.4rem">Un seul fil pour ta ligne : appels et messages des 7 derniers jours, la cause en langage clair quand ça échoue. Les SMS n\'affichent jamais leur contenu.</p>';
+h+='<div style="margin-bottom:.7rem"><span class="seg" role="group" aria-label="Filtrer le fil">'+[["all","Tous"],["call","Appels seulement"],["sms","SMS seulement"]].map(([v,l])=>'<button data-act-kind="'+v+'" class="'+(f.kind===v?"active":"")+'" aria-pressed='+(f.kind===v)+">"+l+"</button>").join("")+"</span></div>";
+h+=savedViewsHTML("activity");
+if(!ad){
+h+=state.actE?'<p '+M14+';margin:.6rem 0">'+esc(state.actE)+'</p><button class="btn" data-act-retry>Réessayer</button>':'<p '+M14+';margin:.6rem 0" aria-live="polite">Chargement…</p>';
+return h+ES;
+}
+h+='<p class="muted" style="font-size:12.5px;line-height:1.5;margin:.2rem 0 0">Fil serveur · '+esc(ad.total!=null?ad.total:(ad.events||[]).length)+" événements · du "+esc(ad.from||"")+" au "+esc(ad.to||"")+(ad.truncated?" · plafonné : seuls les événements récents sont affichés":"")+(ad.stale?" · serveur injoignable : dernière copie connue affichée":"")+"</p>";
+const evs=(ad.events||[]).filter(ev=>f.kind==="all"||ev.kind===f.kind);
+h+=evs.length?evs.map(activityRowHTML).join(""):'<p '+M14+';margin:.6rem 0">Aucun événement pour ce filtre sur la période.</p>';
+return h+ES}
 function validateImport(obj){if(!obj||typeof obj!=="object"||Array.isArray(obj))return"Le fichier ne contient pas un objet JSON de données.";
 if(!parseDate(obj.measuredAt))return"Champ measuredAt manquant ou invalide.";
 if(!obj.account||typeof obj.account!=="object")return"Champ account manquant.";
@@ -553,6 +622,8 @@ h+=''+SC+'Détail du CDR</h2>'+bar("Répondus",c.answered,"var(--teal)")+bar("Sa
 const cf=state.cF,cd=state.cD;
 const fld=(id,label,inner)=>'<div>'+LF+''+id+'">'+label+"</label>"+inner+"</div>";
 const sel=(id,list,cur)=>'<select '+FD+''+id+'">'+list.map(([v,l])=>'<option value="'+v+'"'+(cur===v?" selected":"")+">"+l+"</option>").join("")+"</select>";
+h+='<div style="margin:0 0 1rem"><span class="seg" role="group" aria-label="Appels ou activité">'+[["appels","Appels"],["activite","Activité"]].map(([v,l])=>'<button data-atab="'+v+'" class="'+(state.aTab===v?"active":"")+'" aria-pressed='+(state.aTab===v)+">"+l+"</button>").join("")+"</span></div>";
+if(state.aTab==="activite"){h+=activitySectionHTML()}else{
 h+=''+SC+'Appels récents — le détail</h2><p class="sub" style="margin-bottom:.4rem">'+(cd?cd.total+" appels pour ces filtres":"Chargement des appels\u2026")+"</p>";
 h+=savedViewsHTML("calls");
 h+='<div class="calltools"><div class="frow frow3">'
@@ -577,6 +648,7 @@ h+=''+BBS+' data-export-calls'+(cd.items.length?"":" disabled")+">Exporter les a
 +''+BBS+' data-export-all'+">Exporter tous les appels filtrés (CSV serveur)</button>";
 }
 h+="</section>";
+}
 const last16=measuredPhotos(all).slice(-16);const maxC=Math.max(...last16.map(p=>p.calls||0),1);
 h+=''+SC+'Appels par photo mesurée</h2><div '+M13+'">'+(last16.length?"Les "+last16.length+" dernières photos mesurées":"Aucune photo mesurée conservée")+(archiveCount(all)?" · horodatages d'archive exclus, valeurs non conservées":"")+'</div><div class="bars">'+last16.map(p=>'<i style="height:'+Math.max(4,(p.calls||0)/maxC*100)+'%" title="'+esc(hmOf(p.measuredAt))+" : "+(p.calls==null?"non conservés":p.calls)+'"></i>').join("")+"</div></section>";
 h+=''+SC+'Relevés par photo</h2>'+all.slice(-20).reverse().map(p=>'<div class="relrow"><span><span class="mono" style="font-weight:700">'+hmOf(p.measuredAt)+'</span> <span class="muted">'+esc(dayLabel(parseDate(p.measuredAt)))+'</span></span><span class="muted">'+(p.archive?"archive — valeurs non conservées":(p.calls==null?"appels non conservés pour cette photo":p.calls+" appels · "+p.answered+" répondus")+(p.minutes!=null?" · "+nf.format(p.minutes)+" min · "+money4(p.cost):""))+"</span></div>").join("")+"</section>";
@@ -626,6 +698,57 @@ return h}
 /* --- Views — Santé --- */
 function uptime(){const E=parseDate(state.data.measuredAt);if(!E)return null;const ps=photos().filter(p=>p.registered!=null).map(p=>[parseDate(p.measuredAt),p.registered]).filter(r=>r[0]&&r[0]<=E);if(ps.length<2)return null;const W=h=>{const w=E-h*36e5;let u=0,c=0,d=0,f=0;ps.forEach((r,i)=>{const a=Math.max(r[0],w),b=Math.min(i+1<ps.length?ps[i+1][0]:E,E);if(i&&ps[i-1][1]&&!r[1]&&r[0]>w)f++;if(b>a){c+=b-a;r[1]?u+=b-a:d+=b-a}});return c<h*18e5?null:{p:u/c*100,d:d,f:f}};let l=null;ps.forEach((r,i)=>{if(i&&ps[i-1][1]&&!r[1]){let d=null;for(let j=i+1;j<ps.length;j++)if(ps[j][1]){d=ps[j][0]-r[0];break}l={t:r[0],d:d}}});return{w24:W(24),w7:W(168),l:l}}
 const fmtDur=ms=>{const m=Math.max(1,Math.round(ms/6e4));return m<60?m+" min":(m/60|0)+" h "+("0"+m%60).slice(-2)};
+/* --- Phase 3 (B) : Santé qualité × coût ---
+   L'action publique « public_health_qc » croise, par destination
+   sur 30 jours, taux d'échec ET coût. Contrat réel : {periodDays,
+   from,to,count,destinations:[{destination,calls,answered,failed,
+   failureRatePct,minutes,totalCost,avgCostPerCall,watch}]}
+   (+ stale/staleReason/cacheAgeSeconds en repli). La destination
+   est le libellé CDR (ratecenter) ou le numéro composé. Le drapeau
+   « watch » (serveur) = échec ≥ 30 % ET top 3 des coûts ET coût
+   > 0 ET ≥ 3 appels. Aucun score de qualité audio inventé :
+   VoIP.ms n'expose ni MOS ni jitter, on croise ce que le CDR dit. */
+async function loadHealthQc(){
+if(state.hqcL)return;state.hqcL=true;state.hqcE="";render();
+const res=await publicAction("public_health_qc",{});
+state.hqcL=false;
+if(res&&Array.isArray(res.destinations)){state.hqcD=res;render();return}
+state.hqcD=null;state.hqcE="Le croisement qualité × coût n'est pas encore disponible côté serveur.";render()}
+function hqcDest(r){const dg=String((r&&r.destination)||"").replace(/\D/g,"");return dg.length>=7?esc(maskNum(r.destination)):esc((r&&r.destination)||"—")}
+function healthQcHTML(){
+let h=''+SC+'Qualité × coût — par destination (30 jours)</h2>';
+const q=state.hqcD;
+if(!q){
+h+=state.hqcE?'<p '+M14+';margin:.6rem 0">'+esc(state.hqcE)+'</p><button class="btn" data-hqc-retry>Réessayer</button>':'<p '+M14+';margin:.6rem 0" aria-live="polite">Chargement…</p>';
+return h+ES;
+}
+const rows=q.destinations||[];
+h+='<p class="muted" style="font-size:12.5px;line-height:1.5;margin:0 0 .4rem">Serveur · '+esc(q.count!=null?q.count:rows.length)+' destinations · du '+esc(q.from||"")+" au "+esc(q.to||"")+(q.stale?" · serveur injoignable : dernière copie connue affichée":"")+"</p>";
+if(!rows.length){h+='<p '+M14+';margin:.4rem 0">Aucune destination sur la période.</p>';return h+ES}
+const watch=rows.filter(r=>r.watch);
+const topWatch=watch.length?watch.reduce((a,b)=>Number(b.totalCost||0)>Number(a.totalCost||0)?b:a):null;
+h+='<div class="tablewrap"><table class="minitable"><thead><tr><th>Destination</th><th>Appels</th><th>Échec %</th><th>Minutes</th><th>Coût</th><th>Par appel</th></tr></thead><tbody>'
++rows.map(r=>'<tr'+(r.watch?' style="background:rgba(251,113,133,.10)"':"")+'><td class="mono">'+hqcDest(r)+(r.watch?' <span class="pill rose">À surveiller</span>':"")+"</td><td>"+esc(r.calls)+"</td><td>"+pct(Number(r.failureRatePct)||0)+"</td><td>"+nf.format(Number(r.minutes)||0)+"</td><td>"+money4(r.totalCost)+"</td><td>"+(r.avgCostPerCall!=null?money4(r.avgCostPerCall):"—")+"</td></tr>").join("")
++"</tbody></table></div>";
+h+=watch.map(r=>'<p style="font-size:14px;line-height:1.55;margin:.7rem 0 0;color:var(--rose)">⚠ <b>'+hqcDest(r)+"</b> : échoue souvent ("+pct(Number(r.failureRatePct)||0)+" d'échecs) et "+(r===topWatch?"coûte le plus cher":"coûte cher")+" de la période ("+money4(r.totalCost)+").</p>").join("");
+h+='<p '+M12+';margin:.6rem 0 0">Le drapeau « à surveiller » croise taux d\'échec et coût : ce qui échoue souvent ET coûte cher mérite un regard avant le reste. Aucun score audio : VoIP.ms ne fournit ni MOS ni jitter.</p>';
+return h+ES}
+/* --- Phase 3 (S1) : disponibilité depuis l'historique LOCAL ---
+   Calculée uniquement sur les photos accumulées par CE navigateur
+   (recordPhoto → goodone.photos, plus la photo courante) : aucune
+   donnée serveur requise. Même méthode que uptime() : chaque photo
+   couvre jusqu'à la suivante; une fenêtre n'est affichée que si
+   l'historique local en couvre au moins la moitié — sinon « — » et
+   l'étiquette de couverture dit exactement ce qu'on a. */
+function localSeries(){const rows=[];const put=r=>{if(!r||r.registered==null||!parseDate(r.measuredAt))return;const row={measuredAt:r.measuredAt,registered:!!r.registered};const i=rows.findIndex(x=>x.measuredAt===row.measuredAt);if(i>=0)rows[i]=row;else rows.push(row)};(Array.isArray(state.localPhotos)?state.localPhotos:[]).forEach(put);const d=state.data;if(d)put({measuredAt:d.measuredAt,registered:!!(d.account||{}).registered});rows.sort((a,b)=>parseDate(a.measuredAt)-parseDate(b.measuredAt));return rows}
+function localUptime(){const ps=localSeries();if(ps.length<2)return null;const E=parseDate(ps[ps.length-1].measuredAt);const win=h=>{const w=E-h*36e5;let u=0,c=0,dn=0,f=0;ps.forEach((r,i)=>{const t=parseDate(r.measuredAt),nx=i+1<ps.length?parseDate(ps[i+1].measuredAt):E;const a=Math.max(t,w),b=Math.min(nx,E);if(i&&ps[i-1].registered&&!r.registered&&t>w)f++;if(b>a){c+=b-a;r.registered?u+=b-a:dn+=b-a}});return c<h*18e5?null:{p:u/c*100,f:f,d:dn}};return{n:ps.length,since:ps[0].measuredAt,w24:win(24),w7:win(168)}}
+function localUptimeHTML(){
+let h=''+SC+'Disponibilité de la ligne — historique local</h2>';
+const u=localUptime();
+if(!u){h+='<p '+M13+';margin:0">Pas encore d\'historique local dans ce navigateur : la disponibilité se calculera toute seule, photo après photo. Rien n\'est inventé en attendant.</p>';return h+ES}
+const D="—";
+h+='<div class="stats3">'+ST("En ligne · 24 h",u.w24?pct(u.w24.p):D)+ST("En ligne · 7 j",u.w7?pct(u.w7.p):D)+ST("Chutes · 7 j",u.w7?u.w7.f:D)+'</div><p '+M13+';margin:.7rem 0 0">Temps désenregistré : 24 h '+(u.w24?fmtDur(u.w24.d):D)+" · 7 j "+(u.w7?fmtDur(u.w7.d):D)+'</p><p '+M12+';margin:.5rem 0 0">Calculé sur '+u.n+" photo"+(u.n===1?"":"s")+" locale"+(u.n===1?"":"s")+" depuis le "+esc(dayLabel(parseDate(u.since)))+" — ce navigateur seulement."+(u.w24?"":" Recul insuffisant pour la fenêtre 24 h : elle s'affichera dès qu'il y aura environ 12 h de photos.")+"</p>";
+return h+ES}
 /* Coûts (Lot B) : le coût d'une photo est le coût cumulé du jour à ce
    moment-là, donc la dépense d'un jour = le max observé ce jour-là.
    Projection = solde / dépense moyenne par jour présent dans
@@ -642,6 +765,8 @@ h+='<section class="card"><svg class="gauge" viewBox="0 0 200 118" role="img" ar
 +'<p class="muted" style="text-align:center;font-size:13px;margin:.2rem 0 .8rem">'+s.reg+" photos sur "+s.measured+" en ligne · "+pct(rate)+' d\'appels répondus</p><div class="stats3">'+ST("Disponibilité",pct(s.disp))+ST("Appels répondus",pct(rate))+ST("Photos mesurées",measuredPhotos(all).length)+"</div>"+(archiveCount(all)?'<p '+M12+';margin:.7rem 0 0">'+archiveCount(all)+' horodatages d\'archive exclus : valeurs non conservées.</p>':"")+"</section>";
 const u=uptime(),D="—";h+=''+SC+'Disponibilité</h2><div class="stats3">'+ST("Enregistré · 24 h",u&&u.w24?pct(u.w24.p):D)+ST("Enregistré · 7 j",u&&u.w7?pct(u.w7.p):D)+ST("Chutes · 7 j",u&&u.w7?u.w7.f:D)+'</div><p '+M13+';margin:.7rem 0 0">Désenregistré (7 j) : '+(u&&u.w7?fmtDur(u.w7.d):D)+" · Dernière chute : "+(!u?D:u.l?dayLabel(u.l.t)+" · "+hm(u.l.t)+(u.l.d==null?" — en cours":" — "+fmtDur(u.l.d)):"Aucune")+"</p></section>";
 const ct=costTrends();h+=''+SC+'Coûts et projection du solde</h2><div class="stats3">'+ST("Dépensé",ct?money4(ct.total):D)+ST("Par jour",ct?money4(ct.rate):D)+ST("Jours de solde",ct&&ct.daysLeft!=null?nf.format(Math.round(ct.daysLeft)):D)+'</div><p '+M13+';margin:.7rem 0 0">'+(ct?ct.days.map(x=>esc(x.k.slice(5))+" : "+money4(x.cost)).join(" · ")+"<br>Sur "+ct.n+" jour(s) d'historique"+(ct.daysLeft!=null?" · Épuisement estimé : "+esc(dayLabel(new Date(ct.exhaust)))+" (estimation, hors frais mensuels).":" · Aucune dépense mesurée : pas de projection."):"Historique insuffisant pour calculer les coûts.")+"</p></section>";
+h+=healthQcHTML();
+h+=localUptimeHTML();
 const expl=[["Enregistré = ta ligne est branchée","Quand le compte SIP est enregistré, ton application peut recevoir et passer des appels. Le renouvellement se refait tout seul, photo après photo."],["Répondus = les appels qui ont abouti","Le taux répondu compare les répondus au total du jour. Les échoués incluent souvent des numéros testés ou injoignables — pas forcément un problème de ligne."],["2FA rejeté ≠ ligne brisée","Un service comme Credit Karma peut refuser un numéro détecté comme VoIP : ça parle de sa vérification, pas de ta ligne — appels et SMS fonctionnent."]];
 h+=expl.map(e=>''+SC+''+e[0]+'</h2><p class="muted" style="line-height:1.55;font-size:14px;margin:0">'+e[1]+"</p></section>").join("");
 h+='<h2 style="margin:.4rem 0 .8rem">Par numéro</h2>'+(d.dids.length?d.dids.map(numberCard).join(""):'<section class="card"><p class="muted" style="margin:0;font-size:14px">Aucun numéro dans la dernière photo.</p>'+ES+'');
@@ -697,7 +822,7 @@ return}
 if(state.error&&!d){app.innerHTML='<div class="center" role="alert">data.json injoignable.<br>'+(state.lastError?esc(state.lastError)+"<br>":"")+'<button class="retry" data-refresh>Réessayer</button></div>';return}
 if(!d){app.innerHTML='<div class="center">Lecture…</div>';return}
 app.innerHTML=importBanner+{apercu:viewApercu,appels:viewAppels,numeros:viewNumeros,detail:viewDetail,historique:viewHistorique,sante:viewSante,admin:viewAdmin}[state.view]();
-tick();restoreFocus();if(state.view==="appels"&&!state.cD&&!state.cL&&!state.cE)reloadCalls();if(state.view==="apercu"&&d&&showCard("sms")&&!state.smsMeta&&!state.smsMetaBusy&&!state.smsMetaErr)loadSmsMeta()}
+tick();restoreFocus();if(state.view==="appels"&&!state.cD&&!state.cL&&!state.cE)reloadCalls();if(state.view==="appels"&&state.aTab==="activite"&&!state.actD&&!state.actL&&!state.actE)reloadActivity();if(state.view==="sante"&&!state.hqcD&&!state.hqcL&&!state.hqcE)loadHealthQc();if(state.view==="apercu"&&d&&showCard("sms")&&!state.smsMeta&&!state.smsMetaBusy&&!state.smsMetaErr)loadSmsMeta()}
 /* */
 function tick(){const age=byId("age");if(age)age.textContent=headerAgeText();const fb=byId("fresh-badge"),fbt=byId("fresh-badge-text");if(fb&&fbt){fbt.textContent=freshBadgeText();fb.className="freshbadge"+(photoStale()?" stale":"")}const ol=byId("online-label");if(ol)ol.textContent=headerStatus();const od=byId("online-dot");if(od)od.className="dot "+(headerStatus()==="En ligne"?"on":"off");const cd=byId("countdown");if(!cd||!state.data)return;const acct=state.data.account,next=parseDate(acct.registerNext);const bar=byId("regbar");const wait=()=>{cd.textContent="En attente de la prochaine photo";cd.style.fontSize="18px";cd.style.whiteSpace="normal"};
 if(!acct.registered){const k=lastRegKnown(),kn=k?parseDate(k.registerNext):null;if(kn){cd.textContent=hms(kn);cd.style.fontSize="18px";cd.style.whiteSpace="normal";if(bar)bar.style.width="0%"}else wait();return}
@@ -729,13 +854,20 @@ if(e.target.closest("[data-export-calls]")){exportShownCalls();return}
 if(e.target.closest("[data-export-all]")){exportAllCalls();return}
 if(e.target.closest("[data-calls-apply]")){state.cF={q:fieldVal("calls-q").trim(),direction:fieldVal("calls-direction")||"all",status:fieldVal("calls-status")||"all",period:fieldVal("calls-period")||"today"};state.cS=Number(fieldVal("calls-size"))||20;state.cP=1;state.cD=null;lsSet(LS_CALLSF,JSON.stringify({f:state.cF,s:state.cS}));reloadCalls();return}
 if(e.target.closest("[data-calls-retry]")){state.cE="";reloadCalls();return}
+const atb=e.target.closest("[data-atab]");if(atb){state.aTab=atb.dataset.atab;lsSet(LS_ATAB,state.aTab);render();return}
+const akk=e.target.closest("[data-act-kind]");if(akk){state.actF.kind=akk.dataset.actKind;lsSet(LS_ACTF,JSON.stringify(state.actF));render();return}
+if(e.target.closest("[data-act-retry]")){state.actE="";reloadActivity();return}
+const ah=e.target.closest("[data-act-hist]");if(ah){state.cF={q:ah.dataset.actHist,direction:"all",status:"all",period:"30d"};state.cP=1;state.cD=null;state.aTab="appels";lsSet(LS_ATAB,state.aTab);lsSet(LS_CALLSF,JSON.stringify({f:state.cF,s:state.cS}));reloadCalls();render();return}
+if(e.target.closest("[data-hqc-retry]")){state.hqcE="";loadHealthQc();return}
+const avx=e.target.closest("[data-aview-x]");if(avx){state.views.splice(Number(avx.dataset.aviewX),1);lsSet(LS_VIEWS,JSON.stringify(state.views));render();return}
+const av=e.target.closest("[data-aview]");if(av){const vw=state.views[Number(av.dataset.aview)];if(vw){state.actF=Object.assign({kind:"all"},vw.f);lsSet(LS_ACTF,JSON.stringify(state.actF));render()}return}
 const pgB=e.target.closest("[data-calls-page],[data-calls-goto]");if(pgB&&state.cD){const gp=pgB.dataset.callsGoto?Number(pgB.dataset.callsGoto):state.cP+Number(pgB.dataset.callsPage);if(gp>=1&&gp<=state.cD.pages&&gp!==state.cP){state.cP=gp;reloadCalls()}return}
 const setF=(id,val)=>{const el=byId(id);if(el)el.value=val};
 const vx=e.target.closest("[data-cview-x]");if(vx){state.views.splice(Number(vx.dataset.cviewX),1);lsSet(LS_VIEWS,JSON.stringify(state.views));render();return}
 const vc=e.target.closest("[data-cview]");if(vc){const vw=state.views[Number(vc.dataset.cview)];if(vw){state.cF=Object.assign({q:"",direction:"all",status:"all",period:"today"},vw.f);state.cS=vw.s||20;state.cP=1;state.cD=null;["q","direction","status","period"].forEach(k=>setF("calls-"+k,state.cF[k]));setF("calls-size",String(state.cS));lsSet(LS_CALLSF,JSON.stringify({f:state.cF,s:state.cS}));reloadCalls()}return}
 const svx=e.target.closest("[data-sview-x]");if(svx){state.views.splice(Number(svx.dataset.sviewX),1);lsSet(LS_VIEWS,JSON.stringify(state.views));render();return}
 const svv=e.target.closest("[data-sview]");if(svv){const vw=state.views[Number(svv.dataset.sview)];if(vw&&window.GWAdmin&&window.GWAdmin.applySmsView)window.GWAdmin.applySmsView(vw);return}
-const svb=e.target.closest("[data-save-view]");if(svb){const nm=typeof prompt!=="undefined"?(prompt("Nom de la vue :")||"").trim():"";if(nm){if(svb.dataset.saveView==="sms"&&window.GWAdmin&&window.GWAdmin.smsViewFilters)state.views.push({n:nm,c:"sms",f:window.GWAdmin.smsViewFilters()});else state.views.push({n:nm,c:"calls",f:Object.assign({},state.cF),s:state.cS});lsSet(LS_VIEWS,JSON.stringify(state.views));render()}return}
+const svb=e.target.closest("[data-save-view]");if(svb){const nm=typeof prompt!=="undefined"?(prompt("Nom de la vue :")||"").trim():"";if(nm){if(svb.dataset.saveView==="sms"&&window.GWAdmin&&window.GWAdmin.smsViewFilters)state.views.push({n:nm,c:"sms",f:window.GWAdmin.smsViewFilters()});else if(svb.dataset.saveView==="activity")state.views.push({n:nm,c:"activity",f:Object.assign({},state.actF)});else state.views.push({n:nm,c:"calls",f:Object.assign({},state.cF),s:state.cS});lsSet(LS_VIEWS,JSON.stringify(state.views));render()}return}
 const callBtn=e.target.closest("[data-call-index]");if(callBtn){state.selectedCall=Number(callBtn.dataset.callIndex);render();return}
 const rs=e.target.closest("[data-refreshsec]");if(rs){state.refreshSec=Number(rs.dataset.refreshsec);lsSet(LS_REFRESH,String(state.refreshSec));startRefreshTimer();state.adminMsg=state.refreshSec?"Rafraîchissement auto : "+state.refreshSec+" s.":"Rafraîchissement auto arrêté.";audit("Réglage modifié","rafraîchissement "+(state.refreshSec?state.refreshSec+" s":"arrêté"));render();return}
 const num=e.target.closest("[data-number]");if(num){navigate("#/numeros/"+encodeURIComponent(num.dataset.number));return}
