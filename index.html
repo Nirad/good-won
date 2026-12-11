@@ -28,7 +28,7 @@ summary{min-height:44px;display:flex;align-items:center}
 .wrap{max-width:42rem;margin:0 auto;padding:1rem 1rem 8rem}
 header{display:flex;align-items:center;gap:.6rem;padding:calc(.35rem + env(safe-area-inset-top)) 0 1rem}
 .dot{width:10px;height:10px;border-radius:50%;flex:none}
-.dot.on{background:var(--ok)}.dot.off{background:var(--amber)}
+.dot.on,.tl.ok:before{background:var(--ok)}.dot.off,
 .online{font-weight:700;font-size:14px}
 .age{color:var(--muted);font-size:13px}
 .refresh{position:relative;margin-left:auto;width:44px;height:44px;flex:none;border-radius:50%;background:var(--card);border:1px solid var(--border);display:grid;place-items:center;color:var(--accent-light)}
@@ -100,7 +100,7 @@ h3{font-size:15px;margin:1rem 0 .45rem}
 .bar-track{height:10px;margin-top:.35rem}
 .bar-track>i{display:block;height:100%;border-radius:999px}
 .call{display:flex;gap:.8rem;padding:.85rem 0;border-bottom:1px solid var(--border)}
-.call:last-child{border-bottom:0}
+.call:last-child,.relrow:last-child,.trow:last-child,.kv:last-child,.minitable tr:last-child td,.auditrow:last-child,.hublink:last-child{border-bottom:0}
 .avatar{width:40px;height:40px;flex:none;border-radius:50%;display:grid;place-items:center}
 .avatar svg{width:18px;height:18px}
 .avatar.in,.avatar.out{background:var(--accent-bg);color:var(--accent-light)}
@@ -118,12 +118,10 @@ h3{font-size:15px;margin:1rem 0 .45rem}
 .bars>i{background:linear-gradient(180deg,var(--accent-light),var(--accent))}
 .relrow,.kv{display:flex;justify-content:space-between;padding:.65rem 0;border-bottom:1px solid var(--border)}
 .relrow{flex-wrap:wrap;gap:.4rem .8rem;font-size:13px}
-.relrow:last-child{border-bottom:0}
 .thead,.trow{display:grid;grid-template-columns:1.7fr .55fr .55fr .8fr 1fr;gap:.4rem;align-items:center}
 .thead,.minitable th{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.04em;border-bottom:1px solid var(--border)}
 .thead{font-weight:700;padding-bottom:.6rem}
 .trow{width:100%;padding:.8rem 0;border-bottom:1px solid var(--border);font-size:13px}
-.trow:last-child{border-bottom:0}
 .trow .num{font-size:17px}
 .trow .city{color:var(--muted);font-size:12px}
 .ok-ic{color:var(--ok)}.bad-ic{color:var(--rose)}
@@ -131,7 +129,6 @@ h3{font-size:15px;margin:1rem 0 .45rem}
 .backpill,.adminchip{display:inline-flex;align-items:center;min-height:44px;border:1px solid var(--border);border-radius:999px;font-weight:700;font-size:13px}
 .backpill{background:var(--accent-bg);color:var(--accent-light);padding:.4rem .9rem;margin-bottom:1rem}
 .kv{gap:1rem;font-size:14px}
-.kv:last-child{border-bottom:0}
 .kv .k{color:var(--muted)}
 .kv .v{font-weight:600;text-align:right;overflow-wrap:anywhere}
 .timeline{position:relative;margin-left:.4rem;padding-left:1.4rem}
@@ -154,7 +151,6 @@ textarea.field{min-height:74px;resize:vertical;line-height:1.45}
 .minitable{width:100%;border-collapse:collapse;font-size:13px}
 .minitable th{text-align:left;padding:.45rem .3rem}
 .minitable td{padding:.55rem .3rem;border-bottom:1px solid var(--border);vertical-align:top}
-.minitable tr:last-child td{border-bottom:0}
 .alertok,.alertbad{border-radius:20px;padding:.8rem 1rem;margin-top:.7rem;font-size:14px;line-height:1.5}
 .alertok{background:rgba(52,211,153,.12);border:1px solid var(--ok)}
 .alertbad{background:rgba(251,113,133,.12);border:1px solid var(--rose)}
@@ -165,21 +161,18 @@ textarea.field{min-height:74px;resize:vertical;line-height:1.45}
 .callbtn{width:100%;text-align:left}
 .call>*{min-width:0}
 .auditrow{padding:.6rem 0;border-bottom:1px solid var(--border);font-size:13px;line-height:1.45}
-.auditrow:last-child{border-bottom:0}
 .btn.secondary{background:var(--inner);color:var(--text)}
 .btn:disabled{opacity:.55;cursor:default}
 .adminnav{position:relative;display:flex;flex-wrap:wrap;align-items:center;width:100%;min-height:44px;gap:.45rem;overflow:visible;padding:.15rem 0 .9rem;margin:0}
 .adminnav::-webkit-scrollbar{display:none}
 .adminchip{flex:0 0 auto;min-width:44px;justify-content:center;line-height:1.2;background:var(--card);color:var(--muted);padding:.45rem .8rem;text-decoration:none;white-space:nowrap}
 .hublink{min-height:44px;padding:.7rem .2rem;border-bottom:1px solid var(--border);color:var(--text);text-decoration:none;font-size:14px}
-.hublink:last-child{border-bottom:0}
 .hublink .txt{flex:1;min-width:0;font-weight:700}.hublink small{font-weight:400}
 .admin-ic{width:40px;height:40px;flex:none;border-radius:50%;background:var(--accent-bg);color:var(--accent-light);display:grid;place-items:center}
 .admin-ic svg{width:19px;height:19px}
 .hublink small{display:block;color:var(--muted);font-size:12px;margin-top:.15rem;line-height:1.4}
 .adminchip.active{background:var(--accent);color:#fff;border-color:var(--accent);box-shadow:0 0 0 1px var(--accent-light) inset}
 .admin-section{overflow:hidden}
-.admin-section .tablewrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
 .auditrow,.admin-section .kv .v{overflow-wrap:anywhere}
 .numcard>span,.numcard .num,.numcard .meta,.trow .city{min-width:0;overflow-wrap:anywhere}
 .relrow>span{min-width:0;overflow-wrap:anywhere}
@@ -223,14 +216,19 @@ textarea.field{min-height:74px;resize:vertical;line-height:1.45}
 
 .field::placeholder{color:var(--muted);opacity:1}
 select.field{appearance:none;-webkit-appearance:none;padding-right:2.4rem;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2360a5fa' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right .9rem center}
-.kv{flex-wrap:wrap}.kv .k{min-width:0}.tl .spread{flex-wrap:wrap}
-.tl.ok:before{background:var(--ok)}.tl.off:before{background:var(--amber)}.tl.archive:before{background:var(--border)}
+.kv{flex-wrap:wrap}.kv .k{min-width:0}.tl .spread{flex-wrap:wrap}.tl.off:before{background:var(--amber)}.tl.archive:before{background:var(--border)}
 .minitable{min-width:28rem}.minitable th:nth-child(n+2),.minitable td:nth-child(n+2){text-align:right;font-family:var(--mono)}
 .stats3{display:grid;grid-template-columns:repeat(3,1fr);gap:.7rem}
 @media(max-width:420px){.stats3 .label{font-size:10.5px}.stats3 .v{font-size:16px}.stats3 .inner{padding:.65rem}}
 .importsteps{margin:.4rem 0 0;padding-left:1.2rem;color:var(--muted);font-size:13.5px;line-height:1.65}
 .stat{min-width:0}.stat .label{overflow-wrap:anywhere}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+.chiprow{display:flex;flex-wrap:wrap;gap:.45rem;margin:.2rem 0 .7rem}
+.vchip{display:inline-flex;align-items:center;gap:.35rem;min-height:44px;border:1px solid var(--border);background:var(--inner);color:var(--text);border-radius:999px;padding:.4rem .8rem;font-size:13px;font-weight:700;cursor:pointer}
+.vchip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.vchip .vx{font-weight:800;opacity:.75;padding:.1rem .2rem}
+.navbdg{position:absolute;top:1px;right:calc(50% - 21px);background:var(--rose);color:#fff;border-radius:999px;font-size:10px;font-weight:800;line-height:1.35;padding:.02rem .34rem}
+.dimtab{opacity:.5}
 </style>
 </head>
 <body>
@@ -301,7 +299,7 @@ function photoStale(){const sec=photoAgeSec();if(sec==null||sec<0)return true;co
 function headerStatus(){const d=state.data;if(!d)return state.error?"Injoignable":"Lecture…";if(!d.account||!d.account.registered)return"Hors ligne";if(state.error)return"Photo ancienne";return photoStale()?"Photo ancienne":"En ligne"}
 /* */
 const SS_PWD="goodone.adminPassword";
-const LS_MASK="goodone.mask",LS_REFRESH="goodone.refreshSec",LS_THRESH="goodone.thresholds",LS_NOTES="goodone.notes",LS_AUDIT="goodone.audit",LS_PIN="goodone.pinHash",LS_PHOTOS="goodone.photos",LS_SNAP="goodone.snapshotCache";
+const LS_MASK="goodone.mask",LS_REFRESH="goodone.refreshSec",LS_THRESH="goodone.thresholds",LS_NOTES="goodone.notes",LS_AUDIT="goodone.audit",LS_PIN="goodone.pinHash",LS_PHOTOS="goodone.photos",LS_SNAP="goodone.snapshotCache",LS_MODE="goodone.mode",LS_CALLSF="goodone.callsF",LS_SMSF="goodone.smsF",LS_PERIOD="goodone.period",LS_VIEWS="goodone.views",LS_SEEN="goodone.lastSeen",LS_CARDS="goodone.cards";
 const lsGet=k=>{try{return typeof localStorage!=="undefined"?localStorage.getItem(k):null}catch(e){return null}};
 const lsSet=(k,v)=>{try{if(typeof localStorage!=="undefined")localStorage.setItem(k,v)}catch(e){}if(typeof scheduleTableauPush==="function"&&(k===LS_MASK||k===LS_REFRESH||k===LS_THRESH||k===LS_NOTES||k===LS_AUDIT))scheduleTableauPush()};
 const lsDel=k=>{try{if(typeof localStorage!=="undefined")localStorage.removeItem(k)}catch(e){}};
@@ -309,11 +307,13 @@ function lsJSON(k,fallback){try{const v=lsGet(k);return v?JSON.parse(v):fallback
 const ssGet=k=>{try{return typeof sessionStorage!=="undefined"?sessionStorage.getItem(k):null}catch(e){return null}};
 const ssSet=(k,v)=>{try{if(typeof sessionStorage!=="undefined")sessionStorage.setItem(k,v)}catch(e){}};
 const ssDel=k=>{try{if(typeof sessionStorage!=="undefined")sessionStorage.removeItem(k)}catch(e){}};
-let state={data:null,view:"apercu",period:"tout",chart:"solde",selected:null,loading:false,error:false,mask:lsGet(LS_MASK)==="1",refreshSec:[15,30,60,0].includes(Number(lsGet(LS_REFRESH)))?Number(lsGet(LS_REFRESH)):30,lastFetch:null,lastFetchMs:null,lastStatus:null,lastError:"",testResult:"",adminMsg:"",
+const savedCF=lsJSON(LS_CALLSF,{});
+const voipmsInit=()=>({status:null,cdr:null,msg:"",error:"",missing:[],busy:false,egressIp:"",smsHist:null,voicemails:null,vmMessages:null,recordings:null,transactions:null,directory:null,ipStatus:null,ipCheckedAt:0});
+let state={data:null,view:"apercu",period:["1h","6h","tout"].includes(lsGet(LS_PERIOD))?lsGet(LS_PERIOD):"tout",chart:"solde",selected:null,loading:false,error:false,mask:lsGet(LS_MASK)==="1",refreshSec:[15,30,60,0].includes(Number(lsGet(LS_REFRESH)))?Number(lsGet(LS_REFRESH)):30,lastFetch:null,lastFetchMs:null,lastStatus:null,lastError:"",testResult:"",adminMsg:"",
 thresholds:Object.assign({balance:5,age:5,rate:20},lsJSON(LS_THRESH,{})),notes:lsJSON(LS_NOTES,{}),audit:lsJSON(LS_AUDIT,[]),
-adminFilter:{q:"",status:"tout",direction:"tout"},cF:{q:"",direction:"all",status:"all",period:"today"},cP:1,cS:20,cD:null,cL:false,cE:"",selectedCall:null,compareA:0,compareB:null,imported:false,liveBackup:null,importMsg:"",importFileName:"",
-pinHash:lsGet(LS_PIN)||"",localPhotos:lsJSON(LS_PHOTOS,[]),pinUnlocked:false,pinMsg:"",storageEst:null,storageAsked:false,adminSection:"vue-ensemble",
-voipms:{status:null,cdr:null,msg:"",error:"",missing:[],busy:false,egressIp:"",smsHist:null,voicemails:null,vmMessages:null,recordings:null,transactions:null,directory:null,ipStatus:null,ipCheckedAt:0}};
+adminFilter:{q:"",status:"tout",direction:"tout"},cF:Object.assign({q:"",direction:"all",status:"all",period:"today"},savedCF.f||{}),cP:1,cS:savedCF.s||20,cD:null,cL:false,cE:"",selectedCall:null,compareA:0,compareB:null,imported:false,liveBackup:null,importMsg:"",importFileName:"",
+pinHash:lsGet(LS_PIN)||"",localPhotos:lsJSON(LS_PHOTOS,[]),pinUnlocked:false,pinMsg:"",storageEst:null,storageAsked:false,adminSection:"vue-ensemble",mode:lsGet(LS_MODE)==="complet"?"complet":"simple",views:lsJSON(LS_VIEWS,[]),cards:lsJSON(LS_CARDS,null),
+voipms:voipmsInit()};
 function audit(action,detail){state.audit.unshift({at:new Date().toISOString(),action:action,detail:detail||""});state.audit=state.audit.slice(0,100);lsSet(LS_AUDIT,JSON.stringify(state.audit))}
 function recordPhoto(d){if(!d||!parseDate(d.measuredAt))return;const c=d.cdr||{};const rec={measuredAt:d.measuredAt,balance:Number(d.balance)||0,calls:c.total||0,answered:c.answered||0,registered:!!(d.account||{}).registered,minutes:c.minutes,cost:c.cost};const list=Array.isArray(state.localPhotos)?state.localPhotos:[];const i=list.findIndex(x=>x.measuredAt===rec.measuredAt);if(i>=0)list[i]=rec;else list.push(rec);list.sort((x,y)=>parseDate(x.measuredAt)-parseDate(y.measuredAt));state.localPhotos=list.slice(-200);lsSet(LS_PHOTOS,JSON.stringify(state.localPhotos))}
 /* Speed: last good snapshot cached local */
@@ -324,6 +324,17 @@ function alertList(){const d=state.data;if(!d)return[];const t=state.thresholds,
 {key:"balance",ok:Number(d.balance)>=Number(t.balance),text:"Solde "+money(d.balance)+" (seuil bas : "+money(t.balance)+")"},
 {key:"age",ok:age!=null&&age>=0&&age<=Number(t.age),text:"Âge des données : "+(age==null?"inconnu":age<0?"heure à vérifier":nf.format(age)+" min")+" (max : "+nf.format(t.age)+" min)"},
 {key:"rate",ok:rate>=Number(t.rate),text:"Taux répondu : "+pct(rate)+" (min : "+pct(t.rate)+")"}]}
+/* --- Framework UX : mécanismes génériques (densité, cartes, alertes,
+   santé de compte, puces) réutilisés par toutes les vues. --- */
+const SIMPLE_CARDS=["hero","solde","numeros"];
+function isSimple(){return state.mode!=="complet"}
+function showCard(id){if(isSimple())return SIMPLE_CARDS.includes(id);return!state.cards||state.cards.includes(id)}
+function segModeHTML(){return '<div style="margin-top:.7rem"><span class="seg" role="group" aria-label="Mode d\'affichage">'+[["simple","Simple"],["complet","Complet"]].map(([v,l])=>'<button data-mode="'+v+'" class="'+(state.mode===v?"active":"")+'" aria-pressed='+(state.mode===v)+">"+l+"</button>").join("")+"</span></div>"}
+function missedCount(){const seen=Number(lsGet(LS_SEEN)||0);if(!seen||!state.data)return 0;return (state.data.recentCalls||[]).filter(c=>{const k=callStatusKey(c);if(k!=="noanswer"&&k!=="failed"&&k!=="busy")return false;const dt=parseDate(c.date);return dt&&dt.getTime()>seen}).length}
+function alertBandHTML(){const a=alertList().find(x=>x.key==="balance");if(!a||a.ok)return"";return '<div class="banner" role="alert">⚠ <b>Solde bas</b> — '+esc(a.text)+".<br>"+esc(forecastText())+"</div>"}
+function accountHealthLine(){const d=state.data;if(!d)return"";const f=balanceForecast(),s=stats(photos()),failed=(d.cdr||{}).failed||0;return "Solde "+money(d.balance)+(f?" · ≈ "+(f.days<1?nf.format(Math.round(f.days*24))+" h":new Intl.NumberFormat("fr-CA",{maximumFractionDigits:1}).format(f.days)+" j")+" de réserve":"")+" · ligne en ligne "+pct(s.disp)+" ("+s.measured+" photos) · "+(failed?failed+" appel(s) échoué(s) aujourd'hui":"aucun incident aujourd'hui")}
+function chipsHTML(items,attr){return '<div class="chiprow">'+items.map(it=>'<button class="vchip" data-'+attr+'="'+it.v+'">'+esc(it.label)+(it.x?'<span class="vx" data-'+attr+'-x="'+it.v+'" aria-label="Supprimer">×</span>':"")+"</button>").join("")+"</div>"}
+function savedViewsHTML(ctx){const items=[];(state.views||[]).forEach((v,i)=>{if(v.c===ctx)items.push({label:v.n,v:i,x:true})});return (items.length?chipsHTML(items,ctx==="calls"?"data-cview":"data-sview"):"")+'<button class="btn secondary" style="margin:0 0 .7rem" data-save-view="'+ctx+'">☆ Enregistrer la vue</button>'}
 function callStatusKey(call){const u=String(call.disposition||"").toUpperCase();if(u.includes("NO ANSWER"))return"noanswer";if(u.includes("ANSWER"))return"answered";if(u.includes("BUSY"))return"busy";if(u.includes("CANCEL"))return"cancelled";if(u.includes("FAIL"))return"failed";return"other"}
 function callOther(call){return call.direction==="inbound"?String(call.callerid||"").replace(/\D/g,""):String(call.destination||"")}
 function filteredCalls(filter){const calls=(state.data&&state.data.recentCalls)||[];const f=filter||state.adminFilter;const q=f.q.trim().toLowerCase();return calls.map((call,index)=>({call,index})).filter(({call})=>{
@@ -336,7 +347,7 @@ function perNumberStats(){const d=state.data;const rows=((d&&d.dids)||[]).map(x=
 ((d&&d.recentCalls)||[]).forEach(call=>{const r=byNum[ownNumberOf(call)]||other;r.calls++;if(callStatusKey(call)==="answered")r.answered++;r.minutes+=(Number(call.durationSeconds)||0)/60;r.cost+=Number(call.total)||0});
 if(other.calls)rows.push(other);return rows}
 function balanceForecast(){const d=state.data;if(!d)return null;const bal=Number(d.balance),cost=Number((d.cdr||{}).cost);if(!isFinite(bal)||bal<=0||!isFinite(cost)||cost<=0)return null;return{days:bal/cost,cost:cost}}
-function forecastText(){const f=balanceForecast();if(!f)return"Prévision : pas calculable (coût du jour à 0 $ ou solde épuisé).";const days=f.days<1?nf.format(Math.round(f.days*24))+" h":new Intl.NumberFormat("fr-CA",{maximumFractionDigits:1}).format(f.days)+" jours";return"≈ "+days+" de solde au rythme du coût déjà accumulé aujourd'hui ("+money4(f.cost)+"), hors frais mensuels des numéros. Estimation, pas une promesse."}
+function forecastText(){const f=balanceForecast();if(!f)return"Prévision : pas calculable (coût du jour à 0 $ ou solde épuisé).";const days=f.days<1?nf.format(Math.round(f.days*24))+" h":new Intl.NumberFormat("fr-CA",{maximumFractionDigits:1}).format(f.days)+" jours";return"≈ "+days+" de solde au rythme d'aujourd'hui ("+money4(f.cost)+"), hors frais mensuels. Estimation."}
 function downloadCallsCsv(list){const rows=[["date","direction","de","vers","statut","duree_secondes","cout","description"]].concat(list.map(call=>{const inbound=callIsInbound(call);return[call.date,inbound?"entrant":"sortant",state.mask?maskNum(String(call.callerid||"").replace(/\D/g,"")):String(call.callerid||""),state.mask?maskNum(call.destination):String(call.destination||""),call.disposition,Number(call.durationSeconds)||0,Number(call.total)||0,call.description||""]}));const stamp=String((state.data&&state.data.measuredAt)||"").slice(0,10)||"export";downloadFile("appels-"+stamp+".csv","\ufeff"+rows.map(r=>r.map(csvCell).join(",")).join("\n"),"text/csv;charset=utf-8");audit("Export","appels affichés CSV ("+list.length+")")}
 function exportShownCalls(){const cd=state.cD;if(cd&&cd.items.length)downloadCallsCsv(cd.items)}
 /* Export CDR complet : la voie publique applique les mêmes filtres
@@ -450,20 +461,20 @@ function billingFull(s){const d=parseDate(s);return d?new Intl.DateTimeFormat("f
 /* --- 6. Views — Aperçu --- */
 function viewApercu(){const d=state.data,a=d.account,ps=periodPhotos(),all=photos(),s=stats(ps);const nextBilling=(d.dids[0]||{}).nextBilling;
 const flow=[["cloud","VoIP.ms","API"],["bot","Vercel","en direct"],["camera","Photo","snapshot"],["dashboard","Ici","ce tableau"]];
-let h='<section class="card"><div class="flow">'+flow.map((f,i)=>(i?'<span class="flowarrow">'+icon("arrow")+"</span>":"")+'<div class="flowstep"><div class="flowtile'+(i===3?" last":"")+'">'+icon(f[0])+"</div><b>"+f[1]+"</b><span>"+f[2]+"</span></div>").join("")+'</div><p class="flowtext">Données récupérées en direct via Vercel, sans redéploiement.</p>'+ES+'';
+let h=alertBandHTML()+(showCard("flow")?'<section class="card"><div class="flow">'+flow.map((f,i)=>(i?'<span class="flowarrow">'+icon("arrow")+"</span>":"")+'<div class="flowstep"><div class="flowtile'+(i===3?" last":"")+'">'+icon(f[0])+"</div><b>"+f[1]+"</b><span>"+f[2]+"</span></div>").join("")+'</div><p class="flowtext">Données récupérées en direct via Vercel, sans redéploiement.</p>'+ES+"":"");
 h+='<section class="card"><div class="statehead"><div><div class="big"><span class="dot '+(a.registered?"on":"off")+'"></span>'+(a.registered?"Enregistré":"Non enregistré")+'</div><div class="muted" style="margin-top:.4rem;font-size:14px">'+esc(a.server)+" · POP "+esc(a.pop)+" · "+esc(a.protocol)+'</div><div '+M14+'">Compte '+esc(maskAcct(a.sipAccount))+" · "+esc(a.clientApp)+'</div></div></div>'
-+'<div style="margin-top:.6rem"><div class="timerline">'+icon("timer")+'<span>Prochain renouvellement</span></div><div class="countdown" id="countdown">—</div></div><div class="progress"><i id="regbar" style="width:0%"></i></div><div class="muted" style="font-size:13px;margin-top:.55rem">Photo : '+esc(hmsOf(d.measuredAt))+'</div>'+freshBadgeHTML()+ES+'';
-h+='<section class="card">'+statsBlock(ps)+"</section>";
-h+='<div class="grid2"><section class="card"><div class="row muted">'+icon("wallet")+'<span class="label">Solde</span></div><div '+MF+'32px;font-weight:700;margin-top:.5rem">'+money(d.balance)+'</div><div '+M13+';margin-top:.3rem">Facturation '+esc(billingShort(nextBilling))+'</div><div class="muted" style="font-size:12.5px;line-height:1.5;margin-top:.45rem">'+esc(forecastText())+'</div>'+ES+''
++'<div style="margin-top:.6rem"><div class="timerline">'+icon("timer")+'<span>Prochain renouvellement</span></div><div class="countdown" id="countdown">—</div></div><div class="progress"><i id="regbar" style="width:0%"></i></div><div class="muted" style="font-size:13px;margin-top:.55rem">Photo : '+esc(hmsOf(d.measuredAt))+'</div>'+segModeHTML()+freshBadgeHTML()+ES+'';
+if(showCard("stats"))h+='<section class="card">'+statsBlock(ps)+"</section>";
+if(showCard("solde"))h+='<div class="grid2"><section class="card"><div class="row muted">'+icon("wallet")+'<span class="label">Solde</span></div><div '+MF+'32px;font-weight:700;margin-top:.5rem">'+money(d.balance)+'</div><div '+M13+';margin-top:.3rem">Facturation '+esc(billingShort(nextBilling))+'</div><div class="muted" style="font-size:12.5px;line-height:1.5;margin-top:.45rem">'+esc(forecastText())+'</div>'+ES+''
 +'<button class="card" data-view="appels"><div class="label">Appels aujourd\'hui</div><div '+MF+'32px;font-weight:700;margin-top:.5rem">'+esc(d.cdr.total)+'</div><div '+M13+';margin-top:.3rem">'+esc(d.cdr.outbound)+(Number(d.cdr.outbound)===1?" sortant":" sortants")+'</div></button></div>';
 const mode=state.chart;const mps=measuredPhotos(ps);const dPs=(mode==="appels"&&mps.length)?mps.filter(p=>dayKeyOf(p)===dayKeyOf(mps[mps.length-1])):mps;const vals=dPs.map(p=>mode==="solde"?p.balance:p.calls);const delta=vals.length>1?vals[vals.length-1]-vals[0]:null;
-h+='<section class="card"><div class="spread" style="flex-wrap:wrap"><div><div class="label">Solde total</div><div '+MF+'28px;font-weight:700;margin-top:.3rem">'+money(d.balance)+'</div></div><div class="seg" role="group" aria-label="Série">'+[["solde","Solde"],["appels","Appels"]].map(([v,l])=>'<button data-chart="'+v+'" class="'+(mode===v?"active":"")+'" aria-pressed='+(mode===v)+'>'+l+"</button>").join("")+'</div></div>'
+if(showCard("chart"))h+='<section class="card"><div class="spread" style="flex-wrap:wrap"><div><div class="label">Solde total</div><div '+MF+'28px;font-weight:700;margin-top:.3rem">'+money(d.balance)+'</div></div><div class="seg" role="group" aria-label="Série">'+[["solde","Solde"],["appels","Appels"]].map(([v,l])=>'<button data-chart="'+v+'" class="'+(mode===v?"active":"")+'" aria-pressed='+(mode===v)+'>'+l+"</button>").join("")+'</div></div>'
 +'<div '+M13+';margin:.5rem 0">Delta sur la période : '+(delta==null?"— (moins de deux photos mesurées)":(delta>0?"+":"")+(mode==="solde"?money(delta):nf.format(delta)))+"</div>"+chartSVG(ps,mode)
 +'<div '+M12+';margin-top:.4rem">1 point = 1 photo mesurée'+(mps.length?" · "+hmOf(mps[0].measuredAt)+" → "+hmOf(mps[mps.length-1].measuredAt):"")+(archiveCount(ps)?" · horodatages d'archive exclus, valeurs non conservées":"")+"</div></section>";
 const dispAll=stats(all).disp;const measuredAll=measuredPhotos(all).length;
-h+='<div class="grid2"><button class="card" data-view="sante"><div class="row muted">'+icon("heart")+'<span class="label">Santé</span></div><div '+MF+'20px;font-weight:700;margin-top:.5rem">'+pct(dispAll)+' en ligne</div><div '+M13+';margin-top:.3rem">sur '+measuredAll+' photo'+(measuredAll===1?"":"s")+' mesurée'+(measuredAll===1?"":"s")+'</div></button>'
+if(showCard("sante"))h+='<div class="grid2"><button class="card" data-view="sante"><div class="row muted">'+icon("heart")+'<span class="label">Santé</span></div><div '+MF+'20px;font-weight:700;margin-top:.5rem">'+pct(dispAll)+' en ligne</div><div '+M13+';margin-top:.3rem">sur '+measuredAll+' photo'+(measuredAll===1?"":"s")+' mesurée'+(measuredAll===1?"":"s")+'</div></button>'
 +'<button class="card" data-view="historique"><div class="row muted">'+icon("clock")+'<span class="label">Historique</span></div><div '+MF+'20px;font-weight:700;margin-top:.5rem">'+all.length+' horodatages</div><div '+M13+';margin-top:.3rem">depuis '+(all.length?hmOf(all[0].measuredAt):"—")+' · valeurs d\'archive non conservées</div></button></div>';
-h+='<div class="spread" style="margin:.4rem 0 .8rem"><h2 style="margin:0">Tes numéros · '+d.dids.length+'</h2><button class="linkbtn" data-view="numeros">Tout voir</button></div>'+(d.dids.length?d.dids.map(numberCard).join(""):'<section class="card"><p class="muted" style="margin:0;font-size:14px">Aucun numéro dans la dernière photo.</p>'+ES+'');
+if(showCard("numeros"))h+='<div class="spread" style="margin:.4rem 0 .8rem"><h2 style="margin:0">Tes numéros · '+d.dids.length+'</h2><button class="linkbtn" data-view="numeros">Tout voir</button></div>'+(d.dids.length?d.dids.map(numberCard).join(""):'<section class="card"><p class="muted" style="margin:0;font-size:14px">Aucun numéro dans la dernière photo.</p>'+ES+'');
 return h}
 function statusPill(dis){const u=String(dis||"").toUpperCase();if(u.includes("ANSWER")&&!u.includes("NO"))return'<span class="pill ok">Répondu</span>';if(u.includes("NO ANSWER"))return'<span class="pill amber">Sans réponse</span>';if(u.includes("BUSY"))return'<span class="pill amber">Occupé</span>';if(u.includes("CANCEL"))return'<span class="pill gray">Annulé</span>';if(u.includes("FAIL"))return'<span class="pill rose">Échoué</span>';return'<span class="pill gray">'+esc(dis||"—")+"</span>"}
 /* --- Views — Appels --- */
@@ -481,6 +492,7 @@ const cf=state.cF,cd=state.cD;
 const fld=(id,label,inner)=>'<div>'+LF+''+id+'">'+label+"</label>"+inner+"</div>";
 const sel=(id,list,cur)=>'<select '+FD+''+id+'">'+list.map(([v,l])=>'<option value="'+v+'"'+(cur===v?" selected":"")+">"+l+"</option>").join("")+"</select>";
 h+=''+SC+'Appels récents — le détail</h2><p class="sub" style="margin-bottom:.4rem">'+(cd?cd.total+" appels pour ces filtres":"Chargement des appels\u2026")+"</p>";
+h+=savedViewsHTML("calls");
 h+='<div class="calltools"><div class="frow frow3">'
 +fld("calls-q","Recherche",'<input '+FD+'calls-q" type="search" placeholder="Numéro ou nom" value="'+esc(cf.q)+'">')
 +fld("calls-direction","Direction",sel("calls-direction",[["all","Tous"],["inbound","Entrants"],["outbound","Sortants"]],cf.direction))
@@ -529,7 +541,7 @@ let h='<button class="backpill" data-view="numeros">← Tous les numéros</butto
 h+='<section class="card"><div '+MF+'30px;font-weight:700">'+esc(maskNum(x.number))+'</div><div class="muted" style="margin-top:.35rem">'+esc(city(x))+" · routé au compte "+esc(maskAcct(acct))+'</div><div class="row" style="margin-top:.7rem"><span class="dot '+(ok?"on":"off")+'"></span><b>'+(ok?"En santé":"À vérifier")+'</b></div><p class="muted" style="line-height:1.55;font-size:14px;margin:.7rem 0 0">'+(ok?"La ligne est enregistrée et les SMS sont actifs sur ce numéro.":"Quelque chose demande une vérification sur ce numéro : enregistrement ou SMS.")+"</p></section>";
 h+=''+SC+'Ligne</h2>'+kv("Enregistrement SIP",a.registered?"Enregistré":"Non enregistré")+kv("Serveur POP",esc(a.server)+" · POP "+esc(x.pop||a.pop))+kv("Protocole",esc(a.protocol))+kv("Application",esc(a.clientApp))+kv("Renouvellement",esc(regNextText))+kv("Dernière photo",esc(hmsOf(d.measuredAt)))+"</section>";
 h+=''+SC+'SMS et vérification</h2>'+kv("SMS",x.smsEnabled?"Actif":"Inactif")+kv("Canaux",x.smsChannels?esc(x.smsChannels):"Compte SIP et courriel")+kv("2FA",rej?'<span style="color:var(--rose);font-weight:700">Rejeté comme VoIP</span>':"Non testé")
-+(rej?'<p class="muted" style="line-height:1.55;font-size:14px;margin:.8rem 0 0">Credit Karma a rejeté ce numéro parce que le transporteur actuel est détecté comme VoIP, même si le bloc d\'origine ne l\'était pas. Ça ne veut pas dire que la ligne est brisée : appels et SMS fonctionnent, c\'est la vérification qui refuse ce type de numéro.</p>':"")+"</section>";
++(rej?'<p class="muted" style="line-height:1.55;font-size:14px;margin:.8rem 0 0">Credit Karma a rejeté ce numéro : le transporteur actuel est détecté comme VoIP, même si le bloc d\'origine ne l\'était pas. La ligne n\'est pas brisée : appels et SMS fonctionnent, c\'est la vérification qui refuse ce type de numéro.</p>':"")+"</section>";
 const own=perNumberStats().find(r=>r.number===x.number)||{calls:0,answered:0,minutes:0,cost:0};
 h+=''+SC+'Activité au journal</h2>'+kv("Appels",own.calls)+kv("Répondus",own.answered)+kv("Minutes",nf.format(own.minutes))+kv("Coût",money4(own.cost))+'<p class="muted" style="font-size:12.5px;line-height:1.5;margin:.7rem 0 0">Sur les '+(d.recentCalls||[]).length+' appels du journal affiché seulement.</p>'+ES+'';
 const note=state.notes[x.number];if(note)h+=''+SC+'Note admin</h2><p style="line-height:1.55;font-size:14px;margin:0;white-space:pre-wrap">'+esc(note)+"</p></section>";
@@ -561,7 +573,7 @@ h+='<section class="card"><svg class="gauge" viewBox="0 0 200 118" role="img" ar
 +'<p class="muted" style="text-align:center;font-size:13px;margin:.2rem 0 .8rem">'+s.reg+" photos sur "+s.measured+" en ligne · "+pct(rate)+' d\'appels répondus</p><div class="stats3">'+ST("Disponibilité",pct(s.disp))+ST("Appels répondus",pct(rate))+ST("Photos mesurées",measuredPhotos(all).length)+"</div>"+(archiveCount(all)?'<p '+M12+';margin:.7rem 0 0">'+archiveCount(all)+' horodatages d\'archive exclus : valeurs non conservées.</p>':"")+"</section>";
 const u=uptime(),D="—";h+=''+SC+'Disponibilité</h2><div class="stats3">'+ST("Enregistré · 24 h",u&&u.w24?pct(u.w24.p):D)+ST("Enregistré · 7 j",u&&u.w7?pct(u.w7.p):D)+ST("Chutes · 7 j",u&&u.w7?u.w7.f:D)+'</div><p '+M13+';margin:.7rem 0 0">Désenregistré (7 j) : '+(u&&u.w7?fmtDur(u.w7.d):D)+" · Dernière chute : "+(!u?D:u.l?dayLabel(u.l.t)+" · "+hm(u.l.t)+(u.l.d==null?" — en cours":" — "+fmtDur(u.l.d)):"Aucune")+"</p></section>";
 const ct=costTrends();h+=''+SC+'Coûts et projection du solde</h2><div class="stats3">'+ST("Dépensé",ct?money4(ct.total):D)+ST("Par jour",ct?money4(ct.rate):D)+ST("Jours de solde",ct&&ct.daysLeft!=null?nf.format(Math.round(ct.daysLeft)):D)+'</div><p '+M13+';margin:.7rem 0 0">'+(ct?ct.days.map(x=>esc(x.k.slice(5))+" : "+money4(x.cost)).join(" · ")+"<br>Sur "+ct.n+" jour(s) d'historique"+(ct.daysLeft!=null?" · Épuisement estimé : "+esc(dayLabel(new Date(ct.exhaust)))+" (estimation, hors frais mensuels).":" · Aucune dépense mesurée : pas de projection."):"Historique insuffisant pour calculer les coûts.")+"</p></section>";
-const expl=[["Enregistré = ta ligne est branchée","Quand le compte SIP est enregistré sur le serveur, ton application peut recevoir et passer des appels. Le renouvellement se refait tout seul, photo après photo."],["Répondus = les appels qui ont abouti","Le taux répondu compare les appels répondus au total du jour. Les échoués incluent souvent des numéros testés ou injoignables, pas forcément un problème de ligne."],["2FA rejeté ≠ ligne brisée","Un service comme Credit Karma peut refuser un numéro détecté comme VoIP. Ça parle de sa vérification, pas de la santé de ta ligne : appels et SMS continuent de fonctionner."]];
+const expl=[["Enregistré = ta ligne est branchée","Quand le compte SIP est enregistré, ton application peut recevoir et passer des appels. Le renouvellement se refait tout seul, photo après photo."],["Répondus = les appels qui ont abouti","Le taux répondu compare les répondus au total du jour. Les échoués incluent souvent des numéros testés ou injoignables — pas forcément un problème de ligne."],["2FA rejeté ≠ ligne brisée","Un service comme Credit Karma peut refuser un numéro détecté comme VoIP : ça parle de sa vérification, pas de ta ligne — appels et SMS fonctionnent."]];
 h+=expl.map(e=>''+SC+''+e[0]+'</h2><p class="muted" style="line-height:1.55;font-size:14px;margin:0">'+e[1]+"</p></section>").join("");
 h+='<h2 style="margin:.4rem 0 .8rem">Par numéro</h2>'+(d.dids.length?d.dids.map(numberCard).join(""):'<section class="card"><p class="muted" style="margin:0;font-size:14px">Aucun numéro dans la dernière photo.</p>'+ES+'');
 h+='<div class="banner">⚠ L\'accès API temporaire de VoIP.ms, autorisé par adresse IP, devra être retiré quand le rafraîchissement aux 2 minutes ne sera plus nécessaire. Dernière photo : '+esc(hmsOf(d.measuredAt))+".</div>";
@@ -602,7 +614,7 @@ async function voipmsFetchEgressIp(pwd){
 /* Historique SMS filtré (Lot B) : action serveur « sms » (recherche,
    période bornée, pagination) quand la session admin est active;
    repli local honnête sur les messages déjà chargés sinon. */
-let smsF={did:"",q:"",days:90,page:1};
+let smsF=Object.assign({did:"",q:"",days:90,page:1},lsJSON(LS_SMSF,{}));
 function loadSms(){const v=state.voipms;
 if(!(ssGet(SS_PWD)||fieldVal("voipms-password"))){const src=v.smsLocalAll||(v.smsHist&&v.smsHist.sms)||[];if(!src.length){v.msg="Session admin inactive : connecte-toi pour charger les SMS.";render();return}
 v.smsLocalAll=src;const q=smsF.q.trim().toLowerCase(),cut=Date.now()-smsF.days*864e5,f=src.filter(s=>(!smsF.did||String(s.did||"")===smsF.did)&&(!q||(String(s.message||"")+" "+String(s.contact||"")).toLowerCase().includes(q))&&(!parseDate(s.date)||parseDate(s.date)>=cut)),pages=Math.max(1,Math.ceil(f.length/20));smsF.page=Math.min(Math.max(1,smsF.page),pages);v.smsHist={sms:f.slice((smsF.page-1)*20,smsF.page*20),total:f.length,page:smsF.page,pages:pages,local:true,from:v.smsHist?v.smsHist.from:"",to:v.smsHist?v.smsHist.to:""};render();return}
@@ -712,11 +724,11 @@ function voipmsSection(){
   +VB("connect",v)+(v.busy?"Chargement…":"Connecter / Charger le compte")+'</button>'
   +''+BB2+'voipms-disconnect">Oublier le mot de passe (session)</button>';
   if(v.error==="not_configured"){
-    h+='<div class="alertbad">Non configuré côté Vercel. Définis ces variables d\'environnement dans Vercel (Project → Settings → Environment Variables), puis redéploie : <b>'+esc((v.missing||[]).join(", ")||"VOIPMS_API_USERNAME, VOIPMS_API_PASSWORD, ADMIN_PASSWORD")+'</b>. Variables attendues : VOIPMS_API_USERNAME, VOIPMS_API_PASSWORD, VOIPMS_SIP_ACCOUNT, ADMIN_PASSWORD. Ne mets jamais ces valeurs dans le clavardage.</div>';
+    h+='<div class="alertbad">Non configuré côté Vercel. Définis ces variables dans Vercel (Project → Settings → Environment Variables), puis redéploie : <b>'+esc((v.missing||[]).join(", ")||"VOIPMS_API_USERNAME, VOIPMS_API_PASSWORD, VOIPMS_SIP_ACCOUNT, ADMIN_PASSWORD")+'</b>. Ne mets jamais ces valeurs dans le clavardage.</div>';
   }else if(v.error==="ip_not_enabled"){
     h+='<div class="alertbad"><b>IP de sortie Vercel non autorisée chez VoIP.ms (ip_not_enabled).</b> '
     +(v.egressIp?'IP de sortie observée : <b class="mono">'+esc(v.egressIp)+'</b>. ':'IP de sortie inconnue pour l\'instant. ')
-    +'Autorise cette IP dans le portail VoIP.ms (Enable IP Addresses / adresses IP autorisées pour l\'API), puis réessaie. Attention : l\'IP de sortie de Vercel n\'est pas garantie fixe — elle peut changer, et il faudra alors autoriser la nouvelle IP. L\'appel refusé n\'a rien modifié côté VoIP.ms.</div>';
+    +'Autorise cette IP dans le portail VoIP.ms (Enable IP Addresses), puis réessaie. L\'IP de sortie de Vercel peut changer — il faudra alors autoriser la nouvelle. L\'appel refusé n\'a rien modifié côté VoIP.ms.</div>';
   }else if(v.error){h+='<div class="alertbad">'+v.error+'</div>'}
   if(v.msg)h+='<div class="adminmsg" aria-live="polite">'+esc(v.msg)+'</div>';
   const st=v.status;
@@ -743,7 +755,7 @@ function voipmsSection(){
       h+='<div class="inner" style="padding:.85rem;margin:.6rem 0"><div class="spread"><span class="row">'+AO+''+icon("hash")+'</span><b class="mono">'+esc(maskNum(did))+'</b></span><span '+M13+'">'+esc(x.description||"")+' · POP '+esc(x.pop||"—")+'</span></div>'
       +'<div class="spread" style="margin-top:.6rem"><span style="font-size:14px"><b>SMS</b> <span class="muted">'+(smsOn?"activé":"désactivé")+'</span></span>'
       +'<button class="switch'+(smsOn?" on":"")+'" data-admin="voipms-sms-toggle" data-did="'+esc(did)+'" data-enable="'+(smsOn?"0":"1")+'" role="switch" aria-checked="'+smsOn+'" aria-label="SMS pour '+esc(maskNum(did))+'"><i></i></button></div>'
-      +'<p '+M12+';line-height:1.45;margin:.35rem 0 0">Le basculement préserve la livraison SMS courante (courriel/SIP) : le serveur la relit avant d\'écrire et refuse si elle est illisible.</p>'
+      +'<p '+M12+';line-height:1.45;margin:.35rem 0 0">Le serveur relit la livraison SMS courante (courriel/SIP) avant d\'écrire et refuse si elle est illisible.</p>'
       +''+LF+'voipms-routing-'+i+'">Routing (ex. account:123456)</label>'
       +'<input '+FD+'voipms-routing-'+i+'" value="'+esc(x.routing||"")+'" autocomplete="off">'
       +''+BB2+'voipms-routing" data-did="'+esc(did)+'" data-index="'+i+'">Appliquer le routing</button>'
@@ -839,7 +851,8 @@ const costPerMin=c.minutes?c.cost/c.minutes:0;
 const smsCount=(d.dids||[]).filter(x=>x.smsEnabled).length;
 const sections={};ADMIN_SECTIONS.forEach(([id])=>sections[id]="");let sec="voipms";const flush=next=>{sections[sec]=h;h="";sec=next};
 h+=voipmsSection();flush("vue-ensemble");
-h+=''+SEC+'Vue d\'ensemble admin</h2><div class="kpis">'
+h+=''+SEC+'Vue d\'ensemble admin</h2><p '+M13+';line-height:1.55;margin:0 0 .7rem">'+esc(accountHealthLine())+'</p>'
++'<div class="kpis">'
 +ST("Solde",money(d.balance),"mesure "+esc(hmOf(d.measuredAt)))
 +ST("Appels",esc(c.total),esc(c.inbound)+" entrant · "+esc(c.outbound)+" sortants")
 +ST("Taux répondu",pct(rate),esc(c.answered)+" / "+esc(c.total))
@@ -853,7 +866,7 @@ h+=''+SEC+'Sections</h2>'
 +[["voipms","Compte VoIP.ms","Routage · SMS · POP · sous-comptes · CDR live","cloud"],["whitelist","Liste blanche IP (API VoIP.ms)","IP de sortie Vercel, état d'autorisation, marche à suivre portail","check"],["analyse","Analyse des appels","Top destinations, statuts, heures, recherche","dashboard"],["alertes","Alertes locales","Seuils solde / âge / taux répondu","heart"],["notes","Notes par numéro","Notes locales, visibles dans le détail","hash"],["confidentialite","Confidentialité — masquage","Numéros, solde, coûts, compte SIP","check"],["securite","Verrou NIP local","Haché SHA-256, session seulement","gear"],["exports","Exports","Appels CSV · données JSON · historique CSV","download"],["comparaison","Comparaison + photos locales","Comparer deux photos, supprimer les copies locales","history"],["audit","Journal d\\'audit local","Actions admin de ce navigateur","clock"],["diagnostics","Diagnostics","Fraîcheur, pipeline, payload, stockage","sliders"],["import","Import","Aperçu local d\\'un data.json exporté","download"],["reglages","Données / suppression","Rafraîchissement, lien public, suppression locale","gear"]].map(([id,label,sub,ic])=>'<a class="hublink" href="#/admin/'+id+'"><span class="admin-ic">'+icon(ic)+'</span><span class="txt">'+label+'<small>'+sub+'</small></span><span class="chev">'+icon("chev")+'</span></a>').join("")+"</section>";
 flush("whitelist");
 h+=''+SEC+'Liste blanche IP — API VoIP.ms</h2>'
-+'<p class="muted" style="font-size:13.5px;line-height:1.55;margin:0">L\'API VoIP.ms ne permet ni de lire ni de modifier sa propre liste d\'IP autorisées — elle se gère seulement dans le portail VoIP.ms. Ici, on vérifie l\'IP de sortie actuelle de la fonction Vercel (via getIP, la seule méthode qui contourne la liste) et si cette IP est présentement autorisée (un appel normal, getBalance, doit passer). Mot de passe admin requis, comme les autres actions VoIP.ms.</p>'
++'<p class="muted" style="font-size:13.5px;line-height:1.55;margin:0">L\'API VoIP.ms ne peut ni lire ni modifier sa liste d\'IP autorisées — elle se gère dans le portail seulement. Ici, on vérifie l\'IP de sortie de la fonction Vercel (via getIP, seule méthode qui contourne la liste) et si elle est autorisée (un appel normal, getBalance, doit passer). Mot de passe admin requis.</p>'
 +(state.voipms.msg?'<div class="adminmsg" aria-live="polite">'+esc(state.voipms.msg)+'</div>':"")
 +(state.voipms.error&&state.voipms.error!=="ip_not_enabled"&&state.voipms.error!=="not_configured"?'<div class="alertbad">'+esc(state.voipms.error)+'</div>':"")
 +''+BB+'voipms-ip-status"'+(state.voipms.busy?" disabled":"")+'>'+(state.voipms.ipStatus?"Revérifier l'IP de sortie":"Vérifier l'IP de sortie")+'</button>';
@@ -869,10 +882,10 @@ h+='<div style="margin-top:.8rem">'+kv("IP de sortie Vercel (vue par VoIP.ms)",i
 +(ips.egressIp?''+BB2+'ip-copy" data-ip="'+esc(ips.egressIp)+'">Copier l\'IP</button>':"");
 }
 h+='<h2 style="font-size:15px;margin-top:1.1rem">Couverture en place</h2>'
-+'<p class="muted" style="font-size:13.5px;line-height:1.55;margin:0">Le 2026-12-10, la liste collée dans le portail VoIP.ms couvrait les plages <b>AWS us-east-1</b> en format wildcard (<b>62 entrées</b>), plus la plage de synchro locale de la VM. C\'est ce qui laisse passer les appels API de la fonction Vercel même quand son IP de sortie change : elle reste à l\'intérieur de ces plages.</p>'
++'<p class="muted" style="font-size:13.5px;line-height:1.55;margin:0">Le 2026-12-10, la liste collée dans le portail couvrait les plages <b>AWS us-east-1</b> en format wildcard (<b>62 entrées</b>), plus la plage de synchro locale de la VM : les appels API de la fonction Vercel passent même quand son IP de sortie change, tant qu\'elle reste dans ces plages.</p>'
 +'<p style="font-size:13.5px;line-height:1.55;margin:.6rem 0 0"><b>Attention — référence seulement :</b> le contenu exact de la liste dans le portail ne peut pas être relu par l\'API. La liste chargée à la demande ci-dessous est la liste <b>publique</b> d\'AWS, pas le contenu de ton compte VoIP.ms.</p>'
 +awsBlock();
-h+='<p '+M13+';line-height:1.55;margin:.8rem 0 0">Pour autoriser une IP : portail VoIP.ms → <b>Main Menu → SOAP &amp; REST/JSON API → Enable IP Addresses</b>, colle l\'IP vérifiée ci-dessus, puis sauvegarde. Attention : l\'IP de sortie de Vercel tourne dans de grandes plages AWS — une IP seule peut cesser de fonctionner; la liste en place couvre des plages us-east-1 en format wildcard/CSV.</p>';
+h+='<p '+M13+';line-height:1.55;margin:.8rem 0 0">Pour autoriser une IP : portail VoIP.ms → <b>Main Menu → SOAP &amp; REST/JSON API → Enable IP Addresses</b>, colle l\'IP vérifiée ci-dessus, puis sauvegarde. Attention : l\'IP de sortie de Vercel tourne dans de grandes plages AWS — une IP seule peut cesser de fonctionner; la liste en place couvre ces plages en format wildcard/CSV.</p>';
 h+="</section>";
 flush("alertes");
 const alerts=alertList(),t=state.thresholds;
@@ -930,7 +943,7 @@ if(pa&&pb)h+='<div class="tablewrap"><table class="minitable" style="margin-top:
 +"</tbody></table></div>";
 
 const localPs=(Array.isArray(state.localPhotos)?state.localPhotos:[]).slice().reverse();
-h+='<h2 style="font-size:15px;margin-top:1.2rem">Photos locales ('+localPs.length+')</h2><p '+M13+';line-height:1.5;margin:0">Chaque mesure vue par ce navigateur est gardée localement (200 max) pour comparer pour vrai. Supprimer enlève seulement la copie locale — les horodatages d\'archive et les données serveur ne sont pas touchés.</p>'
+h+='<h2 style="font-size:15px;margin-top:1.2rem">Photos locales ('+localPs.length+')</h2><p '+M13+';line-height:1.5;margin:0">Chaque mesure vue par ce navigateur est gardée localement (200 max) pour comparer. Supprimer enlève seulement la copie locale — archive et serveur ne sont pas touchés.</p>'
 +(localPs.length?localPs.slice(0,10).map(x=>'<div class="spread" style="padding:.45rem 0;border-bottom:1px solid var(--border)"><span '+MF+'12px">'+esc(hmsOf(x.measuredAt))+" · "+esc(dayLabel(parseDate(x.measuredAt)))+'</span><button class="btn danger" style="width:auto;margin:0;padding:.4rem .7rem" data-admin="photo-delete" data-photo-at="'+esc(x.measuredAt)+'">Supprimer</button></div>').join("")+(localPs.length>10?'<p '+M13+'">10 plus récentes affichées.</p>':"")+'<button class="btn danger" data-admin="photos-clear">Supprimer toutes les photos locales</button>':'<p '+M14+'">Aucune photo locale pour l\'instant — elles s\'accumulent à chaque mesure reçue.</p>');
 h+="</section>";
 flush("notes");
@@ -938,7 +951,7 @@ h+=''+SEC+'Notes par numéro</h2><p '+M13+';line-height:1.5;margin:0">Notes loca
 +(d.dids||[]).map((x,i)=>''+LF+'note-'+i+'">'+esc(maskNum(x.number))+" · "+esc(city(x))+'</label><textarea '+FD+'note-'+i+'" placeholder="Note sur ce numéro…">'+esc(state.notes[x.number]||"")+'</textarea>'+BB2+'note-save" data-note-index="'+i+'">Enregistrer la note</button>').join("")
 +"</section>";
 flush("confidentialite");
-h+=''+SEC+'Confidentialité</h2><div class="spread"><div style="min-width:0"><b>Masquer les données sensibles</b><div '+M13+';line-height:1.5;margin-top:.3rem">Numéros (4 derniers chiffres gardés), solde, coûts et compte SIP masqués partout dans le tableau. Réglage gardé dans ce navigateur.</div></div><button class="switch'+(state.mask?" on":"")+'" data-admin="mask" role="switch" aria-checked="'+state.mask+'" aria-label="Masquer les données sensibles"><i></i></button></div>'+ES+'';
+h+=''+SEC+'Confidentialité</h2><div class="spread"><div style="min-width:0"><b>Masquer les données sensibles</b><div '+M13+';line-height:1.5;margin-top:.3rem">Numéros (4 derniers chiffres gardés), solde, coûts et compte SIP masqués partout. Réglage gardé dans ce navigateur.</div></div><button class="switch'+(state.mask?" on":"")+'" data-admin="mask" role="switch" aria-checked="'+state.mask+'" aria-label="Masquer les données sensibles"><i></i></button></div>'+ES+'';
 flush("import");
 h+=''+SEC+'Import</h2><p '+M13+';line-height:1.5;margin:0">Charge un fichier data.json exporté pour l\'apercevoir ici même, sans rien envoyer. La dernière photo revient avec le bouton prévu.</p>'
 +'<label class="filedrop" for="import-file"><span class="admin-ic">'+icon("download")+'</span><b>Choisir ou déposer un fichier data.json</b><small>JSON seulement · lu localement dans ce navigateur · rien n\'est envoyé à VoIP.ms ni à Vercel</small><span class="fname">'+esc(state.importFileName||"Aucun fichier choisi")+'</span><input class="fileinput" id="import-file" type="file" accept=".json,application/json"></label>'
@@ -963,7 +976,7 @@ h+=state.audit.length?state.audit.slice(0,30).map(e=>'<div class="auditrow"><spa
 if(state.audit.length>30)h+='<p '+M13+'">30 dernières affichées; l\'export contient les '+state.audit.length+".</p>";
 h+=''+BB+'audit-export">'+icon("download")+' Journal d\'audit (CSV)</button><button class="btn danger" data-admin="audit-clear">Effacer le journal</button>'+ES+'';
 flush("securite");
-h+=''+SEC+'Verrou admin local</h2><p '+M13+';line-height:1.5;margin:0">NIP optionnel de 4 à 8 chiffres, gardé haché (SHA-256 quand le navigateur le permet) dans ce navigateur. Il verrouille la vue Admin pour la session seulement — ce n\'est pas une sécurité serveur et ça ne protège pas le lien public.</p>';
+h+=''+SEC+'Verrou admin local</h2><p '+M13+';line-height:1.5;margin:0">NIP optionnel de 4 à 8 chiffres, gardé haché (SHA-256 si le navigateur le permet) dans ce navigateur. Il verrouille la vue Admin pour la session seulement — pas une sécurité serveur, et ça ne protège pas le lien public.</p>';
 if(state.pinHash){
 h+=''+LF+'pin-current">NIP actuel</label><input '+FD+'pin-current" type="password" inputmode="numeric" autocomplete="current-password" maxlength="8">'
 +''+LF+'pin-new">Nouveau NIP</label><input '+FD+'pin-new" type="password" inputmode="numeric" autocomplete="new-password" maxlength="8" placeholder="4 à 8 chiffres">'
@@ -1011,7 +1024,7 @@ h+=''+SEC+'Données / suppression</h2><div class="spread" style="flex-wrap:wrap"
 +"<p class=\"muted\" style=\"font-size:13px;line-height:1.5;margin:.8rem 0 0\">Suppression locale seulement : notes, journal, photos locales, NIP et réglages de ce navigateur. Rien côté VoIP.ms ni Vercel.</p>"
 +'<button class="btn danger" data-admin="wipe">Supprimer les données locales</button>'
 +"</section>";
-flush("vue-ensemble");const adminBanner='<div class="banner">Admin local au navigateur : ces réglages ne changent rien côté VoIP.ms ni côté Vercel, et ne protègent pas le lien public — quiconque a le lien voit les données non masquées sur son propre appareil.</div>';
+flush("vue-ensemble");const adminBanner='<div class="banner">Admin local au navigateur : ne change rien côté VoIP.ms ni Vercel et ne protège pas le lien public — quiconque a le lien voit les données non masquées sur son appareil.</div>';
 return head+adminSubnav()+(state.adminMsg?'<div class="adminmsg" aria-live="polite" style="margin:0 0 .9rem">'+esc(state.adminMsg)+"</div>":"")+(sections[state.adminSection]||sections["vue-ensemble"])+(state.adminSection==="vue-ensemble"?adminBanner:"")}
 
 /* 9. Render / shell */
@@ -1025,7 +1038,9 @@ const refreshBanner=state.error&&d?'<div class="banner" role="status">Rafraîchi
 const importBanner=refreshBanner+(state.imported?'<div class="importbanner"><b>Aperçu importé</b> — tu regardes un fichier chargé localement, pas la dernière photo. <button class="linkbtn" data-admin="import-live">Revenir à la dernière photo</button></div>':"");
 const status=headerStatus();const online=status==="En ligne";
 hdr.innerHTML='<span class="dot '+(online?"on":"off")+'" id="online-dot"></span><span class="online" id="online-label">'+status+'</span><span class="age" id="age">'+esc(headerAgeText())+'</span><button class="refresh'+(state.loading?" spin":"")+'" data-refresh aria-label="Rafraîchir">'+icon("refresh")+"</button>";
-nav.innerHTML='<div class="navgrid">'+TABS.map(t=>{const active=state.view===t[0]||(state.view==="detail"&&t[0]==="numeros");return '<button data-view="'+t[0]+'"'+(t[3]?' data-route="'+t[3]+'"':"")+' class="'+(active?"active":"")+'"'+(active?' aria-current="page"':"")+'><span class="ic">'+icon(t[2])+"</span>"+t[1]+"</button>"}).join("")+"</div>";
+const missed=missedCount();
+nav.innerHTML='<div class="navgrid">'+TABS.map(t=>{const active=state.view===t[0]||(state.view==="detail"&&t[0]==="numeros");return '<button data-view="'+t[0]+'"'+(t[3]?' data-route="'+t[3]+'"':"")+' class="'+(active?"active":"")+((isSimple()&&(t[0]==="sante"||t[0]==="admin"))?" dimtab":"")+'"'+(active?' aria-current="page"':"")+'><span class="ic">'+icon(t[2])+"</span>"+(isSimple()&&t[0]==="admin"?"Plus":t[1])+(t[0]==="appels"&&missed?'<span class="navbdg">'+missed+"</span>":"")+"</button>"}).join("")+"</div>";
+if(state.view==="appels"&&missed)lsSet(LS_SEEN,String(Date.now()));
 if(state.view==="admin"){app.innerHTML=importBanner+viewAdmin();scrollAdminChip();tick();restoreFocus();maybeAutoIpStatus();
 if(!state.storageAsked&&typeof navigator!=="undefined"&&navigator.storage&&navigator.storage.estimate){state.storageAsked=true;navigator.storage.estimate().then(est=>{state.storageEst=est;if(state.view==="admin")render()}).catch(()=>{})}
 return}
@@ -1057,7 +1072,7 @@ function startRefreshTimer(){if(refreshTimer)clearInterval(refreshTimer);refresh
 function fieldVal(id){const el=byId(id);return el?el.value:""}
 function clearAdminSettings(clearPin){[LS_MASK,LS_REFRESH,LS_THRESH].forEach(lsDel);state.mask=false;state.refreshSec=30;state.thresholds={balance:5,age:5,rate:20};if(clearPin){lsDel(LS_PIN);state.pinHash="";state.pinUnlocked=false}startRefreshTimer()}
 async function handlePin(act){
-if(act==="pin-unlock"){const pin=fieldVal("pin-unlock").trim();if(await hashPin(pin)===state.pinHash){state.pinUnlocked=true;state.pinMsg="";audit("Déverrouillage admin","")}else{state.pinMsg="NIP incorrect."}render();return}
+if(act==="pin-unlock"){const pin=fieldVal("pin-unlock").trim();if(await hashPin(pin)===state.pinHash){state.pinUnlocked=true;if(!lsGet(LS_MODE))state.mode="complet";state.pinMsg="";audit("Déverrouillage admin","")}else{state.pinMsg="NIP incorrect."}render();return}
 if(act==="pin-forgot"){if(typeof confirm!=="undefined"&&!confirm("Effacer le NIP et les réglages admin de ce navigateur ?"))return;clearAdminSettings(true);state.pinMsg="";state.adminMsg="NIP et réglages admin effacés de ce navigateur.";audit("Réinitialisation (NIP oublié)","");render();return}
 if(act==="pin-set"){const pin=fieldVal("pin-new").trim(),conf=fieldVal("pin-confirm").trim();
 if(!/^\d{4,8}$/.test(pin)){state.pinMsg="Le NIP doit avoir de 4 à 8 chiffres.";render();return}
@@ -1088,7 +1103,7 @@ else if(act==="photo-delete"){const at=adm.dataset.photoAt;state.localPhotos=(st
 else if(act==="photos-clear"){if(typeof confirm!=="undefined"&&!confirm("Supprimer toutes les photos locales de ce navigateur ?"))return;state.localPhotos=[];lsSet(LS_PHOTOS,"[]");state.adminMsg="Photos locales supprimées.";audit("Photos locales supprimées","");render()}
 else if(act==="audit-clear"){state.audit=[];lsSet(LS_AUDIT,"[]");state.adminMsg="Journal d'audit effacé.";render()}
 else if(act==="import-live"){state.imported=false;state.importMsg="";if(state.liveBackup){state.data=state.liveBackup;state.liveBackup=null;render()}audit("Retour à la dernière photo","");load(true)}
-else if(act==="voipms-disconnect"){ssDel(SS_PWD);ipAutoTried=false;state.voipms={status:null,cdr:null,msg:"Mot de passe oublié pour cette session.",error:"",missing:[],busy:false,egressIp:"",smsHist:null,voicemails:null,vmMessages:null,recordings:null,transactions:null,directory:null,ipStatus:null,ipCheckedAt:0};audit("VoIP.ms admin","déconnexion session");render()}
+else if(act==="voipms-disconnect"){ssDel(SS_PWD);ipAutoTried=false;state.voipms=Object.assign(voipmsInit(),{msg:"Mot de passe oublié pour cette session."});audit("VoIP.ms admin","déconnexion session");render()}
 else if(act==="voipms-connect"){vLoad("status",{},"status","Compte VoIP.ms chargé.")}
 else if(act==="voipms-cdr"){vLoad("cdr",{},"cdr","CDR du jour chargé.")}
 else if(act==="voipms-sms-toggle"){const did=adm.dataset.did,enable=adm.dataset.enable==="1";
@@ -1103,8 +1118,8 @@ voipmsCall("set_pop",{did:did,pop:pop}).then(r=>{if(r){state.voipms.msg="POP app
 else if(act==="voipms-send"){const did=fieldVal("voipms-sms-from"),dst=fieldVal("voipms-sms-dst").trim(),message=fieldVal("voipms-sms-msg");
 if(typeof confirm!=="undefined"&&!confirm("Envoyer ce SMS de "+fmtNum(did)+" à "+fmtNum(dst)+" ?\n\n"+message))return;
 voipmsCall("send_sms",{did:did,dst:dst,message:message}).then(r=>{if(r){state.voipms.msg="SMS envoyé à "+fmtNum(dst)+".";audit("VoIP.ms SMS envoyé","vers •••-"+dst.slice(-4))}render()})}
-else if(act==="voipms-sms-history"){smsF={did:fieldVal("voipms-sms-hist-did"),q:fieldVal("voipms-sms-q").trim(),days:Number(fieldVal("voipms-sms-days"))||90,page:1};loadSms()}
-else if(act==="voipms-sms-page"){smsF.page=Math.max(1,smsF.page+(Number(adm.dataset.delta)||0));loadSms()}
+else if(act==="voipms-sms-history"){smsF={did:fieldVal("voipms-sms-hist-did"),q:fieldVal("voipms-sms-q").trim(),days:Number(fieldVal("voipms-sms-days"))||90,page:1};lsSet(LS_SMSF,JSON.stringify(smsF));loadSms()}
+else if(act==="voipms-sms-page"){smsF.page=Math.max(1,smsF.page+(Number(adm.dataset.delta)||0));lsSet(LS_SMSF,JSON.stringify(smsF));loadSms()}
 else if(act==="voipms-voicemails"){vLoad("voicemails",{},"voicemails","Boîtes vocales chargées.")}
 else if(act==="voipms-vm-messages"){const mb=adm.dataset.mailbox;vLoad("voicemail_messages",{mailbox:mb},"vmMessages","Messages vocaux chargés.")}
 else if(act==="voipms-vm-mark"){const mb=adm.dataset.mailbox,folder=adm.dataset.folder,num=adm.dataset.num,listened=adm.dataset.listened==="1";
@@ -1125,12 +1140,16 @@ else if(act==="wipe"){if(typeof confirm!=="undefined"&&!confirm("Supprimer notes
 return}
 if(e.target.closest("[data-export-calls]")){exportShownCalls();return}
 if(e.target.closest("[data-export-all]")){exportAllCalls();return}
-if(e.target.closest("[data-calls-apply]")){state.cF={q:fieldVal("calls-q").trim(),direction:fieldVal("calls-direction")||"all",status:fieldVal("calls-status")||"all",period:fieldVal("calls-period")||"today"};state.cS=Number(fieldVal("calls-size"))||20;state.cP=1;state.cD=null;reloadCalls();return}
+if(e.target.closest("[data-calls-apply]")){state.cF={q:fieldVal("calls-q").trim(),direction:fieldVal("calls-direction")||"all",status:fieldVal("calls-status")||"all",period:fieldVal("calls-period")||"today"};state.cS=Number(fieldVal("calls-size"))||20;state.cP=1;state.cD=null;lsSet(LS_CALLSF,JSON.stringify({f:state.cF,s:state.cS}));reloadCalls();return}
 if(e.target.closest("[data-calls-retry]")){state.cE="";reloadCalls();return}
 const pgB=e.target.closest("[data-calls-page],[data-calls-goto]");if(pgB&&state.cD){const gp=pgB.dataset.callsGoto?Number(pgB.dataset.callsGoto):state.cP+Number(pgB.dataset.callsPage);if(gp>=1&&gp<=state.cD.pages&&gp!==state.cP){state.cP=gp;reloadCalls()}return}
+const setF=(id,val)=>{const el=byId(id);if(el)el.value=val};
+const vx=e.target.closest("[data-cview-x]");if(vx){state.views.splice(Number(vx.dataset.cviewX),1);lsSet(LS_VIEWS,JSON.stringify(state.views));render();return}
+const vc=e.target.closest("[data-cview]");if(vc){const vw=state.views[Number(vc.dataset.cview)];if(vw){state.cF=Object.assign({q:"",direction:"all",status:"all",period:"today"},vw.f);state.cS=vw.s||20;state.cP=1;state.cD=null;["q","direction","status","period"].forEach(k=>setF("calls-"+k,state.cF[k]));setF("calls-size",String(state.cS));lsSet(LS_CALLSF,JSON.stringify({f:state.cF,s:state.cS}));reloadCalls()}return}
+const svb=e.target.closest("[data-save-view]");if(svb){const nm=typeof prompt!=="undefined"?(prompt("Nom de la vue :")||"").trim():"";if(nm){state.views.push({n:nm,c:"calls",f:Object.assign({},state.cF),s:state.cS});lsSet(LS_VIEWS,JSON.stringify(state.views));render()}return}
 const callBtn=e.target.closest("[data-call-index]");if(callBtn){state.selectedCall=Number(callBtn.dataset.callIndex);render();return}
 const rs=e.target.closest("[data-refreshsec]");if(rs){state.refreshSec=Number(rs.dataset.refreshsec);lsSet(LS_REFRESH,String(state.refreshSec));startRefreshTimer();state.adminMsg=state.refreshSec?"Rafraîchissement auto : "+state.refreshSec+" s.":"Rafraîchissement auto arrêté.";audit("Réglage modifié","rafraîchissement "+(state.refreshSec?state.refreshSec+" s":"arrêté"));render();return}
-const num=e.target.closest("[data-number]");if(num){navigate("#/numeros/"+encodeURIComponent(num.dataset.number));return}const per=e.target.closest("[data-period]");if(per){state.period=per.dataset.period;render();return}const ch=e.target.closest("[data-chart]");if(ch){state.chart=ch.dataset.chart;render();return}if(e.target.closest("[data-refresh]")){if(state.imported){state.imported=false;state.liveBackup=null;audit("Retour à la dernière photo","rafraîchissement manuel")}load(true);return}const v=e.target.closest("[data-view]");if(v){navigate(v.dataset.route||"#/"+v.dataset.view)}});
+const num=e.target.closest("[data-number]");if(num){navigate("#/numeros/"+encodeURIComponent(num.dataset.number));return}const md=e.target.closest("[data-mode]");if(md){state.mode=md.dataset.mode;lsSet(LS_MODE,state.mode);render();return}const per=e.target.closest("[data-period]");if(per){state.period=per.dataset.period;lsSet(LS_PERIOD,state.period);render();return}const ch=e.target.closest("[data-chart]");if(ch){state.chart=ch.dataset.chart;render();return}if(e.target.closest("[data-refresh]")){if(state.imported){state.imported=false;state.liveBackup=null;audit("Retour à la dernière photo","rafraîchissement manuel")}load(true);return}const v=e.target.closest("[data-view]");if(v){navigate(v.dataset.route||"#/"+v.dataset.view)}});
 document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.id==="pin-unlock")handlePin("pin-unlock")});
 document.addEventListener("input",e=>{if(e.target.id==="call-q"){state.adminFilter.q=e.target.value;state.selectedCall=null;render()}});
 document.addEventListener("change",e=>{const id=e.target.id;
@@ -1146,6 +1165,7 @@ obj=normalizeData(obj);const problem=validateImport(obj);if(problem){state.impor
 if(!state.imported)state.liveBackup=state.data;state.data=obj;state.imported=true;state.selectedCall=null;state.importMsg="Aperçu importé : mesure du "+hmsOf(obj.measuredAt)+".";audit("Import de données","mesure "+obj.measuredAt);render()}).catch(err=>{state.importMsg="Lecture du fichier impossible.";render()})}
 document.addEventListener("dragover",e=>{if(e.target.closest&&e.target.closest(".filedrop"))e.preventDefault()});
 document.addEventListener("drop",e=>{const z=e.target.closest&&e.target.closest(".filedrop");if(!z)return;e.preventDefault();const file=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0];if(file)handleImportFile(file)});
+if(!lsGet(LS_SEEN))lsSet(LS_SEEN,String(Date.now()));
 hydrateCachedSnapshot();applyRoute();load();startRefreshTimer();setInterval(tick,1000);
 if(typeof window!=="undefined"&&window.addEventListener)window.addEventListener("hashchange",applyRoute);
 if(typeof window!=="undefined"&&window.addEventListener){window.addEventListener("online",()=>render());window.addEventListener("offline",()=>render())}
