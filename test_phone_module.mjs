@@ -40,8 +40,19 @@ test("structure : zéro secret et clés de stockage sous le seul préfixe du mod
     "une référence à un secret traîne dans phone.js");
   const literals = [...mod.matchAll(/"goodone\.[^"]*"/g)].map((m) => m[0]);
   assert.ok(literals.length >= 1, "aucune clé goodone.* trouvée (préfixe attendu)");
-  for (const lit of literals)
+  for (const lit of literals) {
+    /* Exception unique, ajoutée le 2026-12-11 avec l'adaptateur
+       natif : « goodone.adminPassword » est la clé de SESSION du
+       cœur (SS_PWD dans index.html), pas un réglage du module. Le
+       module la lit pour l'amorce admin du téléphone natif, et
+       l'écrit quand l'utilisateur tape le mot de passe dans le
+       panneau — exactement comme l'onglet Admin. Elle vit en
+       sessionStorage, jamais en localStorage, et aucun réglage du
+       module ne sort de goodone.phone.* (le test d'isolation des
+       écritures, plus bas, le vérifie toujours). */
+    if (lit === '"goodone.adminPassword"') continue;
     assert.ok(lit.startsWith('"goodone.phone.'), "clé hors préfixe du module : " + lit);
+  }
 });
 
 test("manifeste : phone.js est listé, canaux vercel + script + pages", () => {
@@ -145,6 +156,8 @@ function makePhone(opts = {}) {
   const win = { open: (url) => { opened.push(url); return {}; } };
   const fields = opts.fields || {};
   const doc = { getElementById: (id) => (id in fields ? fields[id] : null) };
+  if (opts.docExtra) Object.assign(doc, opts.docExtra);
+  if (opts.winExtra) Object.assign(win, opts.winExtra);
   const state = { view: "telephone", mode: opts.mode || "complet" };
   let renders = 0;
   const GWPhone = new Function(
@@ -391,6 +404,230 @@ test("état réel : serveur injoignable (publicAction → null) → mention disc
     assert.equal(GWPhone.liveState(), null, "un état a été inventé après un échec");
     assert.ok(out.includes("Ouvrir le téléphone Siperb"),
       "le panneau délégué doit rester utilisable");
+  });
+});
+
+/* --- Adaptateur natif Siperb (SDK headless simulé) ---
+   Le SDK officiel (window.phone) et l'action serveur
+   phone_bootstrap sont remplacés par des doubles : aucun réseau,
+   aucun vrai jeton. Le provisioning simulé est celui d'un
+   appareil Script en mode Proxy : son mot de passe est celui de
+   la jambe navigateur → Siperb, pas celui de VoIP.ms. */
+const BOOT_PROV = {
+  SipWssServer: "us-east-1-sbc-4.siperb.com", SipWebsocketPort: 443,
+  SipServerPath: "/ws", SipUsername: "deviceuser",
+  SipPassword: "proxy-leg-pw", SipDomain: "siperb.com",
+  SipContact: "contact1", profileName: "Jean-Martin",
+  RegistrationMode: "Proxy", SipJwt: "jwt-fake",
+};
+const BOOT_OK = {
+  configured: true, ready: true, problem: null,
+  patConfigured: true, deviceConfigured: true,
+  session: { userId: "u-test", sessionToken: "sess-fake" },
+  provisioning: BOOT_PROV, measuredAt: "2026-12-11T15:50:00-05:00",
+};
+function makeFakeSdk() {
+  const handlers = {};
+  const calls = [];
+  return {
+    calls,
+    On(ev, fn) { (handlers[ev] = handlers[ev] || []).push(fn); return () => {}; },
+    emit(ev, p) { (handlers[ev] || []).slice().forEach((fn) => fn(p)); },
+    async Init(opts) { calls.push(["Init", opts]); },
+    async Dial(num) { calls.push(["Dial", num]); return "sdk-sess-1"; },
+    async Answer(id) { calls.push(["Answer", id]); },
+    async Decline(id) { calls.push(["Decline", id]); },
+    async EndCall(id) { calls.push(["EndCall", id]); },
+    async Mute(id) { calls.push(["Mute", id]); },
+    async Unmute(id) { calls.push(["Unmute", id]); },
+    async SendDtmf(id, tone) { calls.push(["SendDtmf", id, tone]); return true; },
+    SipProvider: {
+      async Disconnect() { calls.push(["Disconnect"]); },
+      async Connect() { calls.push(["Connect"]); },
+    },
+  };
+}
+function makeSessionStorage(initial = {}) {
+  const m = new Map(Object.entries(initial));
+  return {
+    getItem: (k) => (m.has(k) ? m.get(k) : null),
+    setItem: (k, v) => m.set(k, String(v)),
+    removeItem: (k) => m.delete(k),
+    _map: m,
+  };
+}
+function bootFetch(result) {
+  const calls = [];
+  const impl = async (url, opts) => {
+    calls.push([url, opts]);
+    return { ok: true, status: 200, json: async () => ({ ok: true, action: "phone_bootstrap", result }) };
+  };
+  impl.calls = calls;
+  return impl;
+}
+async function withNativeEnv(env, fn) {
+  const prevSs = globalThis.sessionStorage;
+  const prevFetch = globalThis.fetch;
+  globalThis.sessionStorage = env.ss;
+  if (env.fetchImpl) globalThis.fetch = env.fetchImpl;
+  try { return await fn(); }
+  finally {
+    if (prevSs === undefined) delete globalThis.sessionStorage; else globalThis.sessionStorage = prevSs;
+    globalThis.fetch = prevFetch;
+  }
+}
+const NATIVE_STORE = { "goodone.phone.adapter": "siperb-native" };
+
+test("natif : sans mot de passe admin, le panneau est verrouillé et rien n'est appelé", async () => {
+  const ss = makeSessionStorage();
+  const fetchImpl = bootFetch(BOOT_OK);
+  await withNativeEnv({ ss, fetchImpl }, async () => {
+    const { GWPhone } = makePhone({ store: { ...NATIVE_STORE }, winExtra: { phone: makeFakeSdk() } });
+    assert.ok(GWPhone.viewPhone().includes("Téléphone intégré"), "le panneau natif n'est pas rendu");
+    await GWPhone.init();
+    await GWPhone.handle("register");
+    assert.equal(GWPhone.nativePhase().phase, "locked", "la phase devrait être verrouillée");
+    assert.equal(fetchImpl.calls.length, 0, "l'amorce serveur a été appelée sans mot de passe");
+    const out = GWPhone.viewPhone();
+    assert.ok(out.includes("phone-admin-pwd"), "le champ de mot de passe est absent");
+    assert.ok(out.includes("Déverrouiller et connecter"), "le bouton de déverrouillage est absent");
+  });
+});
+
+test("natif : déverrouillage → amorce serveur → Init du SDK avec les en-têtes Proxy", async () => {
+  const ss = makeSessionStorage();
+  const fetchImpl = bootFetch(BOOT_OK);
+  const sdk = makeFakeSdk();
+  await withNativeEnv({ ss, fetchImpl }, async () => {
+    const fields = { "phone-admin-pwd": { value: "pw-admin" } };
+    const { GWPhone } = makePhone({ store: { ...NATIVE_STORE }, fields, winExtra: { phone: sdk } });
+    await GWPhone.handle("native-unlock");
+    assert.equal(ss.getItem("goodone.adminPassword"), "pw-admin",
+      "le mot de passe n'a pas été gardé en session comme le fait l'onglet Admin");
+    assert.equal(fetchImpl.calls.length, 1, "l'amorce serveur n'a pas été appelée");
+    const [url, opts] = fetchImpl.calls[0];
+    assert.equal(url, "./api/admin");
+    assert.equal(opts.headers["X-Admin-Password"], "pw-admin");
+    assert.equal(JSON.parse(opts.body).action, "phone_bootstrap");
+    const init = sdk.calls.find((c) => c[0] === "Init");
+    assert.ok(init, "phone.Init n'a pas été appelé");
+    const o = init[1];
+    assert.equal(o.wssServer, "us-east-1-sbc-4.siperb.com");
+    assert.equal(o.SipUsername, "deviceuser");
+    assert.equal(o["SipPassword"], "proxy-leg-pw",
+      "le mot de passe de la jambe Proxy doit venir de l'amorce, pas du code");
+    assert.equal(o.ExtraRegisterHeaders["X-Siperb-Sid"], "sess-fake");
+    assert.equal(o.ExtraRegisterHeaders.Authorization, "Bearer jwt-fake");
+    sdk.emit("SipProviderStatus", "Registered");
+    assert.equal(GWPhone.lineState().state, "ready");
+    assert.ok(GWPhone.viewPhone().includes("Prêt"), "l'état Prêt n'est pas rendu");
+    assert.ok(GWPhone.viewPhone().includes('data-digit="5"'), "le clavier numérique est absent");
+  });
+});
+
+test("natif : cycle d'appel complet via les événements du SDK (sortant, DTMF, muet, entrant)", async () => {
+  const ss = makeSessionStorage({ "goodone.adminPassword": "pw-admin" });
+  const sdk = makeFakeSdk();
+  await withNativeEnv({ ss, fetchImpl: bootFetch(BOOT_OK) }, async () => {
+    const fields = { "phone-number": { value: "5143828498" } };
+    const { GWPhone, store } = makePhone({ store: { ...NATIVE_STORE }, fields, winExtra: { phone: sdk } });
+    await GWPhone.init();
+    await GWPhone.handle("register");
+    sdk.emit("SipProviderStatus", "Registered");
+    assert.equal(GWPhone.lineState().state, "ready");
+
+    await GWPhone.handle("call");
+    assert.deepEqual(sdk.calls.filter((c) => c[0] === "Dial"), [["Dial", "5143828498"]]);
+    assert.equal(GWPhone.sessionState().state, "ringing");
+    await flush();
+    sdk.emit("OnSessionChange", { Id: "sdk-sess-1", Status: "Ringing" });
+    assert.equal(GWPhone.sessionState().id, "sdk-sess-1",
+      "l'identifiant réel du SDK n'a pas été adopté");
+    sdk.emit("OnCallAnswered", { SessionId: "sdk-sess-1" });
+    assert.equal(GWPhone.sessionState().state, "connected");
+    await GWPhone.handle("digit", { dataset: { digit: "5" } });
+    assert.deepEqual(sdk.calls.filter((c) => c[0] === "SendDtmf"), [["SendDtmf", "sdk-sess-1", "5"]],
+      "en appel, le clavier doit envoyer des tons DTMF");
+    await GWPhone.handle("mute");
+    assert.deepEqual(sdk.calls.filter((c) => c[0] === "Mute"), [["Mute", "sdk-sess-1"]]);
+    assert.equal(GWPhone.sessionState().muted, true);
+    sdk.emit("OnCallEnded", { SessionId: "sdk-sess-1", TalkTime: 42, ReasonCode: 487, TerminatedBy: "Us" });
+    assert.equal(GWPhone.sessionState().state, "ended");
+    assert.equal(GWPhone.sessionState().durationSeconds, 42);
+
+    sdk.emit("OnIncomingCall", { SessionId: "sdk-in-1", DID: "5141112222", CallerId: "Testeur" });
+    assert.equal(GWPhone.sessionState().state, "ringing-in");
+    assert.equal(GWPhone.sessionState().number, "5141112222");
+    await GWPhone.handle("answer");
+    assert.deepEqual(sdk.calls.filter((c) => c[0] === "Answer"), [["Answer", "sdk-in-1"]]);
+
+    /* Hygiène : ni le jeton de session ni le mot de passe de la
+       jambe Proxy ne doivent toucher le stockage du navigateur. */
+    for (const [k, v] of store)
+      assert.ok(!String(v).includes("sess-fake") && !String(v).includes("proxy-leg-pw"),
+        "un secret d'amorce a fui dans localStorage : " + k);
+    for (const [k, v] of ss._map)
+      assert.ok(k === "goodone.adminPassword" && !String(v).includes("sess-fake"),
+        "la session ne doit garder que le mot de passe admin tapé : " + k);
+  });
+});
+
+test("natif : serveur non configuré (jeton d'appareil manquant) → état honnête + repli délégué", async () => {
+  const ss = makeSessionStorage({ "goodone.adminPassword": "pw-admin" });
+  const fetchImpl = bootFetch({
+    ...BOOT_OK, configured: false, ready: false, problem: "not_configured",
+    deviceConfigured: false, session: null, provisioning: null,
+  });
+  await withNativeEnv({ ss, fetchImpl }, async () => {
+    const { GWPhone } = makePhone({ store: { ...NATIVE_STORE }, winExtra: { phone: makeFakeSdk() } });
+    await GWPhone.init();
+    await GWPhone.handle("register");
+    assert.equal(GWPhone.nativePhase().phase, "notconfigured");
+    const out = GWPhone.viewPhone();
+    assert.ok(out.includes("SIPERB_DEVICE_TOKEN"), "la variable manquante n'est pas nommée");
+    assert.ok(out.includes("appareil de type « Script »"), "les étapes de configuration ne sont pas dites");
+    assert.ok(out.includes("open-delegated"), "le repli vers le téléphone délégué est absent");
+  });
+});
+
+test("natif : appareil pas en mode Proxy → le panneau explique le refus de sécurité", async () => {
+  const ss = makeSessionStorage({ "goodone.adminPassword": "pw-admin" });
+  const fetchImpl = bootFetch({
+    ...BOOT_OK, ready: false, problem: "device_not_proxy", session: null, provisioning: null,
+  });
+  await withNativeEnv({ ss, fetchImpl }, async () => {
+    const { GWPhone } = makePhone({ store: { ...NATIVE_STORE }, winExtra: { phone: makeFakeSdk() } });
+    await GWPhone.init();
+    await GWPhone.handle("register");
+    assert.equal(GWPhone.nativePhase().phase, "problem");
+    const out = GWPhone.viewPhone();
+    assert.ok(out.includes("mode « Proxy »"), "l'explication du garde-fou Proxy est absente");
+    assert.ok(out.includes("vrai mot de passe VoIP.ms"), "la raison de sécurité n'est pas dite");
+  });
+});
+
+test("natif : SDK inchargeable → échec clair + repli délégué offert, pas de boucle", async () => {
+  const ss = makeSessionStorage({ "goodone.adminPassword": "pw-admin" });
+  const scriptEl = { src: "", async: false, onload: null, onerror: null };
+  await withNativeEnv({ ss, fetchImpl: bootFetch(BOOT_OK) }, async () => {
+    const { GWPhone } = makePhone({
+      store: { ...NATIVE_STORE },
+      docExtra: {
+        createElement: () => scriptEl,
+        head: { appendChild: () => {} },
+        documentElement: { appendChild: () => {} },
+      },
+    });
+    await GWPhone.init();
+    const pending = GWPhone.handle("register");
+    await flush();
+    assert.equal(scriptEl.src, "https://cdn.siperb.com/lib/Browser-Phone-SDK/browser-phone-sdk-1.0.208.min.js",
+      "le SDK n'est pas chargé depuis le CDN officiel Siperb");
+    scriptEl.onerror();
+    await pending;
+    assert.equal(GWPhone.lineState().state, "failed");
+    assert.ok(GWPhone.lineState().reason.includes("SDK Siperb"), "la cause de l'échec n'est pas claire");
+    assert.ok(GWPhone.viewPhone().includes("open-delegated"), "le repli délégué n'est pas offert");
   });
 });
 

@@ -2549,3 +2549,151 @@ class TestPublicPhoneState(AdminTestCase):
         self.assertEqual(code, 502, payload)
         self.assertFalse(payload["ok"])
         self.assertNotIn(self.TRAP_PAT, json.dumps(payload))
+
+
+class TestPhoneBootstrap(AdminTestCase):
+    """Action ADMIN phone_bootstrap (Phase 4, adaptateur natif) :
+    amorce du téléphone headless Siperb. Le serveur fait /Login
+    avec le PAT et lit le provisioning de l'appareil Script ; le
+    navigateur authentifié ne reçoit que {session, provisioning}.
+    Garanties testées ici :
+    - SANS mot de passe admin : 401, et aucun appel Siperb ;
+    - le PAT et le Device Token ne paraissent JAMAIS dans la
+      réponse, et aucun champ hors liste blanche ne traverse ;
+    - le provisioning remis est celui de la jambe PROXY (son mot
+      de passe est celui du navigateur → Siperb, pas celui de
+      VoIP.ms) — c'est le but du contrat, il EST présent ;
+    - un appareil en mode direct (WebSocket) est REFUSÉ : son
+      provisioning porterait le vrai mot de passe du PBX.
+    _siperb_http est remplacé par un routeur fictif : aucun appel
+    réel."""
+
+    TRAP_PAT = "pat-siperb-PIEGE-boot"
+    TRAP_DEVICE = "device-token-PIEGE-boot"
+    TRAP_SESSION = "session-PIEGE-boot"
+    TRAP_JWT = "jwt-PIEGE-boot"
+    PROXY_PW = "pw-jambe-proxy-fictif"
+    TRAP_INTERNAL = "note-interne-PIEGE"
+
+    def setUp(self):
+        super().setUp()
+        env_patch = mock.patch.dict(os.environ, {
+            "SIPERB_PAT": self.TRAP_PAT,
+            "SIPERB_DEVICE_TOKEN": self.TRAP_DEVICE,
+        })
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        self.siperb_calls = []  # (method, path)
+        self.device = self._script_device("Proxy")
+        http_patch = mock.patch.object(
+            admin, "_siperb_http", side_effect=self._fake_siperb)
+        http_patch.start()
+        self.addCleanup(http_patch.stop)
+
+    def _script_device(self, mode):
+        settings = {
+            "SipWssServer": "us-east-1-sbc-4.siperb.com",
+            "SipWebsocketPort": 443,
+            "SipServerPath": "/ws",
+            "SipUsername": "deviceuser",
+            "SipPassword": self.PROXY_PW,
+            "SipDomain": "siperb.com",
+            "SipContact": "contact1",
+            "profileName": "Jean-Martin",
+            "RegistrationMode": mode,
+            "SipJwt": self.TRAP_JWT,
+            # Champs piégés HORS liste blanche : ne doivent jamais
+            # traverser vers le navigateur.
+            "UpstreamPassword": self.TRAP_INTERNAL,
+            "InternalNote": self.TRAP_INTERNAL,
+        }
+        if mode != "Proxy":
+            settings["SipWssServer"] = "pbx.example.com"
+        return {"Platform": "script", "Settings_json": settings}
+
+    def _fake_siperb(self, method, path, pat=None, **kwargs):
+        self.siperb_calls.append((method, path))
+        if method == "POST" and path == "/Login":
+            self.assertEqual(pat, self.TRAP_PAT)
+            return {"UserId": "u-test",
+                    "SessionToken": self.TRAP_SESSION}
+        self.assertEqual(kwargs.get("session_token"), self.TRAP_SESSION)
+        expected = ("/Users/u-test/Devices/" + self.TRAP_DEVICE
+                    + "/?password=yes&settings_json=yes")
+        self.assertEqual(path, expected)
+        return self.device
+
+    def result(self):
+        code, payload = self.post("phone_bootstrap", {})
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["action"], "phone_bootstrap")
+        return payload["result"]
+
+    def test_requires_admin_password(self):
+        body = json.dumps({"action": "phone_bootstrap",
+                           "params": {}}).encode()
+        code, payload = admin.handle_request("POST", {}, body)
+        self.assertEqual(code, 401, payload)
+        code, payload = self.post("phone_bootstrap", {}, "mauvais")
+        self.assertEqual(code, 401, payload)
+        self.assertEqual(self.siperb_calls, [],
+                         "aucun appel Siperb sans mot de passe admin")
+
+    def test_happy_path_proxy_whitelist_and_traps(self):
+        result = self.result()
+        self.assertTrue(result["configured"])
+        self.assertTrue(result["ready"])
+        self.assertIsNone(result["problem"])
+        self.assertEqual(result["session"],
+                         {"userId": "u-test",
+                          "sessionToken": self.TRAP_SESSION})
+        prov = result["provisioning"]
+        self.assertEqual(set(prov), set(admin.PHONE_BOOTSTRAP_FIELDS))
+        self.assertEqual(prov["SipWssServer"],
+                         "us-east-1-sbc-4.siperb.com")
+        self.assertEqual(prov["RegistrationMode"], "Proxy")
+        # Le mot de passe de la JAMBE PROXY est le but du contrat :
+        # il est présent (c'est lui que le SDK utilise vers Siperb).
+        self.assertEqual(prov["SipPassword"], self.PROXY_PW)
+        blob = json.dumps(result)
+        self.assertNotIn(self.TRAP_PAT, blob)
+        self.assertNotIn(self.TRAP_DEVICE, blob)
+        self.assertNotIn(self.TRAP_INTERNAL, blob)
+
+    def test_not_configured_without_device_token(self):
+        with mock.patch.dict(os.environ, {"SIPERB_DEVICE_TOKEN": ""}):
+            result = self.result()
+        self.assertFalse(result["configured"])
+        self.assertFalse(result["ready"])
+        self.assertEqual(result["problem"], "not_configured")
+        self.assertTrue(result["patConfigured"])
+        self.assertFalse(result["deviceConfigured"])
+        self.assertIsNone(result["session"])
+        self.assertEqual(self.siperb_calls, [],
+                         "aucun appel Siperb quand il manque un jeton")
+
+    def test_direct_mode_device_is_refused(self):
+        self.device = self._script_device("WebSocket")
+        result = self.result()
+        self.assertTrue(result["configured"])
+        self.assertFalse(result["ready"])
+        self.assertEqual(result["problem"], "device_not_proxy")
+        self.assertIsNone(result["provisioning"])
+        self.assertIsNone(result["session"])
+        blob = json.dumps(result)
+        self.assertNotIn(self.PROXY_PW, blob)
+        self.assertNotIn(self.TRAP_JWT, blob)
+
+    def test_non_script_device_is_refused(self):
+        self.device = {"Platform": "webpage", "Settings_json": {}}
+        result = self.result()
+        self.assertFalse(result["ready"])
+        self.assertEqual(result["problem"], "device_not_script")
+        self.assertIsNone(result["provisioning"])
+
+    def test_missing_provisioning_is_honest(self):
+        self.device = {"Platform": "script", "Settings_json": None}
+        result = self.result()
+        self.assertFalse(result["ready"])
+        self.assertEqual(result["problem"], "provisioning_missing")
+        self.assertIsNone(result["provisioning"])

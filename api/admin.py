@@ -4,7 +4,11 @@ Credentials come ONLY from Vercel environment variables set by the owner:
   VOIPMS_API_USERNAME, VOIPMS_API_PASSWORD, VOIPMS_SIP_ACCOUNT, ADMIN_PASSWORD
   SIPERB_PAT (optional) — Personal Access Token Siperb, read ONLY by the
   public_phone_state action; absent means that action honestly reports
-  configured:false. Never hardcode or log any of them. POST JSON {"action": ..., "params": {...}} with
+  configured:false.
+  SIPERB_DEVICE_TOKEN (optional) — Device Token of the Siperb Script
+  device used by the ADMIN action phone_bootstrap (native web phone);
+  absent means that action honestly reports deviceConfigured:false.
+  Never hardcode or log any of them. POST JSON {"action": ..., "params": {...}} with
 header X-Admin-Password. Allowlisted actions only; no order/cancel/delete/
 billing actions, no arbitrary method passthrough.
 """
@@ -1802,6 +1806,96 @@ def do_public_phone_state(params):
     return result
 
 
+# --- Phase 4 : amorce du téléphone NATIF Siperb (adaptateur nº 2) --
+# Action ADMIN (mot de passe exigé) « phone_bootstrap » : prépare,
+# côté serveur, ce qu'il faut au SDK headless Siperb dans le
+# navigateur pour s'enregistrer via le Proxy Siperb avec NOTRE
+# interface (aucune UI Siperb, aucun iframe). Le serveur fait le
+# POST /Login avec le PAT (env SIPERB_PAT), puis lit le provisioning
+# de l'appareil Script (env SIPERB_DEVICE_TOKEN) par le même appel
+# REST que le chargeur officiel : GET /Users/{uid}/Devices/{token}/
+# ?password=yes&settings_json=yes (spec OpenAPI de Siperb : le
+# paramètre password=yes inclut le mot de passe SIP et le JWT du
+# provisioning; settings_json=yes inclut le bloc Settings_json).
+# Le navigateur ne reçoit QUE {session, provisioning} : le PAT et
+# le Device Token ne quittent jamais le serveur.
+#
+# POURQUOI ADMIN ET PAS PUBLIC : la réponse remet un vrai pouvoir
+# d'appel — le jeton de session Siperb (qui sert AUSSI de clé
+# X-Api-Key de leur API, et que /Login peut réutiliser jusqu'à
+# 25 jours) et le provisioning de l'appareil. Sur la page publique,
+# n'importe quel visiteur pourrait s'enregistrer et appeler aux
+# frais du compte. Derrière le mot de passe admin, seul le
+# navigateur du propriétaire le reçoit, et le module le garde en
+# mémoire seulement (jamais dans le stockage du navigateur).
+#
+# GARDE-FOU PROXY (le point de sécurité central) : le provisioning
+# d'un appareil en mode Proxy pointe vers les SBC de Siperb, et son
+# SipPassword est le mot de passe de CETTE jambe-là (navigateur →
+# Siperb) — le mot de passe VoIP.ms vit dans la Connection, côté
+# serveurs Siperb, et n'en sort jamais (doc officielle Siperb :
+# « PBX credentials stay off the browser »; leur guide headless
+# recommande provisioning + proxy « for anything public », par
+# opposition à la page d'exemple qui met un vrai mot de passe SIP
+# dans le code client). En mode direct (WebSocket), au contraire,
+# SipPassword SERAIT le vrai mot de passe du PBX livré au
+# navigateur : si l'appareil n'est pas en mode Proxy et que le
+# serveur WSS n'est pas un *.siperb.com, on REFUSE de remettre le
+# provisioning (problem=device_not_proxy). Liste blanche stricte
+# sur les champs du provisioning : rien d'autre ne traverse.
+PHONE_BOOTSTRAP_FIELDS = (
+    "SipWssServer", "SipWebsocketPort", "SipServerPath",
+    "SipUsername", "SipPassword", "SipDomain", "SipContact",
+    "profileName", "RegistrationMode", "SipJwt",
+)
+
+
+def do_phone_bootstrap(params):
+    pat = env("SIPERB_PAT")
+    device_token = env("SIPERB_DEVICE_TOKEN")
+    base = {
+        "patConfigured": bool(pat),
+        "deviceConfigured": bool(device_token),
+        "session": None,
+        "provisioning": None,
+        "measuredAt": toronto_now().isoformat(),
+    }
+    if not pat or not device_token:
+        return dict(base, configured=False, ready=False,
+                    problem="not_configured")
+    user_id, token = _siperb_session(pat)
+    suffix = ("/Devices/" + urllib.parse.quote(device_token, safe="")
+              + "/?password=yes&settings_json=yes")
+    device = _siperb_get(suffix, pat)
+    if not isinstance(device, dict) \
+            or str(device.get("Platform", "")) != "script":
+        return dict(base, configured=True, ready=False,
+                    problem="device_not_script")
+    settings = device.get("Settings_json")
+    if not isinstance(settings, dict) or not settings:
+        return dict(base, configured=True, ready=False,
+                    problem="provisioning_missing")
+    provisioning = {
+        key: settings.get(key) for key in PHONE_BOOTSTRAP_FIELDS
+        if settings.get(key) is not None
+    }
+    mode = str(provisioning.get("RegistrationMode") or "")
+    wss = str(provisioning.get("SipWssServer") or "")
+    if mode != "Proxy" and not wss.endswith(".siperb.com"):
+        # Mode direct : SipPassword serait le mot de passe VoIP.ms.
+        # On ne le remettra jamais à un navigateur.
+        return dict(base, configured=True, ready=False,
+                    problem="device_not_proxy")
+    for required in ("SipWssServer", "SipUsername", "SipPassword",
+                     "SipDomain"):
+        if not provisioning.get(required):
+            return dict(base, configured=True, ready=False,
+                        problem="provisioning_incomplete")
+    return dict(base, configured=True, ready=True, problem=None,
+                session={"userId": user_id, "sessionToken": token},
+                provisioning=provisioning)
+
+
 def do_voicemails(params):
     resp = api_call("getVoicemails")
     boxes = _rows(resp.get("voicemails", []) if isinstance(resp, dict) else [])
@@ -1949,6 +2043,7 @@ def do_directory(params):
 ACTIONS = {
     "ip": do_ip,
     "ip_status": do_ip_status,
+    "phone_bootstrap": do_phone_bootstrap,
     "status": do_status,
     "cdr": do_cdr,
     "calls": do_calls,
