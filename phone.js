@@ -29,7 +29,17 @@
    Siperb fournit son propre téléphone web et sa passerelle;
    le module l'ouvre et le dit honnêtement. Aucun état d'appel
    temps réel n'est affiché ni simulé dans Good won : l'état
-   réel vit dans l'onglet Siperb.
+   réel des appels vit dans l'onglet Siperb.
+
+   ÉTAT RÉEL (2026-12-11) : le panneau lit aussi l'action
+   publique « public_phone_state » du serveur, qui interroge
+   l'API Siperb avec le PAT gardé en variable d'environnement
+   côté serveur (jamais ici, jamais dans le navigateur) et ne
+   renvoie qu'une liste blanche : connexion « VoIP.ms »
+   trouvée/active, registrar, SBC, compte SIP, téléphone web
+   ouvert/fermé + expiration + latence. Non configuré ou
+   injoignable côté serveur : le panneau délégué reste, avec
+   une mention discrète — jamais de données inventées.
 
    Configuration future (adaptateur natif nº 2, passerelle
    auto-hébergée) — AUCUN changement serveur n'est construit
@@ -157,6 +167,73 @@ function phoneFieldVal(id) {
 }
 function phoneSimple() { try { return typeof isSimple === "function" ? isSimple() : false; } catch (e) { return false; } }
 
+/* ---------- État réel Siperb (action publique public_phone_state) ---------- */
+let phoneLiveState = null;   /* dernier résultat connu du serveur */
+let phoneLiveAt = 0;         /* Date.now() de la dernière lecture */
+let phoneLiveTried = false;  /* au moins une tentative complétée */
+let phoneLiveFetching = false;
+const PHONE_LIVE_TTL_MS = 30000; /* le serveur cache 60 s; l'écran suit */
+async function phoneFetchLiveState() {
+  if (phoneLiveFetching) return;
+  if (phoneLiveState && Date.now() - phoneLiveAt < PHONE_LIVE_TTL_MS) return;
+  const hasPublicAction = typeof publicAction === "function";
+  const hasFetch = typeof fetch === "function";
+  if (!hasPublicAction && !hasFetch) return;
+  phoneLiveFetching = true;
+  try {
+    let res = null;
+    if (hasPublicAction) {
+      res = await publicAction("public_phone_state", {});
+    } else {
+      const r = await fetch("./api/admin", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "public_phone_state", params: {} }) });
+      const j = await r.json().catch(() => null);
+      res = j && j.ok ? j.result : null;
+    }
+    if (res && typeof res === "object") { phoneLiveState = res; phoneLiveAt = Date.now(); }
+  } catch (e) { /* l'ancien état (ou l'absence d'état) reste affiché */ }
+  phoneLiveTried = true;
+  phoneLiveFetching = false;
+  phoneRerender();
+}
+function phoneFmtTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return String(iso);
+  const p = (n) => String(n).padStart(2, "0");
+  return p(d.getHours()) + ":" + p(d.getMinutes());
+}
+function phoneLiveHTML() {
+  if (!phoneLiveState) {
+    return phoneLiveTried
+      ? '<p class="muted" style="font-size:13px;line-height:1.55;margin:.8rem 0 0">État en direct : indisponible pour le moment.</p>'
+      : "";
+  }
+  const s = phoneLiveState;
+  if (!s.configured) {
+    return '<p class="muted" style="font-size:13px;line-height:1.55;margin:.8rem 0 0">État en direct : pas encore configuré côté serveur.</p>';
+  }
+  let h = '<div style="margin-top:.9rem">';
+  h += kv("État en direct (Siperb)", s.stale ? "Dernier état connu" : "À jour");
+  if (!s.connectionFound) {
+    h += kv("Connexion « VoIP.ms »", "Introuvable chez Siperb");
+  } else {
+    h += kv("Connexion « VoIP.ms »", s.connectionEnabled ? "Active" : "Désactivée");
+    if (s.registrar) h += kv("Registrar", esc(s.registrar));
+    if (s.sbc) h += kv("SBC Siperb", esc(s.sbc));
+    if (s.sipAccount) h += kv("Compte SIP", esc(s.sipAccount));
+  }
+  h += kv("Téléphone web", s.phoneOpen
+    ? "Ouvert" + (s.phoneExpiresAt ? " — expire à " + phoneFmtTime(s.phoneExpiresAt) : "")
+    : "Fermé");
+  if (s.phoneLatencyMs != null) h += kv("Latence du téléphone web", esc(s.phoneLatencyMs) + " ms");
+  h += "</div>";
+  if (s.stale) {
+    h += '<p class="muted" style="font-size:13px;line-height:1.55;margin:.6rem 0 0">Siperb injoignable : dernier état connu affiché'
+      + (s.cacheAgeSeconds != null ? " (il y a " + Math.round(s.cacheAgeSeconds) + " s)" : "") + ".</p>";
+  }
+  return h;
+}
+
 /* ---------- Vue du panneau ---------- */
 function phoneFactsHTML(st) {
   return kv("Connexion Siperb", "« VoIP.ms » (enregistrement sortant)")
@@ -199,9 +276,11 @@ function viewPhoneImpl() {
   const adapter = phoneAdapter();
   let h = '<h1>Téléphone</h1><p class="muted" style="font-size:13px;margin:.2rem 0 .9rem">via ' + esc(adapter.via || "la passerelle") + "</p>";
   if (adapter.mode === "delegated") {
+    phoneFetchLiveState(); /* fire-and-forget : phoneRerender() suit */
     h += '<section class="card admin-section"><h2>Téléphone délégué à Siperb</h2>'
       + '<p class="muted" style="font-size:14px;line-height:1.55;margin:0 0 .8rem">Les appels se passent dans l\'onglet Siperb : c\'est leur téléphone qui est branché à ton compte VoIP.ms (essai réussi le 2026-12-11). Good won ne voit pas l\'état des appels en temps réel — rien n\'est simulé ici.</p>'
       + phoneFactsHTML(st)
+      + phoneLiveHTML()
       + '<p style="margin:.9rem 0 0"><button class="btn" data-phone="open">Ouvrir le téléphone Siperb</button></p>'
       + '<p class="muted" style="font-size:13px;line-height:1.55;margin:.8rem 0 0">Pour appeler, <b>Chrome est recommandé</b> : le navigateur intégré de certaines applications peut refuser l\'accès au microphone (erreur « 480 Microphone unavailable » vécue pendant l\'essai).</p></section>';
   } else {
@@ -236,4 +315,4 @@ async function handlePhoneAction(act, el) {
   if (act === "reset-settings") { phoneClearSettings(); phoneResetAdapter(); phoneRerender(); return; }
 }
 
-window.GWPhone={viewPhone:viewPhoneImpl,handle:handlePhoneAction,init:phoneInit,registerAdapter:phoneRegisterAdapter,adapter:phoneAdapter,settings:phoneSettings,clearSettings:phoneClearSettings,lineState:()=>phoneLine,sessionState:()=>phoneSession,SIPERB_PHONE_URL:SIPERB_PHONE_URL};
+window.GWPhone={viewPhone:viewPhoneImpl,handle:handlePhoneAction,init:phoneInit,registerAdapter:phoneRegisterAdapter,adapter:phoneAdapter,settings:phoneSettings,clearSettings:phoneClearSettings,lineState:()=>phoneLine,sessionState:()=>phoneSession,liveState:()=>phoneLiveState,refreshLiveState:phoneFetchLiveState,SIPERB_PHONE_URL:SIPERB_PHONE_URL};

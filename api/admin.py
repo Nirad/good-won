@@ -2,7 +2,9 @@
 
 Credentials come ONLY from Vercel environment variables set by the owner:
   VOIPMS_API_USERNAME, VOIPMS_API_PASSWORD, VOIPMS_SIP_ACCOUNT, ADMIN_PASSWORD
-Never hardcode or log them. POST JSON {"action": ..., "params": {...}} with
+  SIPERB_PAT (optional) — Personal Access Token Siperb, read ONLY by the
+  public_phone_state action; absent means that action honestly reports
+  configured:false. Never hardcode or log any of them. POST JSON {"action": ..., "params": {...}} with
 header X-Admin-Password. Allowlisted actions only; no order/cancel/delete/
 billing actions, no arbitrary method passthrough.
 """
@@ -15,6 +17,7 @@ import re
 import threading
 import time
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -287,6 +290,8 @@ def _reset_perf_caches():
     _SMS_META_CACHE.update(at=0.0, payload=None)
     _ACTIVITY_CACHE.update(at=0.0, payload=None)
     _HEALTH_QC_CACHE.update(at=0.0, payload=None)
+    _PHONE_STATE_CACHE.update(at=0.0, payload=None)
+    _SIPERB_SESSION.update(at=0.0, user_id="", token="")
 
 
 def get_dids_info():
@@ -1551,6 +1556,252 @@ def do_public_health_qc(params):
     return result
 
 
+# --- Phase 4 : état réel du téléphone Siperb (module Téléphone) -----
+# Action publique SANS mot de passe « public_phone_state » : l'état
+# réel de la passerelle Siperb du module Téléphone — la connexion
+# « VoIP.ms » est-elle là et active, et le téléphone web est-il
+# ouvert en ce moment. Le PAT Siperb vit UNIQUEMENT dans la variable
+# d'environnement SIPERB_PAT (côté serveur); absente → la réponse
+# honnête configured:false, jamais une erreur. Auth Siperb en deux
+# temps : POST /Login (PAT en Bearer) retourne {UserId,
+# SessionToken}, ensuite chaque GET porte X-Api-Key: <SessionToken>.
+# La session est gardée en mémoire du processus seulement (réutilisée
+# ~1 h, reconnexion unique sur 401) et n'est jamais journalisée.
+#
+# ⚠️ LISTE BLANCHE STRICTE : le détail d'une connexion Siperb
+# contient le MOT DE PASSE SIP en clair dans son bloc Registration,
+# et un appareil porte un ProvisionToken. La réponse est donc
+# CONSTRUITE champ par champ à partir de la liste blanche ci-dessous
+# — jamais de passage direct d'une réponse Siperb, jamais le bloc
+# Registration brut. Status.state (« UNKNOWN » chez Siperb) n'est
+# pas un état affichable : il n'est jamais copié. phoneOpen est
+# DÉDUIT de l'expiration RegisterState de l'appareil web comparée à
+# maintenant (une expiration passée = le téléphone web est fermé,
+# pas un compte brisé). Erreurs : jamais le corps d'une réponse
+# Siperb dans un message (il pourrait contenir un écho sensible),
+# seulement le code HTTP. Cache en processus 60 s; repli honnête
+# identique aux autres actions publiques (stale < 1 h signalé,
+# sinon l'erreur remonte en 502).
+SIPERB_API_BASE = "https://api.siperb.com"
+SIPERB_TIMEOUT = 10
+SIPERB_SESSION_TTL = 3600.0
+PHONE_STATE_TTL = 60.0
+PHONE_STATE_FALLBACK_MAX_AGE = 3600.0
+_PHONE_STATE_CACHE = {"at": 0.0, "payload": None}
+_SIPERB_SESSION = {"at": 0.0, "user_id": "", "token": ""}
+
+
+class SiperbError(Exception):
+    """Siperb a refusé ou est injoignable — code sûr seulement."""
+
+    def __init__(self, code):
+        self.code = code
+        super().__init__("Siperb : " + code)
+
+
+def _siperb_http(method, path, pat=None, session_token=None):
+    req = urllib.request.Request(SIPERB_API_BASE + path, method=method)
+    if pat is not None:
+        req.add_header("Authorization", "Bearer " + pat)
+    if session_token is not None:
+        req.add_header("X-Api-Key", session_token)
+    try:
+        with urllib.request.urlopen(req, timeout=SIPERB_TIMEOUT) as resp:
+            return json.loads(resp.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as exc:
+        # Jamais le corps de la réponse : codes HTTP seulement.
+        raise SiperbError("http_%d" % exc.code)
+    except Exception:
+        raise SiperbError("unreachable")
+
+
+def _siperb_session(pat):
+    now = time.time()
+    if (_SIPERB_SESSION["token"]
+            and now - _SIPERB_SESSION["at"] < SIPERB_SESSION_TTL):
+        return _SIPERB_SESSION["user_id"], _SIPERB_SESSION["token"]
+    payload = _siperb_http("POST", "/Login", pat=pat)
+    user_id = token = ""
+    if isinstance(payload, dict):
+        user_id = str(payload.get("UserId") or "")
+        token = str(payload.get("SessionToken") or "")
+    if not user_id or not token:
+        raise SiperbError("login_invalid_response")
+    _SIPERB_SESSION.update(at=now, user_id=user_id, token=token)
+    return user_id, token
+
+
+def _siperb_get(suffix, pat):
+    user_id, token = _siperb_session(pat)
+    try:
+        return _siperb_http(
+            "GET", "/Users/" + user_id + suffix, session_token=token)
+    except SiperbError as exc:
+        if exc.code != "http_401":
+            raise
+        # Session expirée ou révoquée : une reconnexion, un réessai.
+        _SIPERB_SESSION.update(at=0.0, user_id="", token="")
+        user_id, token = _siperb_session(pat)
+        return _siperb_http(
+            "GET", "/Users/" + user_id + suffix, session_token=token)
+
+
+def _parse_iso_utc(value):
+    """Horodatage ISO 8601 de Siperb (suffixe Z) → datetime UTC ou None."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _siperb_host(value):
+    """SbcServer peut être un dict {Host: ...} ou une simple chaîne."""
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    if isinstance(value, dict):
+        for key in ("Host", "host", "Name", "name", "Address", "address"):
+            if value.get(key):
+                return str(value[key])
+    return None
+
+
+def _host_from_sip_uri(value):
+    """« sip:compte@ca.voip.ms:5060;transport=udp » → « ca.voip.ms »."""
+    text = str(value or "")
+    if "@" not in text:
+        return None
+    host = text.rsplit("@", 1)[1].split(":")[0].split(";")[0].strip()
+    return host or None
+
+
+def _phone_state_compute(pat):
+    devices = _siperb_get("/Devices", pat)
+    connections = _siperb_get("/Connections", pat)
+    now_utc = datetime.now(timezone.utc)
+
+    # Téléphone web : l'appareil dont l'expiration RegisterState est
+    # la plus tardive décide; sa latence l'accompagne.
+    phone_expires = None
+    phone_expires_raw = None
+    phone_latency = None
+    for device in _rows(devices):
+        register = device.get("RegisterState")
+        if not isinstance(register, dict):
+            continue
+        expires = _parse_iso_utc(register.get("Expires"))
+        if expires is None:
+            continue
+        if phone_expires is None or expires > phone_expires:
+            phone_expires = expires
+            phone_expires_raw = str(register.get("Expires"))
+            latency = device.get("Latency")
+            raw_latency = (
+                latency.get("LatencyMilliseconds")
+                if isinstance(latency, dict) else None)
+            latency_num = _num(raw_latency, None)
+            phone_latency = (
+                int(round(latency_num)) if latency_num is not None else None)
+
+    # Connexion « VoIP.ms » : la liste donne l'id, le détail donne
+    # l'état. Repli : la première connexion d'enregistrement sortant.
+    target = None
+    for conn in _rows(connections):
+        if str(conn.get("Name", "")) == "VoIP.ms":
+            target = conn
+            break
+    if target is None:
+        for conn in _rows(connections):
+            if str(conn.get("Type", "")) == "OutboundRegistration":
+                target = conn
+                break
+
+    found = target is not None
+    enabled = False
+    registrar = sbc = sip_account = None
+    if found:
+        detail = target
+        conn_id = str(target.get("ConnectionId", ""))
+        if conn_id:
+            full = _siperb_get(
+                "/Connections/" + urllib.parse.quote(conn_id, safe=""), pat)
+            if isinstance(full, dict) and full:
+                detail = full
+        registration = detail.get("Registration")
+        if not isinstance(registration, dict):
+            registration = {}
+        # LISTE BLANCHE : seuls ces champs précis sortent du bloc
+        # Registration — le mot de passe SIP qui s'y trouve ne peut
+        # pas suivre, le bloc lui-même n'est jamais copié.
+        registrar = registration.get("registrar_address") or None
+        if not registrar:
+            registrar = _host_from_sip_uri(registration.get("aor"))
+        sip_account = registration.get("username") or None
+        sbc = _siperb_host(detail.get("SbcServer"))
+        if not sbc:
+            sbc = _host_from_sip_uri(registration.get("binding"))
+        enabled = (
+            not _truthy(detail.get("Disabled"))
+            and not _truthy(registration.get("disabled")))
+
+    return {
+        "configured": True,
+        "connectionFound": found,
+        "connectionEnabled": enabled,
+        "registrar": registrar,
+        "sbc": sbc,
+        "sipAccount": sip_account,
+        "phoneOpen": phone_expires is not None and phone_expires > now_utc,
+        "phoneExpiresAt": phone_expires_raw,
+        "phoneLatencyMs": phone_latency,
+        "measuredAt": toronto_now().isoformat(),
+    }
+
+
+def do_public_phone_state(params):
+    pat = env("SIPERB_PAT")
+    if not pat:
+        # Pas configuré : réponse honnête et complète, pas une erreur.
+        return {
+            "configured": False,
+            "connectionFound": False,
+            "connectionEnabled": False,
+            "registrar": None,
+            "sbc": None,
+            "sipAccount": None,
+            "phoneOpen": False,
+            "phoneExpiresAt": None,
+            "phoneLatencyMs": None,
+            "measuredAt": toronto_now().isoformat(),
+        }
+    now = time.time()
+    payload = _PHONE_STATE_CACHE["payload"]
+    if payload is not None and now - _PHONE_STATE_CACHE["at"] < PHONE_STATE_TTL:
+        result = dict(payload)
+        result["cacheAgeSeconds"] = round(now - _PHONE_STATE_CACHE["at"], 1)
+        return result
+    try:
+        result = _phone_state_compute(pat)
+    except Exception as exc:
+        # Même repli honnête que public_health_qc (voir plus haut).
+        if payload is not None and (
+                now - _PHONE_STATE_CACHE["at"] < PHONE_STATE_FALLBACK_MAX_AGE):
+            stale = dict(payload)
+            stale["stale"] = True
+            stale["cacheAgeSeconds"] = round(now - _PHONE_STATE_CACHE["at"], 1)
+            stale["staleReason"] = (
+                exc.code if isinstance(exc, SiperbError)
+                else type(exc).__name__)
+            return stale
+        raise
+    _PHONE_STATE_CACHE.update(at=now, payload=result)
+    return result
+
+
 def do_voicemails(params):
     resp = api_call("getVoicemails")
     boxes = _rows(resp.get("voicemails", []) if isinstance(resp, dict) else [])
@@ -1723,8 +1974,9 @@ ACTIONS = {
 # courant, les métadonnées SMS (compteurs seulement, aucun contenu
 # ni correspondant — voir do_public_sms_meta), le fil d'activité
 # unifié 7 jours (appels + métadonnées SMS — voir do_public_activity)
-# et la santé qualité×coût par destination (voir do_public_health_qc).
-# La page est publique
+# et la santé qualité×coût par destination (voir do_public_health_qc),
+# et l'état réel du téléphone Siperb en liste blanche stricte
+# (voir do_public_phone_state). La page est publique
 # avec l'autorisation explicite du propriétaire, qui sait que
 # numéros, solde et logs y sont visibles.
 # Aucune action d'administration ne passe par cette voie.
@@ -1733,6 +1985,7 @@ PUBLIC_ACTIONS = {
     "public_sms_meta": do_public_sms_meta,
     "public_activity": do_public_activity,
     "public_health_qc": do_public_health_qc,
+    "public_phone_state": do_public_phone_state,
 }
 
 

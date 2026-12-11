@@ -44,11 +44,13 @@ test("structure : zéro secret et clés de stockage sous le seul préfixe du mod
     assert.ok(lit.startsWith('"goodone.phone.'), "clé hors préfixe du module : " + lit);
 });
 
-test("manifeste : phone.js est listé, canaux vercel + script, jamais pages", () => {
+test("manifeste : phone.js est listé, canaux vercel + script + pages", () => {
+  /* Le canal pages a été accordé le 2026-12-11 (commit 17f71390) :
+     Jean-Martin a approuvé l'ajout de phone.js au cron de synchro,
+     qui le pousse désormais vers gh-pages comme index.html/admin.js. */
   const entry = manifest.files.find((f) => f.path === "phone.js");
   assert.ok(entry, "phone.js absent de deploy-manifest.json");
-  assert.deepEqual([...entry.channels].sort(), ["script", "vercel"]);
-  assert.ok(!entry.channels.includes("pages"), "le canal pages exige la mise à jour du cron d'abord");
+  assert.deepEqual([...entry.channels].sort(), ["pages", "script", "vercel"]);
 });
 
 /* --- Chargement paresseux + sonde de présence (stub d'index.html) --- */
@@ -300,4 +302,110 @@ test("retrait : avec l'accrochage mais sans le fichier, rien ne change pour l'ut
   assert.deepEqual(api.ALLTABS().map((t) => t[0]),
     ["apercu", "appels", "numeros", "historique", "sante", "admin"],
     "sans phone.js, la navigation doit être celle d'avant le module");
+});
+
+/* --- État réel Siperb (action publique public_phone_state) ---
+   Le serveur fait foi : phone.js ne fait que consommer le résultat
+   de l'action publique via le publicAction du script principal
+   (injecté ici par globalThis, comme l'accroche le fait en vrai).
+   Aucun secret côté client : le payload simulé ne contient que la
+   liste blanche du contrat serveur. */
+const LIVE_OK = {
+  configured: true, connectionFound: true, connectionEnabled: true,
+  registrar: "ca.voip.ms", sbc: "us-east-1-sbc-4.siperb.com",
+  sipAccount: "589344_gwphone", phoneOpen: true,
+  phoneExpiresAt: "2026-12-11T20:34:30.000Z", phoneLatencyMs: 204,
+  measuredAt: "2026-12-11T15:29:30-05:00",
+};
+async function withPublicAction(impl, fn) {
+  globalThis.publicAction = impl;
+  try { return await fn(); } finally { delete globalThis.publicAction; }
+}
+
+test("état réel : le panneau affiche l'état Siperb fourni par le serveur", async () => {
+  await withPublicAction(async (action) => {
+    assert.equal(action, "public_phone_state", "mauvaise action publique appelée");
+    return { ...LIVE_OK };
+  }, async () => {
+    const { GWPhone } = makePhone();
+    const first = GWPhone.viewPhone();
+    assert.ok(!first.includes("État en direct (Siperb)"),
+      "un état est affiché avant même la réponse du serveur");
+    await flush(); await flush();
+    assert.equal(GWPhone.liveState().registrar, "ca.voip.ms");
+    const out = GWPhone.viewPhone();
+    for (const m of ["État en direct (Siperb)", "Active", "ca.voip.ms",
+      "us-east-1-sbc-4.siperb.com", "589344_gwphone", "Ouvert", "expire à", "204 ms"])
+      assert.ok(out.includes(m), "élément d'état réel absent : " + m);
+    /* Le mode délégué reste honnête : bouton d'ouverture inchangé,
+       et l'état des APPELS n'est toujours pas prétendu visible. */
+    assert.ok(out.includes("Ouvrir le téléphone Siperb"));
+    assert.ok(out.includes("Good won ne voit pas l'état des appels en temps réel"));
+  });
+});
+
+test("état réel : téléphone web fermé et repli stale signalés honnêtement", async () => {
+  await withPublicAction(async () => ({
+    ...LIVE_OK, phoneOpen: false, phoneExpiresAt: "2026-12-11T19:00:00.000Z",
+    stale: true, cacheAgeSeconds: 125, staleReason: "http_500",
+  }), async () => {
+    const { GWPhone } = makePhone();
+    GWPhone.viewPhone();
+    await flush(); await flush();
+    const out = GWPhone.viewPhone();
+    assert.ok(out.includes("Fermé"), "l'état fermé du téléphone web n'est pas affiché");
+    assert.ok(!out.includes("Ouvert"), "un téléphone fermé est affiché ouvert");
+    assert.ok(out.includes("Dernier état connu"), "le repli stale n'est pas signalé");
+    assert.ok(out.includes("Siperb injoignable"), "la cause du repli n'est pas dite");
+  });
+});
+
+test("état réel : non configuré côté serveur → mention discrète, panneau intact", async () => {
+  await withPublicAction(async () => ({
+    configured: false, connectionFound: false, connectionEnabled: false,
+    registrar: null, sbc: null, sipAccount: null, phoneOpen: false,
+    phoneExpiresAt: null, phoneLatencyMs: null,
+    measuredAt: "2026-12-11T15:29:30-05:00",
+  }), async () => {
+    const { GWPhone } = makePhone();
+    GWPhone.viewPhone();
+    await flush(); await flush();
+    const out = GWPhone.viewPhone();
+    assert.ok(out.includes("pas encore configuré côté serveur"),
+      "la mention « non configuré » est absente");
+    assert.ok(out.includes("Téléphone délégué à Siperb"), "le panneau délégué doit rester");
+    assert.ok(out.includes("Ouvrir le téléphone Siperb"));
+    assert.ok(!out.includes("État en direct (Siperb)"),
+      "un bloc d'état est affiché alors que rien n'est configuré");
+  });
+});
+
+test("état réel : serveur injoignable (publicAction → null) → mention discrète, rien d'inventé", async () => {
+  await withPublicAction(async () => null, async () => {
+    const { GWPhone } = makePhone();
+    GWPhone.viewPhone();
+    await flush(); await flush();
+    const out = GWPhone.viewPhone();
+    assert.ok(out.includes("État en direct : indisponible pour le moment."),
+      "la mention d'indisponibilité est absente");
+    assert.equal(GWPhone.liveState(), null, "un état a été inventé après un échec");
+    assert.ok(out.includes("Ouvrir le téléphone Siperb"),
+      "le panneau délégué doit rester utilisable");
+  });
+});
+
+test("état réel : connexion introuvable chez Siperb → dit tel quel", async () => {
+  await withPublicAction(async () => ({
+    ...LIVE_OK, connectionFound: false, connectionEnabled: false,
+    registrar: null, sbc: null, sipAccount: null,
+  }), async () => {
+    const { GWPhone } = makePhone();
+    GWPhone.viewPhone();
+    await flush(); await flush();
+    const out = GWPhone.viewPhone();
+    assert.ok(out.includes("Introuvable chez Siperb"),
+      "l'absence de connexion n'est pas dite");
+    assert.ok(out.includes("Ouvert"),
+      "l'état du téléphone web reste lu même sans connexion");
+  });
 });

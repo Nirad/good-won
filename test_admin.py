@@ -8,6 +8,7 @@ import threading
 import time
 import unittest
 import urllib.parse
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -2362,3 +2363,189 @@ class TestPublicHealthQc(AdminTestCase):
         res = self.result()
         self.assertEqual(res["count"], 0)
         self.assertEqual(res["destinations"], [])
+
+
+class TestPublicPhoneState(AdminTestCase):
+    """Action publique public_phone_state (Phase 4) : état réel de la
+    passerelle Siperb pour le module Téléphone, SANS mot de passe.
+    Garantie centrale : le détail d'une connexion Siperb contient le
+    MOT DE PASSE SIP en clair (bloc Registration) — la réponse est
+    construite par liste blanche, et ce test plante un faux mot de
+    passe SIP, un faux PAT, un faux jeton de session et un faux
+    ProvisionToken dans les réponses simulées pour vérifier qu'AUCUN
+    ne se retrouve nulle part dans le payload. _siperb_http est
+    remplacé par un routeur fictif : aucun appel réel."""
+
+    TRAP_PAT = "pat-siperb-PIEGE-456"
+    TRAP_SESSION = "session-PIEGE-000"
+    TRAP_SIP_PASSWORD = "mot-de-passe-sip-PIEGE-123"
+    TRAP_PROVISION = "provision-PIEGE-789"
+    CONTRACT_KEYS = {
+        "configured", "connectionFound", "connectionEnabled",
+        "registrar", "sbc", "sipAccount", "phoneOpen",
+        "phoneExpiresAt", "phoneLatencyMs", "measuredAt",
+    }
+
+    def setUp(self):
+        super().setUp()
+        pat_patch = mock.patch.dict(
+            os.environ, {"SIPERB_PAT": self.TRAP_PAT})
+        pat_patch.start()
+        self.addCleanup(pat_patch.stop)
+        self.siperb_calls = []  # (method, path)
+        self.siperb_error = None  # exception à lever partout si posée
+        self.expires_delta = timedelta(minutes=5)  # téléphone ouvert
+        self.connections = [{
+            "ConnectionId": "c1", "Name": "VoIP.ms",
+            "Type": "OutboundRegistration",
+        }]
+        http_patch = mock.patch.object(
+            admin, "_siperb_http", side_effect=self._fake_siperb)
+        http_patch.start()
+        self.addCleanup(http_patch.stop)
+
+    def _expires(self):
+        moment = datetime.now(timezone.utc) + self.expires_delta
+        return moment.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+    def _fake_siperb(self, method, path, pat=None, session_token=None):
+        self.siperb_calls.append((method, path))
+        if self.siperb_error is not None:
+            raise self.siperb_error
+        if method == "POST" and path == "/Login":
+            self.assertEqual(pat, self.TRAP_PAT)
+            return {"UserId": "u-test", "SessionToken": self.TRAP_SESSION}
+        self.assertEqual(session_token, self.TRAP_SESSION)
+        if path == "/Users/u-test/Devices":
+            return [{
+                "Description": "Room", "Platform": "webpage",
+                "ProvisionToken": self.TRAP_PROVISION,
+                "RegisterState": {
+                    "Event": "CONTACT_INSERT", "Expires": self._expires()},
+                "Latency": {"LatencyMilliseconds": "204"},
+            }]
+        if path == "/Users/u-test/Connections":
+            return self.connections
+        if path == "/Users/u-test/Connections/c1":
+            return {
+                "ConnectionId": "c1", "Name": "VoIP.ms",
+                "Type": "OutboundRegistration", "Disabled": False,
+                "Status": {"state": "UNKNOWN"},
+                "Registration": {
+                    "aor": "sip:589344_gwphone@ca.voip.ms",
+                    "registrar": "sip:ca.voip.ms:5060;transport=udp",
+                    "registrar_address": "ca.voip.ms",
+                    "registrar_port": "5060",
+                    "username": "589344_gwphone",
+                    "password": self.TRAP_SIP_PASSWORD,
+                    "transport_type": "udp",
+                    "binding": ("sip:jeton@us-east-1-sbc-4.siperb.com"
+                                ":5060;transport=udp"),
+                    "disabled": False,
+                },
+                "SbcServer": {
+                    "Host": "us-east-1-sbc-4.siperb.com",
+                    "LiveIp": "203.0.113.10", "LocalIp": "172.30.7.70"},
+                "OutboundCallConcurrency": 3,
+            }
+        raise AssertionError("chemin Siperb inattendu : " + path)
+
+    def result(self, password=""):
+        code, payload = self.post("public_phone_state", {},
+                                  password=password)
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["action"], "public_phone_state")
+        return payload["result"]
+
+    def test_no_password_at_all(self):
+        body = json.dumps({"action": "public_phone_state",
+                           "params": {}}).encode()
+        code, payload = admin.handle_request("POST", {}, body)
+        self.assertEqual(code, 200, payload)
+        self.assertTrue(payload["result"]["configured"])
+
+    def test_not_configured_without_pat(self):
+        with mock.patch.dict(os.environ, {"SIPERB_PAT": ""}):
+            res = self.result()
+        self.assertFalse(res["configured"])
+        self.assertEqual(set(res), self.CONTRACT_KEYS)
+        self.assertFalse(res["connectionFound"])
+        self.assertIsNone(res["registrar"])
+        self.assertEqual(self.siperb_calls, [],
+                         "aucun appel Siperb sans PAT")
+
+    def test_whitelist_fields_and_values(self):
+        res = self.result()
+        self.assertEqual(set(res), self.CONTRACT_KEYS)
+        self.assertTrue(res["configured"])
+        self.assertTrue(res["connectionFound"])
+        self.assertTrue(res["connectionEnabled"])
+        self.assertEqual(res["registrar"], "ca.voip.ms")
+        self.assertEqual(res["sbc"], "us-east-1-sbc-4.siperb.com")
+        self.assertEqual(res["sipAccount"], "589344_gwphone")
+        self.assertTrue(res["phoneOpen"])
+        self.assertEqual(res["phoneExpiresAt"], self._expires())
+        self.assertEqual(res["phoneLatencyMs"], 204)
+
+    def test_no_secret_anywhere(self):
+        res = self.result()
+        blob = json.dumps(res)
+        for trap in (self.TRAP_SIP_PASSWORD, self.TRAP_PAT,
+                     self.TRAP_SESSION, self.TRAP_PROVISION):
+            self.assertNotIn(trap, blob)
+        # Status.state (« UNKNOWN ») n'est pas un état affichable.
+        self.assertNotIn("UNKNOWN", blob)
+        # Ni le bloc Registration brut, ni ses champs hors liste.
+        self.assertNotIn("Registration", blob)
+        self.assertNotIn("aor", blob)
+        self.assertNotIn("binding", blob)
+        self.assertNotIn("LiveIp", blob)
+
+    def test_phone_closed_when_expired(self):
+        self.expires_delta = timedelta(minutes=-5)
+        res = self.result()
+        self.assertTrue(res["configured"])
+        self.assertFalse(res["phoneOpen"],
+                         "une expiration passée = téléphone web fermé")
+        self.assertEqual(res["phoneExpiresAt"], self._expires())
+
+    def test_connection_not_found(self):
+        self.connections = []
+        res = self.result()
+        self.assertTrue(res["configured"])
+        self.assertFalse(res["connectionFound"])
+        self.assertFalse(res["connectionEnabled"])
+        self.assertIsNone(res["registrar"])
+        self.assertIsNone(res["sbc"])
+        self.assertIsNone(res["sipAccount"])
+        # Le téléphone web reste lu même sans connexion.
+        self.assertTrue(res["phoneOpen"])
+
+    def test_cache_then_stale_then_error(self):
+        first = self.result()
+        calls_after_first = len(self.siperb_calls)
+        self.assertGreater(calls_after_first, 0)
+        second = self.result()
+        self.assertEqual(len(self.siperb_calls), calls_after_first,
+                         "le cache 60 s doit éviter de nouveaux appels")
+        self.assertIn("cacheAgeSeconds", second)
+        self.assertEqual(second["registrar"], first["registrar"])
+        # Cache âgé de 2 min, Siperb tombe : repli stale signalé.
+        admin._PHONE_STATE_CACHE.update(at=time.time() - 120)
+        self.siperb_error = admin.SiperbError("http_500")
+        stale = self.result()
+        self.assertTrue(stale["stale"])
+        self.assertEqual(stale["staleReason"], "http_500")
+        self.assertEqual(stale["registrar"], "ca.voip.ms")
+        # Cache trop vieux (> 1 h) : l'erreur remonte, 502 honnête.
+        admin._PHONE_STATE_CACHE.update(at=time.time() - 3700)
+        code, payload = self.post("public_phone_state", {}, password="")
+        self.assertEqual(code, 502, payload)
+        self.assertFalse(payload["ok"])
+
+    def test_login_failure_without_cache_is_502(self):
+        self.siperb_error = admin.SiperbError("http_401")
+        code, payload = self.post("public_phone_state", {}, password="")
+        self.assertEqual(code, 502, payload)
+        self.assertFalse(payload["ok"])
+        self.assertNotIn(self.TRAP_PAT, json.dumps(payload))
