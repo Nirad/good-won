@@ -284,6 +284,7 @@ def _reset_perf_caches():
     _DID_CACHE.update(at=0.0, payload=None)
     _CALLS_CACHE.clear()
     _AWS_CACHE.update(at=0.0, ranges=None, source="")
+    _SMS_META_CACHE.update(at=0.0, payload=None)
 
 
 def get_dids_info():
@@ -1194,6 +1195,99 @@ def do_sms(params):
             "from": date_from, "to": date_to}
 
 
+# --- Phase 2 : métadonnées SMS publiques (mode client) -----------------
+# Action publique SANS mot de passe « public_sms_meta » : uniquement
+# des compteurs sur 30 jours (entrants/sortants, global et par DID du
+# compte) et la date du dernier SMS. Le corps des messages et les
+# numéros des correspondants ne quittent JAMAIS le serveur : les lignes
+# getSMS sont réduites à (did, type, date) dès la lecture, avant tout
+# comptage. Direction : champ « type » de getSMS — « 1 » = envoyé
+# (sortant), tout le reste (« 0 ») = reçu (entrant).
+# Cache en processus 60 s (getSMS coûte une lecture par DID); repli
+# honnête identique à public_calls : en cas d'erreur VoIP.ms, la
+# dernière réponse connue de moins d'une heure est servie avec
+# stale=true et son âge, sinon l'erreur d'origine remonte (502).
+SMS_META_DAYS = 30
+SMS_META_TTL = 60.0
+SMS_META_FALLBACK_MAX_AGE = 3600.0
+_SMS_META_CACHE = {"at": 0.0, "payload": None}
+
+
+def _sms_meta_compute():
+    date_from, date_to = date_range(
+        SMS_META_DAYS, default=SMS_META_DAYS, maximum=SMS_META_DAYS)
+    info = get_dids_info()
+    dids = [
+        str(r.get("did", ""))
+        for r in _rows(info.get("dids", []) if isinstance(info, dict) else [])
+        if DID_RE.match(str(r.get("did", "")))
+    ][:10]
+    by_did = []
+    total_in = total_out = 0
+    last = None
+    for one in dids:
+        resp = call_list("getSMS", "sms", ("no_sms",), did=one,
+                         **{"from": date_from, "to": date_to})
+        d_in = d_out = 0
+        d_last = None
+        for row in _rows(resp.get("sms", [])):
+            # Réduction immédiate : seuls le sens et la date comptent;
+            # contact et message ne sont jamais copiés nulle part.
+            if str(row.get("type", "")) == "1":
+                d_out += 1
+            else:
+                d_in += 1
+            date = str(row.get("date", ""))
+            if date and (d_last is None or date > d_last):
+                d_last = date
+        by_did.append({
+            "did": one,
+            "inbound": d_in,
+            "outbound": d_out,
+            "total": d_in + d_out,
+            "lastSmsAt": d_last,
+        })
+        total_in += d_in
+        total_out += d_out
+        if d_last is not None and (last is None or d_last > last):
+            last = d_last
+    return {
+        "periodDays": SMS_META_DAYS,
+        "from": date_from,
+        "to": date_to,
+        "total": total_in + total_out,
+        "inbound": total_in,
+        "outbound": total_out,
+        "lastSmsAt": last,
+        "byDid": by_did,
+    }
+
+
+def do_public_sms_meta(params):
+    now = time.time()
+    payload = _SMS_META_CACHE["payload"]
+    if payload is not None and now - _SMS_META_CACHE["at"] < SMS_META_TTL:
+        result = dict(payload)
+        result["cacheAgeSeconds"] = round(now - _SMS_META_CACHE["at"], 1)
+        return result
+    try:
+        result = _sms_meta_compute()
+    except Exception as exc:
+        # Même repli honnête que calls/public_calls (voir do_calls).
+        if payload is not None and (
+                now - _SMS_META_CACHE["at"] < SMS_META_FALLBACK_MAX_AGE):
+            stale = dict(payload)
+            stale["stale"] = True
+            stale["cacheAgeSeconds"] = round(now - _SMS_META_CACHE["at"], 1)
+            stale["staleReason"] = (
+                exc.code if isinstance(exc, VoipmsError)
+                else type(exc).__name__)
+            return stale
+        raise
+    _SMS_META_CACHE.update(at=now, payload=result)
+    return result
+
+
 def do_voicemails(params):
     resp = api_call("getVoicemails")
     boxes = _rows(resp.get("voicemails", []) if isinstance(resp, dict) else [])
@@ -1334,13 +1428,16 @@ ACTIONS = {
     "directory": do_directory,
 }
 
-# Voie de lecture PUBLIQUE (sans mot de passe admin) : uniquement le
-# journal d'appels filtré, que le snapshot public expose déjà pour le
-# jour courant. La page est publique avec l'autorisation explicite du
-# propriétaire, qui sait que numéros, solde et logs y sont visibles.
+# Voie de lecture PUBLIQUE (sans mot de passe admin) : le journal
+# d'appels filtré, que le snapshot public expose déjà pour le jour
+# courant, et les métadonnées SMS (compteurs seulement, aucun contenu
+# ni correspondant — voir do_public_sms_meta). La page est publique
+# avec l'autorisation explicite du propriétaire, qui sait que
+# numéros, solde et logs y sont visibles.
 # Aucune action d'administration ne passe par cette voie.
 PUBLIC_ACTIONS = {
     "public_calls": do_calls,
+    "public_sms_meta": do_public_sms_meta,
 }
 
 

@@ -1670,3 +1670,157 @@ class TestAwsRanges(AdminTestCase):
             code, payload = self.post("ip_status", {})
         self.assertEqual(code, 200, payload)
         self.assertNotIn("awsRanges", payload["result"])
+
+
+class TestPublicSmsMeta(AdminTestCase):
+    """Action publique public_sms_meta (Phase 2) : compteurs SMS 30 j
+    SANS mot de passe, pour le mode client du lien public. Garantie
+    centrale : aucun corps de message, aucun numéro de correspondant
+    ne peut se retrouver dans la réponse — les données fictives ici
+    contiennent un corps et un contact bien reconnaissables, et les
+    tests vérifient leur absence partout dans le payload."""
+
+    DID2 = "4385550100"
+    SECRET_BODY = "Code secret 482910 ne me cite pas"
+    SECRET_CONTACT = "8195559999"
+
+    def setUp(self):
+        super().setUp()
+        self.responses["getDIDsInfo"] = {"status": "success", "dids": [
+            {"did": DID}, {"did": self.DID2}]}
+        rows_did1 = [
+            {"id": "1", "date": "2026-12-10 19:10:59", "type": "0",
+             "did": DID, "contact": self.SECRET_CONTACT,
+             "message": self.SECRET_BODY},
+            {"id": "2", "date": "2026-12-09 08:00:00", "type": "1",
+             "did": DID, "contact": self.SECRET_CONTACT,
+             "message": self.SECRET_BODY},
+            {"id": "3", "date": "2026-12-01 10:00:00", "type": "0",
+             "did": DID, "contact": self.SECRET_CONTACT,
+             "message": self.SECRET_BODY},
+        ]
+        rows_did2 = [
+            {"id": "4", "date": "2026-12-11 09:00:00", "type": "1",
+             "did": self.DID2, "contact": self.SECRET_CONTACT,
+             "message": self.SECRET_BODY},
+        ]
+        self.responses["getSMS"] = lambda q: {
+            "status": "success",
+            "sms": rows_did1 if q["did"] == DID else rows_did2}
+
+    def result(self, password=""):
+        code, payload = self.post("public_sms_meta", {}, password=password)
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["action"], "public_sms_meta")
+        return payload["result"]
+
+    def test_no_password_at_all(self):
+        body = json.dumps({"action": "public_sms_meta",
+                           "params": {}}).encode()
+        code, payload = admin.handle_request("POST", {}, body)
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["result"]["total"], 4)
+
+    def test_counters_global_and_per_did(self):
+        res = self.result()
+        self.assertEqual(res["periodDays"], 30)
+        self.assertEqual(res["total"], 4)
+        self.assertEqual(res["inbound"], 2)
+        self.assertEqual(res["outbound"], 2)
+        self.assertEqual(res["lastSmsAt"], "2026-12-11 09:00:00")
+        by_did = {row["did"]: row for row in res["byDid"]}
+        self.assertEqual(set(by_did), {DID, self.DID2})
+        self.assertEqual(by_did[DID]["inbound"], 2)
+        self.assertEqual(by_did[DID]["outbound"], 1)
+        self.assertEqual(by_did[DID]["total"], 3)
+        self.assertEqual(by_did[DID]["lastSmsAt"], "2026-12-10 19:10:59")
+        self.assertEqual(by_did[self.DID2]["inbound"], 0)
+        self.assertEqual(by_did[self.DID2]["outbound"], 1)
+        self.assertEqual(by_did[self.DID2]["lastSmsAt"],
+                         "2026-12-11 09:00:00")
+        # Fenêtre de 30 jours demandée à getSMS pour chaque DID.
+        sent = [q for m, q in self.calls if m == "getSMS"]
+        self.assertEqual(len(sent), 2)
+        from datetime import timedelta
+        now = admin.toronto_now()
+        self.assertEqual(sent[0]["to"], now.strftime("%Y-%m-%d"))
+        self.assertEqual(sent[0]["from"],
+                         (now - timedelta(days=30)).strftime("%Y-%m-%d"))
+
+    def test_no_content_no_correspondent_anywhere(self):
+        code, payload = self.post("public_sms_meta", {}, password="")
+        self.assertEqual(code, 200, payload)
+        blob = json.dumps(payload)
+        self.assertNotIn(self.SECRET_BODY, blob)
+        self.assertNotIn("482910", blob)
+        self.assertNotIn(self.SECRET_CONTACT, blob)
+
+        def keys(node):
+            if isinstance(node, dict):
+                for k, v in node.items():
+                    yield k
+                    yield from keys(v)
+            elif isinstance(node, list):
+                for v in node:
+                    yield from keys(v)
+
+        found = set(keys(payload["result"]))
+        self.assertEqual(
+            found,
+            {"periodDays", "from", "to", "total", "inbound", "outbound",
+             "lastSmsAt", "byDid", "did"})
+        self.assertNotIn("message", found)
+        self.assertNotIn("contact", found)
+        self.assertNotIn("sms", found)
+
+    def test_cache_60s_avoids_refetch(self):
+        self.result()
+        fetches = len([m for m, _ in self.calls if m == "getSMS"])
+        self.assertEqual(fetches, 2)
+        res = self.result()
+        self.assertIn("cacheAgeSeconds", res)
+        self.assertEqual(len([m for m, _ in self.calls
+                              if m == "getSMS"]), 2)
+        # Après le TTL de 60 s, on relit pour vrai.
+        admin._SMS_META_CACHE.update(
+            at=time.time() - admin.SMS_META_TTL - 1)
+        res = self.result()
+        self.assertNotIn("cacheAgeSeconds", res)
+        self.assertEqual(len([m for m, _ in self.calls
+                              if m == "getSMS"]), 4)
+
+    def test_no_sms_is_zeroed(self):
+        self.responses["getSMS"] = {"status": "no_sms"}
+        res = self.result()
+        self.assertEqual(res["total"], 0)
+        self.assertEqual(res["inbound"], 0)
+        self.assertEqual(res["outbound"], 0)
+        self.assertIsNone(res["lastSmsAt"])
+        self.assertEqual(len(res["byDid"]), 2)
+        self.assertIsNone(res["byDid"][0]["lastSmsAt"])
+
+    def test_stale_fallback_on_voipms_error(self):
+        first = self.result()
+        admin._SMS_META_CACHE.update(
+            at=time.time() - 120)  # expiré pour 60 s, frais pour le repli
+        self.responses["getSMS"] = {"status": "ip_not_enabled"}
+        res = self.result()
+        self.assertTrue(res["stale"])
+        self.assertEqual(res["staleReason"], "ip_not_enabled")
+        self.assertGreaterEqual(res["cacheAgeSeconds"], 119)
+        self.assertEqual(res["total"], first["total"])
+
+    def test_error_without_cache_stays_502(self):
+        self.responses["getSMS"] = {"status": "ip_not_enabled"}
+        code, payload = self.post("public_sms_meta", {}, password="")
+        self.assertEqual(code, 502)
+        self.assertEqual(payload["error"], "ip_not_enabled")
+
+    def test_ancient_entry_not_served(self):
+        self.result()
+        admin._SMS_META_CACHE.update(
+            at=time.time() - admin.SMS_META_FALLBACK_MAX_AGE - 1)
+        self.responses["getSMS"] = {"status": "ip_not_enabled"}
+        code, payload = self.post("public_sms_meta", {}, password="")
+        self.assertEqual(code, 502)
+        self.assertEqual(payload["error"], "ip_not_enabled")
