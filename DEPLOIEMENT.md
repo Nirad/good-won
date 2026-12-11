@@ -10,7 +10,7 @@ repo. Chaque fichier servi y est listé avec ses canaux :
 |---|---|---|
 | `vercel` | Push Git sur `main` → Vercel déploie tout le repo (projet `good-one-live`) | Tous les fichiers du manifeste |
 | `script` | `deploy_vercel.py` (canal manuel de secours, via le connecteur Vercel) | Sous-ensemble marqué `script`, lu depuis le manifeste (repli sur la liste historique si le manifeste est absent) |
-| `pages` | GitHub Pages depuis la branche `gh-pages` (repli rapide), alimenté par le cron de synchro aux 30 min | **Seulement `index.html`, `admin.js`, `phone.js`, `data.json`** — c'est tout ce que le cron sait pousser |
+| `pages` | GitHub Pages depuis la branche `gh-pages` (repli rapide), alimenté par le cron de synchro aux 30 min | **Seulement `index.html`, `admin.js`, `phone.js`, `sw.js`, `manifest.webmanifest`, `data.json`** — c'est tout ce que le cron sait pousser |
 
 Le test `test_deploy_parity.py` (classe `ManifestParityTest`) vérifie
 à chaque run que le manifeste et le repo coïncident : fichier servi
@@ -35,7 +35,8 @@ seul endroit à mettre à jour, un test qui crie si on oublie.
 4. Pousser sur `main` (un commit regroupé, via le connecteur GitHub).
    Le canal Vercel est couvert automatiquement.
 5. **Si le fichier doit aussi vivre sur GitHub Pages** : le cron de
-   synchro ne connaît que `index.html`, `admin.js`, `phone.js` et `data.json`.
+   synchro ne connaît que `index.html`, `admin.js`, `phone.js`,
+   `sw.js`, `manifest.webmanifest` et `data.json`.
    Il faut faire mettre le cron à jour — **à demander à
    Jean-Martin**, jamais modifier un cron en passant. Tant que le
    cron n'est pas à jour, NE PAS marquer le fichier `pages` au
@@ -46,10 +47,11 @@ seul endroit à mettre à jour, un test qui crie si on oublie.
 
 ## Écarts connus (assumés, documentés au manifeste)
 
-- `sw.js` et `manifest.webmanifest` sont servis par Vercel mais
-  **absents de gh-pages** : le repli Pages fonctionne sans la couche
-  PWA (pas de service worker, pas d'installation), le frontend et les
-  données y sont complets.
+- ~~`sw.js` et `manifest.webmanifest` absents de gh-pages~~ :
+  **soldé le 2026-12-11** (approbation de Jean-Martin). Le cron de
+  synchro les pousse dans le même commit regroupé que le reste du
+  frontend — coût quota nul depuis Q1+Q2. Les deux canaux servent
+  désormais la même couche PWA.
 - Les icônes PWA (`icon-*.png`) sont servies en production par la
   fonction `api/icon.py` (rewrites dans `vercel.json`) : les PNG
   sources vivent au repo mais ne sont pas poussés par le connecteur
@@ -65,3 +67,72 @@ partagé entre tous les canaux. Commits regroupés, **aucun commit
 vide**, aucun déploiement par l'API pour « relancer » un push Git :
 le déclencheur Git travaille tout seul, il faut juste lui laisser
 quelques minutes.
+
+## Discipline de déploiement (T1 + T2, formalisée le 2026-12-11)
+
+Le 2026-12-11, la saturation a été prouvée par les trois portes :
+API (402 `api-deployments-young-hobby-team-24h`), file Git (aucun
+déploiement créé pour les pushs de 16 h 08 et ~16 h 33, encore
+absents 40+ min plus tard) et bouton « Create Deployment » du
+dashboard (même erreur). Seuls les **Redeploy** d'un déploiement
+existant passent — ils ne créent rien, mais ils reconstruisent le
+commit d'origine : un Redeploy ne livre **jamais** de code nouveau.
+
+### T1 — Rituel de sortie de saturation
+
+Les pushs faits pendant la saturation semblent **perdus, pas mis en
+file**. Quand le compteur repasse au vert, dans cet ordre :
+
+1. Lire le compteur (voir T2) et confirmer qu'il reste de la place.
+2. Vérifier que le HEAD de `main` a un déploiement READY
+   (liste des déploiements du projet, `meta.githubCommitSha`).
+3. Si oui : rien à faire, la file a fini par passer.
+4. Si non : le prochain **vrai** changement regroupé sert de
+   déclencheur — on attend un vrai commit, on ne force rien.
+5. **Dernier recours seulement** : si aucun vrai changement n'est en
+   vue et que le code en attente est urgent, un push vide de relance
+   (`--allow-empty`) sur `main`, documenté comme tel dans le message
+   de commit (« relance déploiement — rituel T1 »). C'est l'unique
+   exception à la règle « aucun commit vide », et elle coûte une
+   création : jamais pendant que le compteur est sous la réserve.
+
+### T2 — Budget de créations par source, réserve dure de 25
+
+- Plafond équipe : 100 créations / 24 h (fenêtre glissante).
+- Cibles par source : synchro Pages ≤ ~15/jour (à mesurer sur
+  7 jours, régime post-Q1+Q2), pushs de code le reste.
+- **Réserve dure : 25 créations toujours intactes** pour les
+  correctifs urgents. Compteur < 25 restant → seuls les correctifs
+  shipent, les phases attendent.
+- Le compteur se lit **avant** chaque train de pushs, jamais après
+  le 402. Lecture : API Vercel (helper `custom.vercel`,
+  `GET /v6/deployments?teamId=…&limit=100`), compter les créations
+  des dernières 24 h; le solde estimé = 100 − ce compte.
+- L'état du compteur vit dans
+  `~/workspace/goals/good-one-live-a/hidden_files/deploy-budget-state.json`
+  (dernière lecture, par source, réserve) : le mettre à jour à
+  chaque lecture faite dans le cadre d'un train de pushs.
+
+## Chien de garde fraîcheur (R1, en place depuis le 2026-12-11)
+
+Le job aux 2 minutes est le point de défaillance unique de la
+chaîne de photos (photo Muse, synchro dev, keep-warm, alerte A2).
+Le cron indépendant **`good-won-photo-watchdog`** (aux 5 minutes,
+même canal d'alerte que A2) le surveille de l'extérieur : il lit
+seulement le `measuredAt` de `data.json` dans le repo. Photo plus
+vieille que 10 minutes → **un** message d'alerte; retour à la
+fraîcheur → **un** message de retour avec la durée du trou; jamais
+de spam (patron A2, état dans
+`~/workspace/goals/good-one-live-a/hidden_files/photo-watchdog-state.json`).
+Il ne répare rien et ne partage ni le cron ni la chaîne d'appels
+du job surveillé.
+
+### Règle de décision Pro (T4, écrite à froid — pas une recommandation)
+
+Jean-Martin a refusé le Pro (20 $ USD/mois) deux fois; la décision
+lui appartient. Le Pro devient mathématiquement défendable si l'un
+de ces seuils **mesurés** est atteint : (a) ≥ 2 journées de
+livraison bloquée par quota dans un mois malgré T2 respecté;
+(b) créations soutenues > 80/jour sur 7 jours après discipline;
+(c) une livraison urgente (sécurité) bloquée par le mur. En deçà,
+Hobby + discipline suffit (régime courant visé : 25-55/jour).

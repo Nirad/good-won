@@ -1,6 +1,6 @@
 {
   "channels": {
-    "pages": "GitHub Pages (branche gh-pages, repli) : le cron de synchro ne pousse QUE index.html, admin.js, phone.js et data.json. Tout nouveau fichier marqué « pages » exige une mise à jour du cron (à demander à Jean-Martin).",
+    "pages": "GitHub Pages (branche gh-pages, repli) : le cron de synchro ne pousse QUE index.html, admin.js, phone.js, sw.js, manifest.webmanifest et data.json. Tout nouveau fichier marqué « pages » exige une mise à jour du cron (à demander à Jean-Martin).",
     "script": "deploy_vercel.py (canal manuel via le connecteur Vercel, en secours) : ne déploie que les fichiers marqués « script », dans l'ordre du manifeste. Sa liste FILES est lue d'ici.",
     "vercel": "Déploiement Git Vercel : un push sur la branche main déploie tout le repo (projet good-one-live). Les fichiers api/*.py deviennent des fonctions, le reste est servi en statique."
   },
@@ -81,17 +81,19 @@
     },
     {
       "channels": [
-        "vercel"
+        "vercel",
+        "pages"
       ],
       "path": "sw.js",
-      "role": "service worker (coquille PWA, réseau d'abord). Écart connu : absent de gh-pages, le cron ne le synchronise pas."
+      "role": "service worker (coquille PWA, réseau d'abord). Synchronisé vers gh-pages par le cron depuis le 2026-12-11 (dette Pages soldée, approuvé par Jean-Martin)."
     },
     {
       "channels": [
-        "vercel"
+        "vercel",
+        "pages"
       ],
       "path": "manifest.webmanifest",
-      "role": "manifeste PWA référencé par index.html. Écart connu : absent de gh-pages, le cron ne le synchronise pas."
+      "role": "manifeste PWA référencé par index.html. Synchronisé vers gh-pages par le cron depuis le 2026-12-11 (dette Pages soldée, approuvé par Jean-Martin)."
     },
     {
       "channels": [
