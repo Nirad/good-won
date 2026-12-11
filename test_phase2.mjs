@@ -162,3 +162,92 @@ test("chutes : câblage — noteReg à l'application des photos, tick lit le con
   const tick = slice("function tick()", "async function fetchSnapshot");
   assert.ok(tick.includes("lastRegKnown()"), "tick ne lit pas le dernier état connu");
 });
+
+/* ============ Item 2 : carte SMS publique (compteurs seulement) ============ */
+const fw2Code = slice("const SIMPLE_CARDS=", "function callStatusKey");
+test("cartes : la carte SMS est une carte client (Simple) et suit les préférences en Complet", () => {
+  const mk = (state) => new Function("state", fw2Code + ";return {isSimple,showCard}")(state);
+  const simple = mk({ mode: "simple", cards: null });
+  assert.equal(simple.showCard("sms"), true, "SMS visible en Mode Simple");
+  assert.equal(simple.showCard("chart"), false);
+  const complet = mk({ mode: "complet", cards: null });
+  assert.equal(complet.showCard("sms"), true);
+  const choisi = mk({ mode: "complet", cards: ["hero", "solde"] });
+  assert.equal(choisi.showCard("sms"), false, "préférence de cartes respectée");
+  assert.equal(choisi.showCard("solde"), true);
+  const simpleChoisi = mk({ mode: "simple", cards: ["hero", "solde"] });
+  assert.equal(simpleChoisi.showCard("sms"), false, "même masquée par choix en Simple");
+  assert.equal(simpleChoisi.showCard("numeros"), false);
+});
+
+const smsCode = consts + "\n" + slice("async function loadSmsMeta", "/* --- 6. Views");
+function makeSms(state, fetchImpl) {
+  return new Function(
+    "state", "fetch", "render", "esc", "parseDate", "dayLabel", "hmOf", "maskNum",
+    smsCode + ";return {loadSmsMeta,smsCardHTML}"
+  )(state, fetchImpl, () => {}, esc, parseDate,
+    (d) => (d ? "jeudi 11 décembre" : ""), (s) => { const d = parseDate(s); return d ? "12 h 56" : "—"; },
+    (n) => String(n || ""));
+}
+const metaContrat = {
+  periodDays: 30, from: "2026-11-11", to: "2026-12-11",
+  total: 21, inbound: 10, outbound: 11, lastSmsAt: "2026-12-11 12:56:47",
+  byDid: [
+    { did: "4388208491", inbound: 1, outbound: 0, total: 1, lastSmsAt: "2026-12-10 19:10:59" },
+    { did: "8734730882", inbound: 9, outbound: 11, total: 20, lastSmsAt: "2026-12-11 12:56:47" },
+  ],
+};
+
+test("SMS public : la carte rend les compteurs du contrat, par numéro", () => {
+  const st = { smsMeta: metaContrat, smsMetaBusy: false, smsMetaErr: false, view: "apercu" };
+  const out = makeSms(st, async () => { throw new Error("fetch ne doit pas partir au rendu"); }).smsCardHTML();
+  assert.ok(out.includes("Messages — SMS"), out);
+  assert.ok(out.includes(">21<") && out.includes(">10<") && out.includes(">11<"), "compteurs globaux : " + out);
+  assert.ok(out.includes("4388208491") && out.includes("8734730882"), "détail par numéro");
+  assert.ok(out.includes("Dernier SMS"), "date du dernier SMS");
+  assert.ok(out.includes("derrière le mot de passe"), "mention honnête du contenu protégé");
+});
+
+test("SMS public : aucun champ de contenu ne peut fuir par la carte", () => {
+  const piege = Object.assign({}, metaContrat, { message: "CODE-SECRET-4829", contact: "5145550000" });
+  const st = { smsMeta: piege, smsMetaBusy: false, smsMetaErr: false, view: "apercu" };
+  const out = makeSms(st, async () => { throw new Error("x"); }).smsCardHTML();
+  assert.ok(!out.includes("CODE-SECRET-4829"), "le corps d'un message ne doit jamais s'afficher");
+  assert.ok(!out.includes("5145550000"), "un correspondant ne doit jamais s'afficher");
+  const src = slice("async function loadSmsMeta", "/* --- 6. Views");
+  assert.ok(!src.includes(".message"), "le code de la carte ne lit aucun champ message");
+});
+
+test("SMS public : chargement, échec masqué, copie périmée signalée", () => {
+  const charge = makeSms({ smsMeta: null, smsMetaBusy: true, smsMetaErr: false, view: "apercu" }, async () => { throw new Error("x"); });
+  assert.ok(charge.smsCardHTML().includes("Chargement des compteurs"));
+  const echec = makeSms({ smsMeta: null, smsMetaBusy: false, smsMetaErr: true, view: "apercu" }, async () => { throw new Error("x"); });
+  assert.equal(echec.smsCardHTML(), "", "échec = carte masquée, aucun chiffre inventé");
+  const stale = makeSms({ smsMeta: Object.assign({}, metaContrat, { stale: true, staleReason: "réseau" }), smsMetaBusy: false, smsMetaErr: false, view: "apercu" }, async () => { throw new Error("x"); });
+  assert.ok(stale.smsCardHTML().includes("dernière copie connue"));
+});
+
+test("SMS public : loadSmsMeta appelle public_sms_meta sans mot de passe", async () => {
+  const st = { smsMeta: null, smsMetaBusy: false, smsMetaErr: false, view: "apercu" };
+  let seen = null;
+  const api = makeSms(st, async (url, opts) => {
+    seen = { url, opts };
+    return { ok: true, json: async () => ({ ok: true, result: metaContrat }) };
+  });
+  await api.loadSmsMeta();
+  assert.equal(st.smsMeta.total, 21);
+  assert.equal(st.smsMetaErr, false);
+  const body = JSON.parse(seen.opts.body);
+  assert.equal(body.action, "public_sms_meta");
+  assert.ok(!("X-Admin-Password" in (seen.opts.headers || {})), "aucun mot de passe envoyé");
+  const st2 = { smsMeta: null, smsMetaBusy: false, smsMetaErr: false, view: "apercu" };
+  await makeSms(st2, async () => ({ ok: false, json: async () => ({}) })).loadSmsMeta();
+  assert.equal(st2.smsMetaErr, true);
+  assert.equal(st2.smsMeta, null);
+});
+
+test("SMS public : câblage — carte dans l'Aperçu et déclencheur au rendu", () => {
+  const view = slice("function viewApercu()", "function statusPill");
+  assert.ok(view.includes('showCard("sms")') && view.includes("smsCardHTML()"), "carte SMS absente de l'Aperçu");
+  assert.ok(html.includes('loadSmsMeta()'), "déclencheur loadSmsMeta absent du rendu");
+});

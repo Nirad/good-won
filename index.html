@@ -311,7 +311,7 @@ const savedCF=lsJSON(LS_CALLSF,{});
 const voipmsInit=()=>({status:null,cdr:null,msg:"",error:"",missing:[],busy:false,egressIp:"",smsHist:null,voicemails:null,vmMessages:null,recordings:null,transactions:null,directory:null,ipStatus:null,ipCheckedAt:0});
 let state={data:null,view:"apercu",period:["1h","6h","tout"].includes(lsGet(LS_PERIOD))?lsGet(LS_PERIOD):"tout",chart:"solde",selected:null,loading:false,error:false,mask:lsGet(LS_MASK)==="1",refreshSec:[15,30,60,0].includes(Number(lsGet(LS_REFRESH)))?Number(lsGet(LS_REFRESH)):30,lastFetch:null,lastFetchMs:null,lastStatus:null,lastError:"",testResult:"",adminMsg:"",
 thresholds:Object.assign({balance:5,age:5,rate:20},lsJSON(LS_THRESH,{})),notes:lsJSON(LS_NOTES,{}),audit:lsJSON(LS_AUDIT,[]),
-adminFilter:{q:"",status:"tout",direction:"tout"},cF:Object.assign({q:"",direction:"all",status:"all",period:"today"},savedCF.f||{}),cP:1,cS:savedCF.s||20,cD:null,cL:false,cE:"",selectedCall:null,compareA:0,compareB:null,imported:false,liveBackup:null,importMsg:"",importFileName:"",
+adminFilter:{q:"",status:"tout",direction:"tout"},cF:Object.assign({q:"",direction:"all",status:"all",period:"today"},savedCF.f||{}),cP:1,cS:savedCF.s||20,cD:null,cL:false,cE:"",smsMeta:null,smsMetaBusy:false,smsMetaErr:false,selectedCall:null,compareA:0,compareB:null,imported:false,liveBackup:null,importMsg:"",importFileName:"",
 pinHash:lsGet(LS_PIN)||"",localPhotos:lsJSON(LS_PHOTOS,[]),pinUnlocked:false,pinMsg:"",storageEst:null,storageAsked:false,adminSection:"vue-ensemble",mode:lsGet(LS_MODE)==="complet"?"complet":"simple",views:lsJSON(LS_VIEWS,[]),cards:lsJSON(LS_CARDS,null),
 voipms:voipmsInit()};
 function audit(action,detail){state.audit.unshift({at:new Date().toISOString(),action:action,detail:detail||""});state.audit=state.audit.slice(0,100);lsSet(LS_AUDIT,JSON.stringify(state.audit))}
@@ -326,9 +326,11 @@ function alertList(){const d=state.data;if(!d)return[];const t=state.thresholds,
 {key:"rate",ok:rate>=Number(t.rate),text:"Taux répondu : "+pct(rate)+" (min : "+pct(t.rate)+")"}]}
 /* --- Framework UX : mécanismes génériques (densité, cartes, alertes,
    santé de compte, puces) réutilisés par toutes les vues. --- */
-const SIMPLE_CARDS=["hero","solde","numeros"];
+const SIMPLE_CARDS=["hero","solde","sms","numeros"];
+const ALL_CARDS=["flow","hero","stats","solde","sms","chart","sante","numeros"];
+const CARD_LABELS={flow:"Pipeline technique",hero:"État de la ligne",stats:"Statistiques et période",solde:"Solde et appels du jour",sms:"Messages — compteurs SMS",chart:"Graphique solde / appels",sante:"Santé et historique",numeros:"Tes numéros"};
 function isSimple(){return state.mode!=="complet"}
-function showCard(id){if(isSimple())return SIMPLE_CARDS.includes(id);return!state.cards||state.cards.includes(id)}
+function showCard(id){const uni=isSimple()?SIMPLE_CARDS:ALL_CARDS;if(!uni.includes(id))return false;return!state.cards||state.cards.includes(id)}
 function segModeHTML(){return '<div style="margin-top:.7rem"><span class="seg" role="group" aria-label="Mode d\'affichage">'+[["simple","Simple"],["complet","Complet"]].map(([v,l])=>'<button data-mode="'+v+'" class="'+(state.mode===v?"active":"")+'" aria-pressed='+(state.mode===v)+">"+l+"</button>").join("")+"</span></div>"}
 function missedCount(){const seen=Number(lsGet(LS_SEEN)||0);if(!seen||!state.data)return 0;return (state.data.recentCalls||[]).filter(c=>{const k=callStatusKey(c);if(k!=="noanswer"&&k!=="failed"&&k!=="busy")return false;const dt=parseDate(c.date);return dt&&dt.getTime()>seen}).length}
 function alertBandHTML(){const a=alertList().find(x=>x.key==="balance");if(!a||a.ok)return"";return '<div class="banner" role="alert">⚠ <b>Solde bas</b> — '+esc(a.text)+".<br>"+esc(forecastText())+"</div>"}
@@ -466,6 +468,33 @@ function noteReg(d){const a=d&&d.account;if(!a||!a.registered||!a.server)return;
 function lastRegKnown(){const k=lsJSON(LS_LASTREG,null);return k&&k.server?k:null}
 function downSince(){const ps=measuredPhotos(photos());let t=null;for(let i=ps.length-1;i>=0;i--){if(ps[i].registered===false)t=ps[i].measuredAt;else break}return t?parseDate(t):null}
 function regLineOf(rk){return [rk.server,rk.pop?"POP "+rk.pop:"",rk.protocol].filter(Boolean).join(" · ")}
+/* --- Carte SMS client (Phase 2) ---
+   Compteurs publics seulement : l'action serveur
+   « public_sms_meta » ne renvoie AUCUN contenu de message ni
+   aucun correspondant — total, entrants, sortants sur 30 jours,
+   dernier SMS, détail par numéro du compte. Le contenu des
+   messages reste derrière le mot de passe admin, dans l'Admin.
+   Échec de l'appel : la carte se masque, jamais de chiffres
+   inventés. */
+async function loadSmsMeta(){
+if(state.smsMetaBusy||state.smsMeta)return;state.smsMetaBusy=true;
+try{
+const r=await fetch("./api/admin",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"public_sms_meta",params:{}})});
+const payload=await r.json().catch(()=>null);
+if(!r.ok||!payload||!payload.ok||!payload.result)throw new Error("réponse serveur invalide");
+state.smsMeta=payload.result;state.smsMetaErr=false;
+}catch(e){state.smsMetaErr=true}
+state.smsMetaBusy=false;if(state.view==="apercu")render()}
+function smsCardHTML(){
+if(state.smsMetaErr)return"";
+const m=state.smsMeta;
+if(!m)return ''+SC+'Messages — SMS</h2><p '+M13+';margin:0">Chargement des compteurs…</p>'+ES+'';
+return ''+SC+'Messages — SMS</h2>'
++'<div class="stats" style="margin:0 0 .4rem">'+ST("Total (30 j)",esc(m.total))+ST("Entrants",esc(m.inbound))+ST("Sortants",esc(m.outbound))+"</div>"
++'<p '+M13+';margin:.2rem 0">Dernier SMS : '+(m.lastSmsAt?esc(dayLabel(parseDate(m.lastSmsAt)))+" · "+esc(hmOf(m.lastSmsAt)):"aucun sur la période")+"</p>"
++(Array.isArray(m.byDid)?m.byDid.map(x=>'<div class="kv"><span class="k">'+esc(maskNum(x.did))+'</span><span class="v">'+esc(x.total)+" au total · "+esc(x.inbound)+" entrants · "+esc(x.outbound)+" sortants</span></div>").join(""):"")
++(m.stale?'<p '+M13+';margin:.4rem 0 0">Serveur injoignable : dernière copie connue affichée.</p>':"")
++'<p '+M12+';margin:.45rem 0 0">Compteurs seulement — le contenu des messages reste dans l\'Admin, derrière le mot de passe.</p>'+ES+''}
 /* --- 6. Views — Aperçu --- */
 function viewApercu(){const d=state.data,a=d.account,ps=periodPhotos(),all=photos(),s=stats(ps);const nextBilling=(d.dids[0]||{}).nextBilling;
 const flow=[["cloud","VoIP.ms","API"],["bot","Vercel","en direct"],["camera","Photo","snapshot"],["dashboard","Ici","ce tableau"]];
@@ -480,6 +509,7 @@ h+='<section class="card"><div class="statehead"><div><div class="big"><span cla
 if(showCard("stats"))h+='<section class="card">'+statsBlock(ps)+"</section>";
 if(showCard("solde"))h+='<div class="grid2"><section class="card"><div class="row muted">'+icon("wallet")+'<span class="label">Solde</span></div><div '+MF+'32px;font-weight:700;margin-top:.5rem">'+money(d.balance)+'</div><div '+M13+';margin-top:.3rem">Facturation '+esc(billingShort(nextBilling))+'</div><div class="muted" style="font-size:12.5px;line-height:1.5;margin-top:.45rem">'+esc(forecastText())+'</div>'+ES+''
 +'<button class="card" data-view="appels"><div class="label">Appels aujourd\'hui</div><div '+MF+'32px;font-weight:700;margin-top:.5rem">'+esc(d.cdr.total)+'</div><div '+M13+';margin-top:.3rem">'+esc(d.cdr.outbound)+(Number(d.cdr.outbound)===1?" sortant":" sortants")+'</div></button></div>';
+if(showCard("sms"))h+=smsCardHTML();
 const mode=state.chart;const mps=measuredPhotos(ps);const dPs=(mode==="appels"&&mps.length)?mps.filter(p=>dayKeyOf(p)===dayKeyOf(mps[mps.length-1])):mps;const vals=dPs.map(p=>mode==="solde"?p.balance:p.calls);const delta=vals.length>1?vals[vals.length-1]-vals[0]:null;
 if(showCard("chart"))h+='<section class="card"><div class="spread" style="flex-wrap:wrap"><div><div class="label">Solde total</div><div '+MF+'28px;font-weight:700;margin-top:.3rem">'+money(d.balance)+'</div></div><div class="seg" role="group" aria-label="Série">'+[["solde","Solde"],["appels","Appels"]].map(([v,l])=>'<button data-chart="'+v+'" class="'+(mode===v?"active":"")+'" aria-pressed='+(mode===v)+'>'+l+"</button>").join("")+'</div></div>'
 +'<div '+M13+';margin:.5rem 0">Delta sur la période : '+(delta==null?"— (moins de deux photos mesurées)":(delta>0?"+":"")+(mode==="solde"?money(delta):nf.format(delta)))+"</div>"+chartSVG(ps,mode)
@@ -641,7 +671,7 @@ return}
 if(state.error&&!d){app.innerHTML='<div class="center" role="alert">data.json injoignable.<br>'+(state.lastError?esc(state.lastError)+"<br>":"")+'<button class="retry" data-refresh>Réessayer</button></div>';return}
 if(!d){app.innerHTML='<div class="center">Lecture…</div>';return}
 app.innerHTML=importBanner+{apercu:viewApercu,appels:viewAppels,numeros:viewNumeros,detail:viewDetail,historique:viewHistorique,sante:viewSante,admin:viewAdmin}[state.view]();
-tick();restoreFocus();if(state.view==="appels"&&!state.cD&&!state.cL&&!state.cE)reloadCalls()}
+tick();restoreFocus();if(state.view==="appels"&&!state.cD&&!state.cL&&!state.cE)reloadCalls();if(state.view==="apercu"&&d&&showCard("sms")&&!state.smsMeta&&!state.smsMetaBusy&&!state.smsMetaErr)loadSmsMeta()}
 /* */
 function tick(){const age=byId("age");if(age)age.textContent=headerAgeText();const fb=byId("fresh-badge"),fbt=byId("fresh-badge-text");if(fb&&fbt){fbt.textContent=freshBadgeText();fb.className="freshbadge"+(photoStale()?" stale":"")}const ol=byId("online-label");if(ol)ol.textContent=headerStatus();const od=byId("online-dot");if(od)od.className="dot "+(headerStatus()==="En ligne"?"on":"off");const cd=byId("countdown");if(!cd||!state.data)return;const acct=state.data.account,next=parseDate(acct.registerNext);const bar=byId("regbar");const wait=()=>{cd.textContent="En attente de la prochaine photo";cd.style.fontSize="18px";cd.style.whiteSpace="normal"};
 if(!acct.registered){const k=lastRegKnown(),kn=k?parseDate(k.registerNext):null;if(kn){cd.textContent=hms(kn);cd.style.fontSize="18px";cd.style.whiteSpace="normal";if(bar)bar.style.width="0%"}else wait();return}
