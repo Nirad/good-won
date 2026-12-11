@@ -52,7 +52,7 @@ import tempfile
 import tokenize
 
 ROOT = pathlib.Path(__file__).resolve().parent
-FILES = ["index.html", "data.json", "vercel.json", "api/admin.py"]
+FILES = ["index.html", "admin.js", "data.json", "vercel.json", "api/admin.py"]
 # Target from the task; a payload between WARN and MAX still fits the
 # ~128 KiB single-argument limit, so warn but deploy. At/above MAX the
 # exec would fail with "Argument list too long", so refuse up front.
