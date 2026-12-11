@@ -302,3 +302,5 @@ Historique et statuts 2FA connus sont conservés côté navigateur depuis
 la photo précédente. Vérification :
 `curl https://<ton-projet>.vercel.app/api/admin?action=snapshot`
 → `status:"ok"` et `measuredAt` frais.
+
+<!-- test déploiement auto sur push main — 2026-12-11 -->
