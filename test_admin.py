@@ -955,3 +955,169 @@ class TestCalls(AdminTestCase):
         code, _ = self.post("calls", {}, password="wrong")
         self.assertEqual(code, 401)
         self.assertEqual(self.calls, [])
+
+
+class TestSmsFiltered(AdminTestCase):
+    """Action sms : historique SMS filtré/paginé côté serveur (Lot B)."""
+
+    ROWS = [
+        {"id": "1", "date": "2026-12-10 19:10:59", "type": "0",
+         "did": DID, "contact": "8195550100", "message": "Code 482910"},
+        {"id": "2", "date": "2026-12-09 08:00:00", "type": "1",
+         "did": DID, "contact": "4385550100", "message": "Merci pour tout"},
+        {"id": "3", "date": "2026-12-01 10:00:00", "type": "0",
+         "did": DID, "contact": "8195550100", "message": "code de retour"},
+    ]
+
+    def setUp(self):
+        super().setUp()
+        self.responses["getSMS"] = {"status": "success",
+                                    "sms": list(self.ROWS)}
+
+    def result(self, params=None):
+        code, payload = self.post(
+            "sms", {"did": DID} if params is None else params)
+        self.assertEqual(code, 200, payload)
+        return payload["result"]
+
+    def test_shape_sort_and_defaults(self):
+        res = self.result()
+        self.assertEqual(res["total"], 3)
+        self.assertEqual(res["count"], 3)
+        self.assertEqual(res["page"], 1)
+        self.assertEqual(res["pageSize"], 20)
+        self.assertEqual(res["pages"], 1)
+        self.assertFalse(res["truncated"])
+        self.assertEqual([r["id"] for r in res["sms"]], ["1", "2", "3"])
+        sent = [q for m, q in self.calls if m == "getSMS"]
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0]["did"], DID)
+
+    def test_query_case_insensitive_message_and_contact(self):
+        res = self.result({"did": DID, "query": "CODE"})
+        self.assertEqual([r["id"] for r in res["sms"]], ["1", "3"])
+        res = self.result({"did": DID, "query": "4385550100"})
+        self.assertEqual([r["id"] for r in res["sms"]], ["2"])
+        res = self.result({"did": DID, "query": "absent"})
+        self.assertEqual(res["total"], 0)
+        self.assertEqual(res["sms"], [])
+
+    def test_pagination(self):
+        res = self.result({"did": DID, "pageSize": 2, "page": 2})
+        self.assertEqual(res["pages"], 2)
+        self.assertEqual([r["id"] for r in res["sms"]], ["3"])
+
+    def test_days_bounded(self):
+        code, _ = self.post("sms", {"did": DID, "days": 91})
+        self.assertEqual(code, 400)
+        self.assertEqual(self.calls, [])
+        code, _ = self.post("sms", {"did": DID, "days": 0})
+        self.assertEqual(code, 400)
+        res = self.result({"did": DID, "days": 7})
+        self.assertEqual(res["total"], 3)
+
+    def test_all_dids_merged(self):
+        self.responses["getDIDsInfo"] = {"status": "success", "dids": [
+            {"did": DID}, {"did": "4385550100"}]}
+        self.responses["getSMS"] = lambda q: {
+            "status": "success",
+            "sms": [dict(self.ROWS[0], did=q["did"])]}
+        res = self.result({})
+        self.assertEqual(res["total"], 2)
+        self.assertEqual({r["did"] for r in res["sms"]},
+                         {DID, "4385550100"})
+
+    def test_no_sms_is_empty(self):
+        self.responses["getSMS"] = {"status": "no_sms"}
+        res = self.result()
+        self.assertEqual(res["total"], 0)
+        self.assertEqual(res["sms"], [])
+
+    def test_bad_params_400_no_api_call(self):
+        for params in ({"did": "123"}, {"page": 0}, {"pageSize": 101},
+                       {"pageSize": "abc"}):
+            self.calls.clear()
+            code, payload = self.post("sms", params)
+            self.assertEqual(code, 400, params)
+            self.assertEqual(payload["error"], "invalid_params")
+            self.assertEqual(self.calls, [], params)
+
+    def test_requires_auth(self):
+        code, _ = self.post("sms", {"did": DID}, password="mauvais")
+        self.assertEqual(code, 401)
+        self.assertEqual(self.calls, [])
+
+
+class TestCallsCsvExport(AdminTestCase):
+    """Action calls avec format=csv : export complet filtré (Lot B)."""
+
+    ROWS = TestCalls.ROWS
+
+    def setUp(self):
+        super().setUp()
+        self.responses["getDIDsInfo"] = {"status": "success",
+                                         "dids": [{"did": DID}]}
+        self.responses["getCDR"] = {"status": "success",
+                                    "cdr": list(self.ROWS)}
+
+    def result(self, params=None):
+        base = {"from": "2026-12-09", "to": "2026-12-10",
+                "format": "csv"}
+        base.update(params or {})
+        code, payload = self.post("calls", base)
+        self.assertEqual(code, 200, payload)
+        return payload["result"]
+
+    def test_csv_all_filtered_rows_not_just_page(self):
+        res = self.result({"pageSize": 1, "page": 1})
+        self.assertEqual(res["total"], 4)
+        self.assertEqual(res["count"], 4)
+        self.assertFalse(res["truncated"])
+        lines = res["csv"].splitlines()
+        self.assertEqual(len(lines), 5)  # en-tête + 4 appels
+        self.assertEqual(
+            lines[0],
+            "date,direction,callerid,destination,description,"
+            "disposition,durationSeconds,total")
+        self.assertIn("entrant", lines[1])   # NO ANSWER vers notre DID
+        self.assertIn("sortant", lines[2])   # ANSWERED sortant
+
+    def test_csv_respects_filters(self):
+        res = self.result({"direction": "in"})
+        self.assertEqual(res["total"], 2)
+        self.assertEqual(len(res["csv"].splitlines()), 3)
+        res = self.result({"query": "outbound mtl"})
+        self.assertEqual(res["total"], 1)
+
+    def test_csv_escaping(self):
+        rows = [dict(self.ROWS[1], description='Test, "guillemets"\nligne')]
+        self.responses["getCDR"] = {"status": "success", "cdr": rows}
+        res = self.result()
+        import csv as csv_mod
+        import io as io_mod
+        parsed = list(csv_mod.reader(io_mod.StringIO(res["csv"])))
+        self.assertEqual(parsed[1][4], 'Test, "guillemets"\nligne')
+        self.assertEqual(parsed[1][1], "sortant")
+
+    def test_csv_cap_signaled(self):
+        many = [dict(self.ROWS[1], date="2026-12-10 10:%02d:00" % (i % 60),
+                     callerid="819555%04d" % i)
+                for i in range(admin.CALLS_EXPORT_MAX_ROWS + 5)]
+        self.responses["getCDR"] = {"status": "success", "cdr": many}
+        res = self.result()
+        self.assertEqual(res["total"], admin.CALLS_EXPORT_MAX_ROWS + 5)
+        self.assertEqual(res["count"], admin.CALLS_EXPORT_MAX_ROWS)
+        self.assertTrue(res["truncated"])
+        self.assertEqual(len(res["csv"].splitlines()),
+                         admin.CALLS_EXPORT_MAX_ROWS + 1)
+
+    def test_csv_range_capped_31_days(self):
+        res = self.result({"from": "2026-10-01", "to": "2026-12-10"})
+        self.assertTrue(res["rangeCapped"])
+        self.assertEqual(res["to"], "2026-10-31")
+
+    def test_bad_format_400_no_api_call(self):
+        code, payload = self.post("calls", {"format": "xml"})
+        self.assertEqual(code, 400)
+        self.assertEqual(payload["error"], "invalid_params")
+        self.assertEqual(self.calls, [])

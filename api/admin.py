@@ -6,7 +6,9 @@ Never hardcode or log them. POST JSON {"action": ..., "params": {...}} with
 header X-Admin-Password. Allowlisted actions only; no order/cancel/delete/
 billing actions, no arbitrary method passthrough.
 """
+import csv
 import hmac
+import io
 import json
 import os
 import re
@@ -272,8 +274,9 @@ def _parse_int_param(value, name, minimum, maximum, default):
     return number
 
 
-def do_calls(params):
-    # Journal d'appels paginé et filtré côté serveur (lecture seule).
+def _filtered_calls(params):
+    # Journal d'appels filtré côté serveur (lecture seule), partagé par
+    # la pagination (do_calls) et l'export CSV complet (format="csv").
     # Direction et disposition normalisées EXACTEMENT comme
     # build_snapshot : entrant si la description commence par « IN »
     # ou si la destination est un de nos DID; disposition ANSWERED /
@@ -296,9 +299,6 @@ def do_calls(params):
         raise BadParams(
             "disposition doit valoir all, answered, noanswer, busy ou failed")
     query = str(params.get("query", "") or "").strip().lower()
-    page = _parse_int_param(params.get("page"), "page", 1, None, 1)
-    page_size = _parse_int_param(
-        params.get("pageSize"), "pageSize", 1, 100, 20)
     date_from = day_from.strftime("%Y-%m-%d")
     date_to = day_to.strftime("%Y-%m-%d")
     info = api_call("getDIDsInfo")
@@ -308,6 +308,7 @@ def do_calls(params):
     }
     resp = call_cdr(date_from, date_to, -5)
     items = []
+    inbound_flags = []
     for row in _rows(resp.get("cdr", []) if isinstance(resp, dict) else []):
         disposition = str(row.get("disposition", "")).upper()
         key = CALLS_DISPOSITIONS.get(disposition, "failed")
@@ -337,8 +338,60 @@ def do_calls(params):
                 _num(row.get("seconds", row.get("duration", 0)))),
             "total": _num(row.get("total", 0)),
         })
-    items.sort(key=lambda c: c["date"], reverse=True)
+        inbound_flags.append(is_inbound)
+    paired = sorted(zip(items, inbound_flags),
+                    key=lambda pair: pair[0]["date"], reverse=True)
+    return {
+        "rangeCapped": range_capped,
+        "from": date_from,
+        "to": date_to,
+        "items": [item for item, _ in paired],
+        "inbound": [flag for _, flag in paired],
+    }
+
+
+CALLS_EXPORT_MAX_ROWS = 5000
+CALLS_CSV_FIELDS = ("date", "direction", "callerid", "destination",
+                    "description", "disposition", "durationSeconds", "total")
+
+
+def do_calls(params):
+    fmt = str(params.get("format", "json") or "json").strip().lower()
+    if fmt not in ("json", "csv"):
+        raise BadParams("format doit valoir json ou csv")
+    # Pagination validée AVANT tout appel API (comportement historique :
+    # un paramètre invalide donne 400 sans toucher au compte).
+    page = _parse_int_param(params.get("page"), "page", 1, None, 1)
+    page_size = _parse_int_param(
+        params.get("pageSize"), "pageSize", 1, 100, 20)
+    filtered = _filtered_calls(params)
+    items = filtered["items"]
     total = len(items)
+    if fmt == "csv":
+        # Export complet des appels filtrés (pas seulement la page
+        # affichée), plafonné et signalé : truncated=true quand le
+        # plafond coupe, pour ne jamais laisser croire à un export
+        # intégral qui ne l'est pas.
+        truncated = total > CALLS_EXPORT_MAX_ROWS
+        buf = io.StringIO()
+        writer = csv.writer(buf, lineterminator="\n")
+        writer.writerow(CALLS_CSV_FIELDS)
+        for item, is_inbound in zip(
+                items[:CALLS_EXPORT_MAX_ROWS], filtered["inbound"]):
+            writer.writerow([
+                item["date"], "entrant" if is_inbound else "sortant",
+                item["callerid"], item["destination"], item["description"],
+                item["disposition"], item["durationSeconds"], item["total"],
+            ])
+        return {
+            "csv": buf.getvalue(),
+            "count": min(total, CALLS_EXPORT_MAX_ROWS),
+            "total": total,
+            "truncated": truncated,
+            "rangeCapped": filtered["rangeCapped"],
+            "from": filtered["from"],
+            "to": filtered["to"],
+        }
     pages = (total + page_size - 1) // page_size if total else 0
     start = (page - 1) * page_size
     return {
@@ -346,9 +399,9 @@ def do_calls(params):
         "page": page,
         "pageSize": page_size,
         "pages": pages,
-        "rangeCapped": range_capped,
-        "from": date_from,
-        "to": date_to,
+        "rangeCapped": filtered["rangeCapped"],
+        "from": filtered["from"],
+        "to": filtered["to"],
         "items": items[start:start + page_size],
     }
 
@@ -841,6 +894,64 @@ def do_sms_history(params):
             "from": date_from, "to": date_to}
 
 
+SMS_MAX_DAYS = 90
+SMS_MAX_ROWS = 2000
+
+
+def do_sms(params):
+    # Historique SMS filtré et paginé côté serveur (lecture seule),
+    # même patron que l'action « calls » : période bornée à 90 jours,
+    # recherche texte insensible à la casse (message, contact, numéro),
+    # pagination bornée. Les lignes retournées gardent la forme brute
+    # de getSMS, comme sms_history.
+    days = _parse_int_param(
+        params.get("days"), "days", 1, SMS_MAX_DAYS, SMS_MAX_DAYS)
+    # Pagination validée avant la résolution des DID (aucun appel API
+    # quand un paramètre est invalide).
+    page = _parse_int_param(params.get("page"), "page", 1, None, 1)
+    page_size = _parse_int_param(
+        params.get("pageSize"), "pageSize", 1, 100, 20)
+    date_from, date_to = date_range(days, default=SMS_MAX_DAYS,
+                                    maximum=SMS_MAX_DAYS)
+    did = str(params.get("did", "")).strip()
+    if did:
+        if not DID_RE.match(did):
+            raise BadParams("did doit contenir exactement 10 chiffres")
+        dids = [did]
+    else:
+        info = api_call("getDIDsInfo")
+        dids = [
+            str(r.get("did", ""))
+            for r in _rows(info.get("dids", []) if isinstance(info, dict) else [])
+            if DID_RE.match(str(r.get("did", "")))
+        ][:10]
+    query = str(params.get("query", "") or "").strip().lower()
+    merged = []
+    for one in dids:
+        resp = call_list("getSMS", "sms", ("no_sms",), did=one,
+                         **{"from": date_from, "to": date_to})
+        merged.extend(_rows(resp.get("sms", [])))
+    if query:
+        merged = [
+            row for row in merged
+            if query in (
+                str(row.get("message", "")) + " " +
+                str(row.get("contact", "")) + " " +
+                str(row.get("did", ""))
+            ).lower()
+        ]
+    merged.sort(key=lambda r: str(r.get("date", "")), reverse=True)
+    total = len(merged)
+    truncated = total > SMS_MAX_ROWS
+    merged = merged[:SMS_MAX_ROWS]
+    total_pages = (total + page_size - 1) // page_size if total else 0
+    start = (page - 1) * page_size
+    return {"sms": merged[start:start + page_size], "total": total,
+            "count": total, "page": page, "pageSize": page_size,
+            "pages": total_pages, "truncated": truncated,
+            "from": date_from, "to": date_to}
+
+
 def do_voicemails(params):
     resp = api_call("getVoicemails")
     boxes = _rows(resp.get("voicemails", []) if isinstance(resp, dict) else [])
@@ -971,6 +1082,7 @@ ACTIONS = {
     "tableau_get": do_tableau_get,
     "tableau_set": do_tableau_set,
     "sms_history": do_sms_history,
+    "sms": do_sms,
     "voicemails": do_voicemails,
     "voicemail_messages": do_voicemail_messages,
     "voicemail_mark": do_voicemail_mark,
