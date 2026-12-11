@@ -50,6 +50,12 @@ VOIPMS_ERROR_MESSAGES = {
         "(Enable IP Addresses), puis réessaie. "
         "Cette IP n'est pas garantie fixe."
     ),
+    "invalid_credentials": (
+        "Mot de passe API VoIP.ms refusé (invalid_credentials) : le mot "
+        "de passe API ne correspond pas à celui du portail VoIP.ms. "
+        "S'il a été changé dans le portail, mets à jour la variable "
+        "d'environnement VOIPMS_API_PASSWORD dans Vercel, puis redéploie."
+    ),
 }
 STATUS_CODE_RE = re.compile(r"^[a-z0-9_]{1,64}$")
 

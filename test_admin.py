@@ -246,6 +246,16 @@ class TestIpNotEnabled(AdminTestCase):
         self.assertEqual(self.methods_called(), [])
 
 
+class TestInvalidCredentials(AdminTestCase):
+    def test_message_names_api_password_cause(self):
+        self.responses["getCDR"] = {"status": "invalid_credentials"}
+        code, payload = self.post("cdr")
+        self.assertEqual(code, 502, payload)
+        self.assertEqual(payload["error"], "invalid_credentials")
+        self.assertIn("Mot de passe API", payload["message"])
+        self.assertIn("VOIPMS_API_PASSWORD", payload["message"])
+
+
 class TestSubaccountsEmptyState(AdminTestCase):
     def _status_with_subaccounts(self, payload):
         self.responses["getBalance"] = {"status": "success", "balance": {}}
