@@ -278,7 +278,7 @@ function headerStatus(){const d=state.data;if(!d)return state.error?"Injoignable
    ============================================================ */
 const LS_MASK="goodone.mask",LS_REFRESH="goodone.refreshSec",LS_THRESH="goodone.thresholds",LS_NOTES="goodone.notes",LS_AUDIT="goodone.audit",LS_PIN="goodone.pinHash",LS_PHOTOS="goodone.photos";
 const lsGet=k=>{try{return typeof localStorage!=="undefined"?localStorage.getItem(k):null}catch(e){return null}};
-const lsSet=(k,v)=>{try{if(typeof localStorage!=="undefined")localStorage.setItem(k,v)}catch(e){}};
+const lsSet=(k,v)=>{try{if(typeof localStorage!=="undefined")localStorage.setItem(k,v)}catch(e){}if(typeof scheduleTableauPush==="function"&&(k===LS_MASK||k===LS_REFRESH||k===LS_THRESH||k===LS_NOTES||k===LS_AUDIT))scheduleTableauPush()};
 const lsDel=k=>{try{if(typeof localStorage!=="undefined")localStorage.removeItem(k)}catch(e){}};
 function lsJSON(k,fallback){try{const v=lsGet(k);return v?JSON.parse(v):fallback}catch(e){return fallback}}
 const ssGet=k=>{try{return typeof sessionStorage!=="undefined"?sessionStorage.getItem(k):null}catch(e){return null}};
@@ -540,8 +540,54 @@ async function voipmsCall(action,params){
     if(!r.ok||!payload||!payload.ok){state.voipms.error="Erreur "+r.status+" : "+esc((payload&&(payload.message||payload.error))||"réponse illisible");audit("VoIP.ms "+action,"échec HTTP "+r.status);render();return null}
     state.voipms.missing=[];
     audit("VoIP.ms "+action,"ok");
+    tableauPull();
     return payload.result;
   }catch(e){state.voipms.busy=false;state.voipms.error="Réseau : "+String(e&&e.message||e);render();return null}
+}
+/* 7c. Admin « Tableau » : persistance se */
+let tableauTimer=null,tableauPulled=false,tableauApplying=false;
+function scheduleTableauPush(){
+  if(tableauApplying)return;
+  let absent=false;try{absent=state.tableauServer==="absent"}catch(e){return}
+  if(absent||!ssGet("goodone.adminPassword"))return;
+  if(tableauTimer)clearTimeout(tableauTimer);
+  tableauTimer=setTimeout(tableauPush,900);
+}
+async function tApi(action,params){
+  const pwd=ssGet("goodone.adminPassword")||"";if(!pwd)return{status:0,payload:null};
+  try{
+    const r=await fetch("./api/admin",{method:"POST",headers:{"Content-Type":"application/json","X-Admin-Password":pwd},body:JSON.stringify({action:action,params:params||{}})});
+    let payload=null;try{payload=await r.json()}catch(e){}
+    return{status:r.status,payload:payload};
+  }catch(e){return{status:0,payload:null}}
+}
+function tStorageOff(res){return res.status===400||(res.status===503&&res.payload&&res.payload.error==="storage_not_configured")}
+async function tableauPush(){
+  if(state.tableauServer==="absent")return;
+  const res=await tApi("tableau_set",{data:{mask:!!state.mask,refreshSec:state.refreshSec,thresholds:state.thresholds,notes:state.notes,audit:state.audit}});
+  if(tStorageOff(res)){state.tableauServer="absent";return}
+  if(res.payload&&res.payload.ok)state.tableauServer="actif";
+}
+async function tableauPull(){
+  if(tableauPulled||state.tableauServer==="absent")return;
+  tableauPulled=true;
+  const res=await tApi("tableau_get",{});
+  if(tStorageOff(res)){state.tableauServer="absent";return}
+  if(res.payload&&res.payload.ok){
+    state.tableauServer="actif";
+    const result=res.payload.result||{};
+    if(!result.empty&&result.data){
+      const data=result.data;tableauApplying=true;
+      try{
+        if(typeof data.mask==="boolean"){state.mask=data.mask;lsSet(LS_MASK,data.mask?"1":"0")}
+        if([0,15,30,60].includes(data.refreshSec)){state.refreshSec=data.refreshSec;lsSet(LS_REFRESH,String(data.refreshSec))}
+        if(data.thresholds&&typeof data.thresholds==="object"){state.thresholds=Object.assign({balance:5,age:10,rate:20},data.thresholds);lsSet(LS_THRESH,JSON.stringify(state.thresholds))}
+        if(data.notes&&typeof data.notes==="object"){state.notes=data.notes;lsSet(LS_NOTES,JSON.stringify(state.notes))}
+        if(Array.isArray(data.audit))state.audit=data.audit.slice(0,100);
+      }finally{tableauApplying=false}
+      render();
+    }
+  }
 }
 function voipmsDidRows(){
   const st=state.voipms.status;if(!st||!st.dids||!st.dids.ok)return[];
