@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler
 API_URL = "https://voip.ms/api/v1/rest.php"
 REQUIRED_ENV = ("VOIPMS_API_USERNAME", "VOIPMS_API_PASSWORD", "ADMIN_PASSWORD")
 ALL_ENV = REQUIRED_ENV + ("VOIPMS_SIP_ACCOUNT",)
-MAX_BODY = 16384
+MAX_BODY = 65536
 DID_RE = re.compile(r"^\d{10}$")
 DST_RE = re.compile(r"^1?\d{10}$")
 POP_RE = re.compile(r"^\d{1,4}$")
@@ -453,7 +453,7 @@ def build_snapshot():
         })
     recent.sort(key=lambda c: c["date"], reverse=True)
     reg = _first(reg_resp.get("registrations", reg_resp.get("registration", reg_resp)))
-    return {
+    snapshot = {
         "status": "ok",
         "measuredAt": now.isoformat(timespec="seconds"),
         "account": {
@@ -473,6 +473,10 @@ def build_snapshot():
                     cost=round(cost_total, 4), **c),
         "recentCalls": recent[:50],
     }
+    history = fetch_history()
+    if history:
+        snapshot["history"] = history
+    return snapshot
 
 
 def public_snapshot():
@@ -483,6 +487,94 @@ def public_snapshot():
     return payload
 
 
+# Persistance serveur (2026-12-11) : (a) le snapshot live inclut
+# l'historique lu depuis le data.json GitHub Pages (magasin alimenté aux
+# 2 min par la synchro Muse, cache 120 s, échec = pas d'historique,
+# jamais d'échec du snapshot); (b) les données Admin « Tableau » vont
+# dans Vercel Blob (good-won/tableau.json) si BLOB_READ_WRITE_TOKEN
+# existe (injecté quand un Blob store est lié au projet), sinon 503
+# storage_not_configured et repli localStorage. NIP jamais synchronisé.
+HISTORY_URL_DEFAULT = "https://nirad.github.io/good-won/data.json"
+_HIST_CACHE = {"at": 0.0, "value": None}
+
+
+def fetch_history():
+    if _HIST_CACHE["value"] and time.time() - _HIST_CACHE["at"] < 120:
+        return _HIST_CACHE["value"]
+    try:
+        req = urllib.request.Request(
+            env("GOODWON_HISTORY_URL") or HISTORY_URL_DEFAULT,
+            headers={"User-Agent": "good-one-admin/1.0"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            payload = json.loads(resp.read().decode("utf-8", "replace"))
+        hist = payload.get("history") if isinstance(payload, dict) else None
+        if isinstance(hist, str) and hist:
+            _HIST_CACHE.update(at=time.time(), value=hist)
+    except Exception:
+        pass
+    return _HIST_CACHE["value"]
+
+
+class StorageNotConfigured(Exception):
+    pass
+
+
+BLOB_API = "https://blob.vercel-storage.com"
+TABLEAU_PATH = "good-won/tableau.json"
+
+
+def _blob(method, url, body=None):
+    if not env("BLOB_READ_WRITE_TOKEN"):
+        raise StorageNotConfigured("BLOB_READ_WRITE_TOKEN absent")
+    headers = {"Authorization": "Bearer " + env("BLOB_READ_WRITE_TOKEN")}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        return resp.read()
+
+
+def do_tableau_get(params):
+    listing = json.loads(_blob(
+        "GET", BLOB_API + "/?prefix=" + urllib.parse.quote(TABLEAU_PATH)
+        + "&limit=10").decode("utf-8", "replace"))
+    blobs = listing.get("blobs") if isinstance(listing, dict) else None
+    match = next((b for b in (blobs or []) if isinstance(b, dict)
+                  and b.get("pathname") == TABLEAU_PATH), None)
+    if not match or not match.get("url"):
+        return {"empty": True, "data": None, "updatedAt": None}
+    doc = json.loads(_blob("GET", match["url"]).decode("utf-8", "replace"))
+    if not isinstance(doc, dict) or not isinstance(doc.get("data"), dict):
+        return {"empty": True, "data": None, "updatedAt": None}
+    return {"empty": False, "data": doc["data"],
+            "updatedAt": doc.get("updatedAt")}
+
+
+def do_tableau_set(params):
+    data = params.get("data")
+    if not isinstance(data, dict):
+        raise BadParams("data doit être un objet")
+    bad = [k for k in data
+           if k not in ("mask", "refreshSec", "thresholds", "notes", "audit")]
+    if bad:
+        raise BadParams("clés inconnues : " + ", ".join(sorted(bad)))
+    if "mask" in data and not isinstance(data["mask"], bool):
+        raise BadParams("mask doit être booléen")
+    if "refreshSec" in data and data["refreshSec"] not in (0, 15, 30, 60):
+        raise BadParams("refreshSec invalide")
+    for key, kind in (("thresholds", dict), ("notes", dict), ("audit", list)):
+        if key in data and not isinstance(data[key], kind):
+            raise BadParams(key + " de mauvais type")
+    if len(json.dumps(data, ensure_ascii=False)) > 60000:
+        raise BadParams("données trop volumineuses")
+    doc = {"version": 1,
+           "updatedAt": toronto_now().isoformat(timespec="seconds"),
+           "data": data}
+    _blob("PUT", BLOB_API + "/" + TABLEAU_PATH,
+          body=json.dumps(doc, ensure_ascii=False).encode())
+    return {"stored": True, "updatedAt": doc["updatedAt"]}
+
+
 ACTIONS = {
     "ip": do_ip,
     "status": do_status,
@@ -491,6 +583,8 @@ ACTIONS = {
     "set_routing": do_set_routing,
     "set_pop": do_set_pop,
     "send_sms": do_send_sms,
+    "tableau_get": do_tableau_get,
+    "tableau_set": do_tableau_set,
 }
 
 
@@ -534,6 +628,16 @@ def handle_request(method, headers, body, path=""):
         return 400, {"ok": False, "error": "invalid_params"}
     try:
         result = ACTIONS[action](params)
+    except StorageNotConfigured:
+        return 503, {
+            "ok": False,
+            "error": "storage_not_configured",
+            "message": (
+                "Aucun stockage serveur lié au projet (BLOB_READ_WRITE_TOKEN "
+                "absent) : crée et lie un Vercel Blob store au projet, les "
+                "données Admin restent locales à ce navigateur en attendant."
+            ),
+        }
     except BadParams as exc:
         return 400, {"ok": False, "error": "invalid_params", "message": str(exc)}
     except SmsDeliveryStateUnknown as exc:

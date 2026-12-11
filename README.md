@@ -150,6 +150,28 @@ VoIP.ms API ──(autorun.py, aux 2 min)──> data.json ──(server.py)─�
 Pas un flux en direct : ça avance photo par photo, comme la version hébergée.
 Le mot de passe API ne quitte jamais ta machine.
 
+## Persistance serveur — historique et Admin « Tableau »
+
+Deux pouvoirs ajoutés le 2026-12-11 :
+
+- **Historique dans le snapshot live** : `api/admin.py` lit l'historique
+  complet depuis le `data.json` servi par GitHub Pages (le magasin
+  persistant, alimenté aux 2 minutes) et l'inclut dans la réponse
+  `?action=snapshot` (cache 120 s). Le frontend n'a plus besoin de
+  fusionner la source GitHub lui-même. Variable optionnelle :
+  `GOODWON_HISTORY_URL` pour changer la source.
+- **Admin « Tableau » partagé entre appareils** : les actions
+  `tableau_get` / `tableau_set` de `api/admin.py` (protégées par le mot
+  de passe admin) lisent/écrivent `good-won/tableau.json` dans un
+  **Vercel Blob** store : masquage, seuils, notes par numéro, journal
+  d'audit, intervalle de rafraîchissement. Le haché du NIP n'est jamais
+  synchronisé. **Activation (un seul geste, dans Vercel)** : projet
+  `good-one-live` → onglet **Storage** → **Create** → **Blob** → créer
+  le store et le **lier au projet** (Production) → redéployer. Vercel
+  injecte alors `BLOB_READ_WRITE_TOKEN` tout seul. Sans ce token,
+  l'endpoint répond `503 storage_not_configured` et le tableau garde
+  son comportement local actuel (localStorage), sans erreur affichée.
+
 ## Admin VoIP.ms — `getSubAccounts` et `no_account`
 
 L'action `status` de `api/admin.py` appelle `getSubAccounts` **sans
@@ -280,8 +302,3 @@ Historique et statuts 2FA connus sont conservés côté navigateur depuis
 la photo précédente. Vérification :
 `curl https://<ton-projet>.vercel.app/api/admin?action=snapshot`
 → `status:"ok"` et `measuredAt` frais.
-
-## Licence — GPL-3.0, monde libre
-
-Good won est un logiciel libre, publié sous la **GNU General Public License v3.0** (voir le fichier `LICENSE`).
-Libre de l'utiliser, de le copier, de le modifier et de le redistribuer — les versions modifiées redistribuées restent libres sous la même licence.

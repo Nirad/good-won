@@ -351,3 +351,123 @@ class TestPublicSnapshot(AdminTestCase):
         code, payload = admin.handle_request("GET", {}, b"", "/api/admin")
         self.assertEqual(code, 200)
         self.assertTrue(payload["configured"])
+
+
+
+HISTORY_STR = "2026-12-10T15:01:00,1,9.45,0,0,0.0,0.0;2026-12-10T15:12:00,1,9.45,51,15,86.8833,0.938"
+
+
+class PersistenceTestCase(AdminTestCase):
+    """Dispatching fake: VoIP.ms (hérité), Vercel Blob et GitHub Pages."""
+
+    def setUp(self):
+        super().setUp()
+        self.blob_store = {}
+        self.history_payload = {"history": HISTORY_STR}
+        self.history_fails = False
+        urlopen_patch = mock.patch(
+            "urllib.request.urlopen", side_effect=self._dispatch_urlopen
+        )
+        urlopen_patch.start()
+        self.addCleanup(urlopen_patch.stop)
+        admin._HIST_CACHE.update(at=0.0, value=None)
+        admin._SNAP_CACHE.update(at=0.0, payload=None)
+        self.addCleanup(admin._HIST_CACHE.update, at=0.0, value=None)
+        self.addCleanup(admin._SNAP_CACHE.update, at=0.0, payload=None)
+
+    def _dispatch_urlopen(self, req, timeout=None):
+        url = req.full_url
+        if "blob.vercel-storage.com" in url or "blob.example" in url:
+            return self._fake_blob(req)
+        if "nirad.github.io" in url:
+            if self.history_fails:
+                raise OSError("réseau simulé en panne")
+            return FakeResponse(self.history_payload)
+        return self._fake_urlopen(req, timeout=timeout)
+
+    def _fake_blob(self, req):
+        url = req.full_url
+        method = req.get_method()
+        if method == "PUT":
+            pathname = urllib.parse.urlparse(url).path.lstrip("/")
+            self.blob_store[pathname] = json.loads(req.data.decode())
+            return FakeResponse({"url": "https://blob.example/" + pathname})
+        if "?" in url:  # list
+            prefix = urllib.parse.parse_qs(
+                urllib.parse.urlparse(url).query).get("prefix", [""])[0]
+            blobs = [
+                {"pathname": p, "url": "https://blob.example/" + p}
+                for p in self.blob_store if p.startswith(prefix)
+            ]
+            return FakeResponse({"blobs": blobs})
+        pathname = url.split("blob.example/", 1)[1]
+        return FakeResponse(self.blob_store[pathname])
+
+
+class TestSnapshotHistory(PersistenceTestCase):
+    def test_snapshot_includes_history_from_github_store(self):
+        code, payload = admin.handle_request(
+            "GET", {}, b"", "/api/admin?action=snapshot")
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["history"], HISTORY_STR)
+
+    def test_snapshot_survives_history_source_failure(self):
+        self.history_fails = True
+        code, payload = admin.handle_request(
+            "GET", {}, b"", "/api/admin?action=snapshot")
+        self.assertEqual(code, 200, payload)
+        self.assertNotIn("history", payload)
+
+
+class TestTableauStorage(PersistenceTestCase):
+    def _with_blob(self):
+        patcher = mock.patch.dict(
+            os.environ, {"BLOB_READ_WRITE_TOKEN": "fake-blob-token"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_tableau_requires_admin_password(self):
+        self._with_blob()
+        code, payload = self.post("tableau_get", password="mauvais")
+        self.assertEqual(code, 401)
+        self.assertEqual(self.blob_store, {})
+
+    def test_tableau_not_configured_without_blob_token(self):
+        code, payload = self.post("tableau_get")
+        self.assertEqual(code, 503)
+        self.assertEqual(payload["error"], "storage_not_configured")
+        code, payload = self.post("tableau_set", {"data": {"mask": True}})
+        self.assertEqual(code, 503)
+        self.assertEqual(payload["error"], "storage_not_configured")
+
+    def test_tableau_roundtrip(self):
+        self._with_blob()
+        code, payload = self.post("tableau_get")
+        self.assertEqual(code, 200, payload)
+        self.assertTrue(payload["result"]["empty"])
+        data = {
+            "mask": True,
+            "refreshSec": 60,
+            "thresholds": {"balance": 5, "age": 10, "rate": 20},
+            "notes": {"5143828498": "ligne principale"},
+            "audit": [{"at": "2026-12-11T02:00:00", "action": "Test",
+                       "detail": "roundtrip"}],
+        }
+        code, payload = self.post("tableau_set", {"data": data})
+        self.assertEqual(code, 200, payload)
+        self.assertTrue(payload["result"]["stored"])
+        code, payload = self.post("tableau_get")
+        self.assertEqual(code, 200, payload)
+        self.assertFalse(payload["result"]["empty"])
+        self.assertEqual(payload["result"]["data"], data)
+        self.assertNotIn("fake-blob-token", json.dumps(payload))
+
+    def test_tableau_rejects_unknown_keys_and_bad_types(self):
+        self._with_blob()
+        code, _ = self.post("tableau_set", {"data": {"pinHash": "x"}})
+        self.assertEqual(code, 400)
+        code, _ = self.post("tableau_set", {"data": {"refreshSec": 42}})
+        self.assertEqual(code, 400)
+        code, _ = self.post("tableau_set", {"data": {"notes": []}})
+        self.assertEqual(code, 400)
+        self.assertEqual(self.blob_store, {})
