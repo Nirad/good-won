@@ -8,6 +8,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+/* Phase 2 : le code Admin vit dans admin.js (module à la demande). */
+const mod = readFileSync(new URL("./admin.js", import.meta.url), "utf8");
+const sliceMod = (from, to) => {
+  const a = mod.indexOf(from), b = mod.indexOf(to, a);
+  assert.ok(a >= 0 && b > a, "extraction module impossible : " + from);
+  return mod.slice(a, b);
+};
 const parseDate = (s) => {
   if (!s) return null;
   const d = new Date(String(s).replace(" ", "T"));
@@ -25,9 +32,9 @@ test("AWS : aucune donnée de plages embarquée dans la page", () => {
   assert.ok(!html.includes("awsUse1List"), "décodeur awsUse1List encore présent");
 });
 test("AWS : chargement à la demande via ip_status (awsRanges)", () => {
-  assert.ok(html.includes("awsRanges"), "champ awsRanges absent");
-  assert.ok(html.includes('voipms-aws'), "bouton de chargement absent");
-  assert.ok(html.includes("ip-ranges.amazonaws.com"), "lien source officielle absent");
+  assert.ok(mod.includes("awsRanges"), "champ awsRanges absent du module Admin");
+  assert.ok(mod.includes('voipms-aws'), "bouton de chargement absent du module Admin");
+  assert.ok(mod.includes("ip-ranges.amazonaws.com"), "lien source officielle absent du module Admin");
 });
 
 /* --- P1 : reprise d'état --- */
@@ -37,8 +44,8 @@ test("P1 : filtres Appels restaurés et persistés (goodone.callsF)", () => {
     "persistance des filtres Appels absente");
 });
 test("P1 : filtres SMS restaurés (goodone.smsF) et période persistée", () => {
-  assert.ok(html.includes('Object.assign({did:"",q:"",days:90,page:1},lsJSON(LS_SMSF,{}))'),
-    "restauration smsF absente");
+  assert.ok(mod.includes('Object.assign({did:"",q:"",days:90,page:1},lsJSON(LS_SMSF,{}))'),
+    "restauration smsF absente du module Admin");
   assert.ok(html.includes("lsSet(LS_PERIOD,state.period)"), "persistance période absente");
 });
 
@@ -155,7 +162,7 @@ test("P4 : câblage — badge nav sur Appels et bandeau dans l'Aperçu", () => {
 });
 
 test("P6 : ligne Santé du compte en tête du hub Admin", () => {
-  const admin = slice("function viewAdmin()", "function render()");
+  const admin = sliceMod("function viewAdminImpl()", "function scrollAdminChip()");
   assert.ok(admin.includes("accountHealthLine()"), "ligne Santé du compte absente du hub Admin");
 });
 

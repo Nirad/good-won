@@ -1,0 +1,219 @@
+// Tests de la Phase 2 — extraction de l'Admin en module à la demande.
+// index.html ne doit contenir qu'un stub de chargement paresseux;
+// tout le code Admin vit dans admin.js, téléchargé seulement à la
+// première ouverture de l'onglet Admin. Même patron que les autres
+// suites : extraction de tranches, stubs, aucun vrai DOM.
+// Lancer : node --test test_admin_module.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+const mod = readFileSync(new URL("./admin.js", import.meta.url), "utf8");
+const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
+const sliceMod = (from, to) => {
+  const a = mod.indexOf(from), b = mod.indexOf(to, a);
+  assert.ok(a >= 0 && b > a, "extraction module impossible : " + from);
+  return mod.slice(a, b);
+};
+
+/* --- Structure : stub seulement, aucun code Admin dans la page --- */
+test("aucun <script src> statique : le module n'est jamais préchargé", () => {
+  assert.ok(!html.includes("<script src"), "balise script externe statique trouvée");
+  assert.ok(!/<script[^>]+admin\.js/.test(html), "admin.js référencé par une balise statique");
+  assert.equal(html.split("<script>").length - 1, 1, "un seul bloc <script> inline");
+});
+
+test("le stub de chargement paresseux est en place", () => {
+  assert.ok(script.includes("function ensureAdmin()"), "ensureAdmin absent");
+  assert.ok(script.includes('s.src="admin.js"'), "le stub ne charge pas admin.js");
+  assert.ok(script.includes("data-admin-retry"), "bouton réessayer absent du stub");
+  assert.ok(script.includes("gwAdminFailed"), "état d'échec absent du stub");
+});
+
+test("aucune implémentation Admin ne reste dans index.html", () => {
+  for (const marker of [
+    "function voipmsSection()", "async function voipmsCall(", "function viewAdminImpl",
+    "function handleAdminAction", "async function handlePin(", "function voipmsDidRows()",
+    "function awsBlock(){", "function adminSubnav(){",
+  ]) assert.ok(!script.includes(marker), "reste dans index.html : " + marker);
+});
+
+test("le module expose GWAdmin et contient toutes les sections", () => {
+  assert.ok(mod.includes("window.GWAdmin={viewAdmin:viewAdminImpl"), "export GWAdmin absent");
+  for (const marker of [
+    "Compte VoIP.ms</h2>", "Liste blanche IP — API VoIP.ms</h2>", "Alertes locales</h2>",
+    "Analyse des appels</h2>", "Comparaison de photos</h2>", "Notes par numéro</h2>",
+    "Confidentialité</h2>", "Verrou admin local</h2>", "Exports</h2>",
+    "Journal d\\'audit local</h2>", "Diagnostics</h2>", "Données / suppression</h2>",
+    "Historique SMS</h2>", "Messagerie vocale</h2>", "Transactions (90 jours)</h2>",
+  ]) assert.ok(mod.includes(marker), "section absente du module : " + marker);
+});
+
+test("le module se parse sans erreur", () => {
+  assert.doesNotThrow(() => new Function(mod), "admin.js ne se parse plus");
+});
+
+/* --- Comportement paresseux : rien avant l'ouverture de l'onglet --- */
+function makeLoader() {
+  const stub = script.slice(
+    script.indexOf("let gwAdminPromise"),
+    script.indexOf("/* 9. Render")
+  );
+  const scripts = [];
+  const win = {};
+  const doc = {
+    createElement: () => {
+      const el = { src: "", async: false, onload: null, onerror: null };
+      scripts.push(el);
+      return el;
+    },
+    head: { appendChild: () => {} },
+    documentElement: { appendChild: () => {} },
+  };
+  let renders = 0;
+  const state = { view: "admin" };
+  const api = new Function(
+    "window", "document", "state", "render",
+    stub + ";return {ensureAdmin, viewAdmin}"
+  )(win, doc, state, () => { renders++; });
+  return { api, scripts, win, renders: () => renders };
+}
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+test("paresseux : aucun téléchargement avant la première vue Admin", async () => {
+  const { api, scripts } = makeLoader();
+  assert.equal(scripts.length, 0, "un script a été créé avant tout appel");
+  const out = api.viewAdmin();
+  assert.ok(out.includes("Chargement de l'administration"), "écran de chargement absent");
+  assert.equal(scripts.length, 1, "le module doit être demandé une fois");
+  assert.equal(scripts[0].src, "admin.js");
+  api.viewAdmin();
+  assert.equal(scripts.length, 1, "pas de second téléchargement pendant le chargement");
+});
+
+test("échec de chargement : message clair + retry, pas de boucle", async () => {
+  const { api, scripts } = makeLoader();
+  api.viewAdmin();
+  scripts[0].onerror();
+  await flush();
+  const out = api.viewAdmin();
+  assert.ok(out.includes("Module admin non chargé"), "message d'échec absent");
+  assert.ok(out.includes("data-admin-retry"), "bouton réessayer absent");
+  assert.equal(scripts.length, 1, "relance automatique en boucle");
+});
+
+test("après chargement, viewAdmin délègue au module", async () => {
+  const { api, scripts, win } = makeLoader();
+  api.viewAdmin();
+  win.GWAdmin = { viewAdmin: () => "ADMIN-OK" };
+  scripts[0].onload();
+  await flush();
+  assert.equal(api.viewAdmin(), "ADMIN-OK");
+});
+
+/* --- Rendu des sections par le module (dépendances stubées) --- */
+const consts = (() => {
+  const a = html.indexOf("const ST=("), b = html.indexOf("\n", html.indexOf("const MT="));
+  assert.ok(a >= 0 && b > a, "bloc de constantes introuvable");
+  return html.slice(a, b);
+})();
+const adminSections = html.slice(
+  html.indexOf("const ADMIN_SECTIONS="),
+  html.indexOf("\n", html.indexOf("const ADMIN_SECTIONS="))
+);
+const renderCode =
+  consts + "\n" + adminSections + "\n" +
+  sliceMod("function adminSubnav(){", "function exportData") +
+  sliceMod("let smsF=", "\n") + "\n" +
+  sliceMod("let awsRanges=", "\n") + "\n" +
+  sliceMod("function awsBlock(){", "/* 7c.") +
+  sliceMod("function voipmsDidRows(){", "function scrollAdminChip()") +
+  ";return viewAdminImpl";
+
+const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g,
+  (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const parseDate = (s) => {
+  if (!s) return null;
+  const d = new Date(String(s).replace(" ", "T"));
+  return isNaN(d) ? null : d;
+};
+function makeAdmin(state) {
+  return new Function(
+    "state", "esc", "kv", "icon", "money", "money4", "pct", "nf", "fmtNum",
+    "maskNum", "maskAcct", "city", "dur", "parseDate", "hmOf", "hmsOf",
+    "dayLabel", "fmtBytes", "statusPill", "callStatusKey", "callOther",
+    "filteredCalls", "alertList", "accountHealthLine", "photos",
+    "measuredPhotos", "archiveCount", "stats", "dataAgeMin", "ageText",
+    "photoStale", "ssGet", "lsJSON", "LS_SMSF",
+    renderCode
+  )(
+    state, esc,
+    (k, v) => '<div class="kv">' + k + v + "</div>",
+    () => "", (v) => Number(v).toFixed(2) + " $", (v) => Number(v).toFixed(2) + " $",
+    (v) => v + " %", { format: (v) => String(Math.round(v)) },
+    (n) => String(n || ""), (n) => String(n || ""), (v) => String(v == null ? "" : v),
+    () => "Montréal", (s) => "0:00", parseDate,
+    () => "13 h 00", () => "13 h 00 min 00 s", () => "jeudi", () => "1 Ko",
+    () => '<span class="pill ok">Répondu</span>', () => "answered",
+    () => "", () => [],
+    () => [{ key: "balance", ok: true, text: "Solde OK" }],
+    () => "LIGNE-SANTÉ-DU-COMPTE",
+    () => [], (ps) => ps, () => 0, () => ({ disp: 100 }),
+    () => 1, () => "photo il y a 1 min", () => false,
+    () => null, () => ({}), "goodone.smsF"
+  );
+}
+const baseState = () => ({
+  data: null, adminSection: "vue-ensemble", adminMsg: "", pinHash: "",
+  pinUnlocked: false, pinMsg: "", mask: false,
+  thresholds: { balance: 5, age: 5, rate: 20 }, notes: {}, audit: [],
+  adminFilter: { q: "", status: "tout", direction: "tout" }, selectedCall: null,
+  compareA: 0, compareB: null, imported: false, importMsg: "", importFileName: "",
+  localPhotos: [], storageEst: null, lastFetch: null, lastFetchMs: null,
+  lastStatus: null, lastError: "", testResult: "", refreshSec: 30,
+  voipms: {
+    status: null, cdr: null, msg: "", error: "", missing: [], busy: false,
+    egressIp: "", smsHist: null, voicemails: null, vmMessages: null,
+    recordings: null, transactions: null, directory: null, ipStatus: null,
+    ipCheckedAt: 0,
+  },
+});
+
+test("rendu module : le NIP verrouille avant toute section", () => {
+  const st = baseState();
+  st.pinHash = "sha256:abc";
+  const out = makeAdmin(st)();
+  assert.ok(out.includes("Verrou admin local"), "écran NIP absent");
+  assert.ok(out.includes("pin-unlock"), "champ NIP absent");
+  assert.ok(!out.includes("Vue d'ensemble admin"), "sections visibles malgré le verrou");
+});
+
+test("rendu module : sans données, message honnête + sous-navigation", () => {
+  const out = makeAdmin(baseState())();
+  assert.ok(out.includes("Aucune donnée chargée"), "message sans-données absent");
+  assert.ok(out.includes("Compte VoIP.ms"), "puce de section absente");
+});
+
+test("rendu module : le hub montre la ligne Santé du compte (P6)", () => {
+  const st = baseState();
+  st.data = {
+    measuredAt: "2026-12-11T13:00:00-05:00", balance: 9.3865, status: "ok",
+    account: { registered: true },
+    dids: [{ number: "4388208491", description: "Montreal, QC", smsEnabled: true }],
+    cdr: { total: 1, answered: 1, inbound: 1, outbound: 0, minutes: 1.13, cost: 0.018, failed: 0 },
+    recentCalls: [],
+  };
+  const out = makeAdmin(st)();
+  assert.ok(out.includes("Vue d'ensemble admin"), "section vue d'ensemble absente");
+  assert.ok(out.includes("LIGNE-SANTÉ-DU-COMPTE"), "ligne Santé du compte absente du hub");
+  assert.ok(out.includes("Liste blanche IP"), "lien hub Liste blanche absent");
+});
+
+test("rendu module : section Compte VoIP.ms accessible sans données photo", () => {
+  const st = baseState();
+  st.adminSection = "voipms";
+  const out = makeAdmin(st)();
+  assert.ok(out.includes("Compte VoIP.ms</h2>"), "section Compte VoIP.ms absente");
+  assert.ok(out.includes("voipms-password"), "champ mot de passe admin absent");
+});

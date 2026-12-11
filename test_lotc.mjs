@@ -7,6 +7,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+/* Phase 2 : la section SMS admin vit dans le module admin.js. */
+const mod = readFileSync(new URL("./admin.js", import.meta.url), "utf8");
 const parseDate = (s) => {
   if (!s) return null;
   const d = new Date(String(s).replace(" ", "T"));
@@ -119,9 +121,9 @@ test("héros : plus de bloc latéral « photo » compressé, badge de fraîcheur
 });
 
 test("filtres SMS : l'affichage se resynchronise sur smsF (did, recherche, période)", () => {
-  assert.ok(html.includes('smsF.did===String(x.did||"")?" selected":""'), "did non resynchronisé");
-  assert.ok(html.includes('value="\'+esc(smsF.q)+\'"'), "recherche non resynchronisée");
-  assert.ok(html.includes('smsF.days===n?" selected":""'), "période non resynchronisée");
+  assert.ok(mod.includes('smsF.did===String(x.did||"")?" selected":""'), "did non resynchronisé");
+  assert.ok(mod.includes('value="\'+esc(smsF.q)+\'"'), "recherche non resynchronisée");
+  assert.ok(mod.includes('smsF.days===n?" selected":""'), "période non resynchronisée");
 });
 
 test("un seul bloc <script> dans index.html", () => {
