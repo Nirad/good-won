@@ -454,6 +454,27 @@ CALLS_CSV_FIELDS = ("date", "direction", "callerid", "destination",
                     "description", "disposition", "durationSeconds", "total")
 
 
+def _calls_cache_key(params, fmt, page, page_size):
+    # Clé = paramètres qui déterminent la réponse, normalisés comme
+    # _filtered_calls les lit (chaînes rognées, casse pliée pour les
+    # énumérations et la recherche, qui est insensible à la casse).
+    # Les défauts explicites donnent la même clé que leur absence.
+    norm = {
+        "format": fmt,
+        "page": page,
+        "pageSize": page_size,
+        "period": str(params.get("period", "") or "").strip().lower(),
+        "from": str(params.get("from", "") or "").strip(),
+        "to": str(params.get("to", "") or "").strip(),
+        "direction": str(
+            params.get("direction", "all") or "all").strip().lower(),
+        "disposition": str(
+            params.get("disposition", "all") or "all").strip().lower(),
+        "query": str(params.get("query", "") or "").strip(),
+    }
+    return json.dumps(norm, sort_keys=True, ensure_ascii=False)
+
+
 def do_calls(params):
     fmt = str(params.get("format", "json") or "json").strip().lower()
     if fmt not in ("json", "csv"):
@@ -463,6 +484,23 @@ def do_calls(params):
     page = _parse_int_param(params.get("page"), "page", 1, None, 1)
     page_size = _parse_int_param(
         params.get("pageSize"), "pageSize", 1, 100, 20)
+    key = _calls_cache_key(params, fmt, page, page_size)
+    now = time.time()
+    entry = _CALLS_CACHE.get(key)
+    if entry is not None and now - entry["at"] < CALLS_CACHE_TTL:
+        # Répétition à paramètres identiques (pagination, retour
+        # d'onglet) : servie sans rappeler VoIP.ms, âge signalé.
+        result = dict(entry["result"])
+        result["cacheAgeSeconds"] = round(now - entry["at"], 1)
+        return result
+    result = _do_calls_compute(params, fmt, page, page_size)
+    if len(_CALLS_CACHE) > 128:
+        _CALLS_CACHE.clear()
+    _CALLS_CACHE[key] = {"at": now, "result": result}
+    return result
+
+
+def _do_calls_compute(params, fmt, page, page_size):
     filtered = _filtered_calls(params)
     items = filtered["items"]
     total = len(items)

@@ -1394,3 +1394,60 @@ class TestDidCache(AdminTestCase):
         with self.assertRaises(admin.SmsDeliveryStateUnknown):
             admin.current_sms_delivery(DID)
         self.assertEqual(self.did_fetches(), 2)
+
+
+class TestCallsCache(AdminTestCase):
+    """Cache 15 s des réponses calls/public_calls (Phase 1 perf) :
+    une répétition à paramètres identiques (pagination, retour
+    d'onglet) ne doit pas repayer l'appel VoIP.ms (~1-15 s mesurés);
+    des paramètres différents ou un cache expiré refont l'appel."""
+
+    def setUp(self):
+        super().setUp()
+        self.responses["getDIDsInfo"] = {
+            "status": "success", "dids": [{"did": DID}]}
+        self.responses["getCDR"] = {
+            "status": "success", "cdr": list(TestCalls.ROWS)}
+
+    def cdr_fetches(self):
+        return len([m for m, _ in self.calls if m == "getCDR"])
+
+    def age_entries(self, seconds):
+        for entry in admin._CALLS_CACHE.values():
+            entry["at"] -= seconds
+
+    def test_repeat_within_ttl_served_from_cache(self):
+        code, first = self.post("calls", {})
+        self.assertEqual(code, 200, first)
+        self.assertNotIn("cacheAgeSeconds", first["result"])
+        code, second = self.post("calls", {})
+        self.assertEqual(code, 200, second)
+        self.assertEqual(self.cdr_fetches(), 1)
+        self.assertEqual(second["result"]["total"],
+                         first["result"]["total"])
+        self.assertGreaterEqual(second["result"]["cacheAgeSeconds"], 0)
+
+    def test_public_and_admin_share_cache(self):
+        code, _ = self.post("public_calls", {}, password="")
+        self.assertEqual(code, 200)
+        code, payload = self.post("calls", {})
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(self.cdr_fetches(), 1)
+        self.assertIn("cacheAgeSeconds", payload["result"])
+
+    def test_different_params_miss(self):
+        self.post("calls", {})
+        self.post("calls", {"direction": "in"})
+        self.post("calls", {"page": 2})
+        self.assertEqual(self.cdr_fetches(), 3)
+
+    def test_expired_entry_refetched(self):
+        code, payload = self.post("calls", {})
+        self.assertEqual(payload["result"]["total"], 4)
+        self.age_entries(admin.CALLS_CACHE_TTL + 1)
+        self.responses["getCDR"] = {"status": "no_cdr"}
+        code, payload = self.post("calls", {})
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["result"]["total"], 0)
+        self.assertEqual(self.cdr_fetches(), 2)
+        self.assertNotIn("cacheAgeSeconds", payload["result"])
