@@ -431,7 +431,7 @@ function stats(allPs){const ps=measuredPhotos(allPs);if(!ps.length)return{disp:0
 function segPeriod(){return '<div class="seg" role="group" aria-label="Période">'+[["1h","1 h"],["6h","6 h"],["tout","Tout"]].map(([v,l])=>'<button data-period="'+v+'" class="'+(state.period===v?"active":"")+'" aria-pressed='+(state.period===v)+'>'+l+'</button>').join("")+"</div>"}
 const ST=(l,v,s)=>'<div class="inner stat"><div class="label">'+l+'</div><div class="v">'+v+'</div>'+(s!=null?'<div class="d">'+s+"</div>":"")+"</div>";
 const SEC='<section class="card admin-section"><h2>',SC='<section class="card"><h2>',LF='<label class="flabel" for="',BB='<button class="btn" data-admin="',BBS='<button class="btn secondary"';
-const M13='class="muted" style="font-size:13px',M12='class="muted" style="font-size:12px',FD='class="field" id="',BB2=''+BBS+' data-admin="',BD=v=>v.busy?" disabled":"";
+const M13='class="muted" style="font-size:13px',M12='class="muted" style="font-size:12px',FD='class="field" id="',BB2=''+BBS+' data-admin="',BD=v=>v.busy?" disabled":"",VB=(a,v)=>BB+'voipms-'+a+'"'+BD(v)+'>';
 const MF='class="mono" style="font-size:',M14='class="muted" style="font-size:14px';
 const ES='</section>';
 const AO='<span class="avatar out">',FR='<div class="frow">',NM='<span class="num">';
@@ -698,7 +698,7 @@ function voipmsSection(){
   +'<p class="sub">Routage, SMS, POP, sous-comptes et CDR live, via le serveur. Mot de passe gardé dans cette session seulement.</p>'
   +''+LF+'voipms-password">Mot de passe admin</label>'
   +'<input '+FD+'voipms-password" type="password" autocomplete="current-password" placeholder="ADMIN_PASSWORD">'
-  +''+BB+'voipms-connect"'+BD(v)+'>'+(v.busy?"Chargement…":"Connecter / Charger le compte")+'</button>'
+  +VB("connect",v)+(v.busy?"Chargement…":"Connecter / Charger le compte")+'</button>'
   +''+BB2+'voipms-disconnect">Oublier le mot de passe (session)</button>';
   if(v.error==="not_configured"){
     h+='<div class="alertbad">Non configuré côté Vercel. Définis ces variables d\'environnement dans Vercel (Project → Settings → Environment Variables), puis redéploie : <b>'+esc((v.missing||[]).join(", ")||"VOIPMS_API_USERNAME, VOIPMS_API_PASSWORD, ADMIN_PASSWORD")+'</b>. Variables attendues : VOIPMS_API_USERNAME, VOIPMS_API_PASSWORD, VOIPMS_SIP_ACCOUNT, ADMIN_PASSWORD. Ne mets jamais ces valeurs dans le clavardage.</div>';
@@ -741,7 +741,7 @@ function voipmsSection(){
       +''+BB2+'voipms-pop" data-did="'+esc(did)+'" data-index="'+i+'">Appliquer le POP</button></div>';
     });
     h+=''+ES+''+SEC+'CDR live (aujourd\'hui)</h2>'
-    +''+BB+'voipms-cdr"'+BD(v)+'>Charger le CDR du jour</button>';
+    +VB("cdr",v)+'Charger le CDR du jour</button>';
     if(v.cdr){
       const rows=Array.isArray(v.cdr.cdr)?v.cdr.cdr:(v.cdr.cdr&&typeof v.cdr.cdr==="object"?Object.values(v.cdr.cdr):[]);
       h+='<p '+M13+'">'+rows.length+' appels retournés.</p>'
@@ -752,13 +752,13 @@ function voipmsSection(){
     +dids.map(x=>'<option value="'+esc(x.did||"")+'">'+esc(maskNum(x.did||""))+'</option>').join("")+'</select>'
     +''+LF+'voipms-sms-dst">À (10 chiffres)</label><input '+FD+'voipms-sms-dst" inputmode="tel" autocomplete="off" placeholder="5145551234">'
     +''+LF+'voipms-sms-msg">Message (320 max)</label><textarea '+FD+'voipms-sms-msg" maxlength="320" rows="3"></textarea>'
-    +''+BB+'voipms-send"'+BD(v)+'>Envoyer le SMS</button>';
+    +VB("send",v)+'Envoyer le SMS</button>';
     h+=''+ES+''+SEC+'Historique SMS</h2>'
     +''+LF+'voipms-sms-hist-did">Numéro</label><select '+FD+'voipms-sms-hist-did"><option value=""'+(smsF.did?"":" selected")+'>Tous les numéros</option>'
     +dids.map(x=>'<option value="'+esc(x.did||"")+'"'+(smsF.did===String(x.did||"")?" selected":"")+'>'+esc(maskNum(x.did||""))+'</option>').join("")+'</select>'
     +''+LF+'voipms-sms-q">Recherche</label><input '+FD+'voipms-sms-q" type="search" placeholder="Recherche" value="'+esc(smsF.q)+'">'
     +''+LF+'voipms-sms-days">Période</label><select '+FD+'voipms-sms-days">'+[[90,"90 jours"],[30,"30 jours"],[7,"7 jours"]].map(([n,l])=>'<option value="'+n+'"'+(smsF.days===n?" selected":"")+'>'+l+"</option>").join("")+'</select>'
-    +''+BB+'voipms-sms-history"'+BD(v)+'>Charger et filtrer les SMS</button>';
+    +VB("sms-history",v)+'Charger et filtrer les SMS</button>';
     if(v.smsHist){
       const srows=Array.isArray(v.smsHist.sms)?v.smsHist.sms:[];
       const tot=v.smsHist.total!=null?v.smsHist.total:srows.length;
@@ -768,7 +768,7 @@ function voipmsSection(){
       if(v.smsHist.pages>1)h+=''+FR+''+BB2+'voipms-sms-page" data-delta="-1"'+(smsF.page<=1||v.busy?" disabled":"")+'>Précédent</button>'+BB2+'voipms-sms-page" data-delta="1"'+(smsF.page>=v.smsHist.pages||v.busy?" disabled":"")+'>Suivant</button></div>';
     }
     h+=''+ES+''+SEC+'Messagerie vocale</h2>'
-    +''+BB+'voipms-voicemails"'+BD(v)+'>Charger les boîtes vocales</button>';
+    +VB("voicemails",v)+'Charger les boîtes vocales</button>';
     if(v.voicemails){
       const boxes=Array.isArray(v.voicemails.voicemails)?v.voicemails.voicemails:[];
       if(!boxes.length)h+='<p '+M13+'">Aucune boîte vocale.</p>';
@@ -787,14 +787,14 @@ function voipmsSection(){
         return '<div class="call">'+AO+''+icon("phone")+'</span><span>'+NM+''+esc(maskNum(m.callerid||""))+'</span>'+MT+''+esc(m.date||"")+' · '+esc(m.duration||"")+' · '+(listened?"écouté":"nouveau")+'</span></span><span class="right">'+BBS+' style="width:auto;margin:0;padding:.4rem .7rem" data-admin="voipms-vm-mark" data-mailbox="'+esc(v.vmMessages.mailbox||"")+'" data-folder="'+esc(m.folder||v.vmMessages.folder||"INBOX")+'" data-num="'+esc(m.message_num||"")+'" data-listened="'+(listened?"0":"1")+'">'+(listened?"Marquer non écouté":"Marquer écouté")+'</button></span></div>'}).join(""):'<p '+M13+'">Aucun message dans cette boîte.</p>');
     }
     h+=''+ES+''+SEC+'Enregistrements d\'appels (30 jours)</h2>'
-    +''+BB+'voipms-recordings"'+BD(v)+'>Charger les enregistrements</button>';
+    +VB("recordings",v)+'Charger les enregistrements</button>';
     if(v.recordings){
       const rrows=Array.isArray(v.recordings.recordings)?v.recordings.recordings:[];
       h+='<p '+M13+'">'+rrows.length+' enregistrements ('+esc(v.recordings.from||"")+' → '+esc(v.recordings.to||"")+').</p>'
       +rrows.slice(0,30).map(r=>'<div class="kv"><span class="k">'+esc(r.date||r.datetime||"")+'</span><span class="v">'+esc(maskNum(r.callerid||r.source||""))+' → '+esc(maskNum(r.destination||""))+' · '+esc(r.duration||"")+'</span></div>').join("");
     }
     h+=''+ES+''+SEC+'Transactions (90 jours)</h2>'
-    +''+BB+'voipms-transactions"'+BD(v)+'>Charger les transactions</button>';
+    +VB("transactions",v)+'Charger les transactions</button>';
     if(v.transactions){
       const trows=Array.isArray(v.transactions.transactions)?v.transactions.transactions:[];
       h+='<p '+M13+'">'+trows.length+' transactions.</p>'
@@ -802,7 +802,7 @@ function voipmsSection(){
     }
     h+=''+ES+''+SEC+'Configuration (lecture seule)</h2>'
     +'<p '+M13+';line-height:1.5;margin:0 0 .6rem">Répertoire, IVR, groupes d\'appel, files d\'attente et conditions de temps, tels que configurés chez VoIP.ms.</p>'
-    +''+BB+'voipms-directory"'+BD(v)+'>Charger la configuration</button>';
+    +VB("directory",v)+'Charger la configuration</button>';
     if(v.directory){
       const labels={phonebook:"Répertoire",ivrs:"IVR",ring_groups:"Groupes d'appel",queues:"Files d'attente",time_conditions:"Conditions de temps"};
       h+=Object.keys(labels).map(k=>{const p=v.directory[k]||{};const rows=Array.isArray(p.rows)?p.rows:[];
