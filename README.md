@@ -280,3 +280,8 @@ Historique et statuts 2FA connus sont conservés côté navigateur depuis
 la photo précédente. Vérification :
 `curl https://<ton-projet>.vercel.app/api/admin?action=snapshot`
 → `status:"ok"` et `measuredAt` frais.
+
+## Licence — GPL-3.0, monde libre
+
+Good won est un logiciel libre, publié sous la **GNU General Public License v3.0** (voir le fichier `LICENSE`).
+Libre de l'utiliser, de le copier, de le modifier et de le redistribuer — les versions modifiées redistribuées restent libres sous la même licence.
