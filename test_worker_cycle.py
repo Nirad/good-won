@@ -55,6 +55,10 @@ RAW = {
              "sms_enabled": 0, "next_billing": "2027-01-10", "pop": "5"},
         ],
     },
+    "getIP": {
+        "status": "success",
+        "ip": "203.0.113.7",
+    },
     "getCDR": {
         "status": "success",
         "cdr": [
@@ -143,7 +147,11 @@ class TestWorkerCycle(WorkerCycleTestCase):
         self.assertEqual(result["balanceCad"], 9.16)
         self.assertEqual(result["cdrCallsToday"], 3)
         self.assertTrue(result["registered"])
+        self.assertEqual(result["egressIp"], "203.0.113.7")
         data = self.stored_payload()
+        # Parité importsnapshot : l'IP de sortie ne doit JAMAIS
+        # entrer dans le payload stocké.
+        self.assertNotIn("egressIp", data)
         self.assertEqual(data["tenantId"], "jean-martin")
         self.assertEqual(data["account"], "100000_test")
         self.assertTrue(data["registered"])
@@ -169,7 +177,7 @@ class TestWorkerCycle(WorkerCycleTestCase):
         self.assertEqual(data["dids"][1]["twofaStatus"], "unknown")
         self.assertEqual(
             sorted(self.api.calls),
-            ["getBalance", "getCDR", "getDIDsInfo",
+            ["getBalance", "getCDR", "getDIDsInfo", "getIP",
              "getRegistrationStatus"])
 
     def test_wrong_key_401_no_api_call(self):
@@ -203,16 +211,29 @@ class TestWorkerCycle(WorkerCycleTestCase):
         base = len(self.api.calls)
         code, _ = self.post()
         self.assertEqual(code, 200)
-        self.assertEqual(len(self.api.calls), base + 4)
+        self.assertEqual(len(self.api.calls), base + 5)
         code, payload = self.post()
         self.assertEqual(code, 200)
         self.assertFalse(payload["result"]["stored"])
         self.assertEqual(payload["result"]["skipped"], "too_fresh")
-        self.assertEqual(len(self.api.calls), base + 4)  # aucun nouvel appel
+        self.assertIsNone(payload["result"]["egressIp"])
+        self.assertEqual(len(self.api.calls), base + 5)  # aucun nouvel appel
         code, payload = self.post(params={"force": True})
         self.assertEqual(code, 200)
         self.assertTrue(payload["result"]["stored"])
-        self.assertEqual(len(self.api.calls), base + 8)
+        self.assertEqual(len(self.api.calls), base + 10)
+
+    def test_getip_failure_is_tolerated(self):
+        # getIP est tolérant : son échec ne fait pas échouer le
+        # cycle, egressIp tombe simplement à None.
+        self.api = make_api_call(
+            failures={"getIP": admin.VoipmsError("ip_not_enabled")})
+        with mock.patch.object(admin, "api_call", self.api):
+            code, payload = self.post()
+        self.assertEqual(code, 200)
+        self.assertTrue(payload["result"]["stored"])
+        self.assertIsNone(payload["result"]["egressIp"])
+        time.sleep(0.3)  # drainer les fils, comme le test d'erreur
 
     def test_section_error_fails_cycle_nothing_stored(self):
         self.api = make_api_call(

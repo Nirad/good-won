@@ -3439,20 +3439,23 @@ def _worker_build_payload(raw):
 
 
 def _worker_fetch_raw():
-    """Les 4 lectures du cycle, en parallèle comme build_snapshot.
+    """Les 5 lectures du cycle, en parallèle comme build_snapshot.
 
     api_call lève VoipmsError sur tout statut non-success : une
     section en erreur fait échouer le cycle (contrat du worker).
     call_cdr normalise seulement « no_cdr » (jour sans appel = cycle
     valide à zéro appel). getDIDsInfo est lu frais à chaque cycle,
     comme le worker — pas le cache 600 s du snapshot tableau.
+    getIP passe par call_tolerant : il contourne la liste blanche et
+    rapporte l'IP de sortie du cycle, sans jamais pouvoir le faire
+    échouer; l'IP reste dans raw (jamais dans le payload stocké).
     """
     now = toronto_now()
     today = now.strftime("%Y-%m-%d")
     offset = int(now.utcoffset().total_seconds() // 3600) \
         if now.utcoffset() else -5
     sip = env("VOIPMS_SIP_ACCOUNT")
-    pool = ThreadPoolExecutor(max_workers=4)
+    pool = ThreadPoolExecutor(max_workers=5)
     try:
         f_reg = pool.submit(
             lambda: api_call("getRegistrationStatus", account=sip)
@@ -3460,6 +3463,7 @@ def _worker_fetch_raw():
         f_balance = pool.submit(api_call, "getBalance")
         f_dids = pool.submit(api_call, "getDIDsInfo")
         f_cdr = pool.submit(call_cdr, today, today, offset)
+        f_ip = pool.submit(call_tolerant, "getIP")
         raw = {"account": sip}
         reg = f_reg.result()
         if reg is not None:
@@ -3467,6 +3471,9 @@ def _worker_fetch_raw():
         raw["balance"] = f_balance.result()
         raw["dids"] = f_dids.result()
         raw["cdr"] = f_cdr.result()
+        ip_part = f_ip.result()
+        if ip_part.get("ok"):
+            raw["egressIp"] = (ip_part.get("result") or {}).get("ip")
     finally:
         pool.shutdown(wait=False)
     return raw
@@ -3486,8 +3493,10 @@ def do_worker_cycle(params):
                 "skipped": "too_fresh",
                 "ageSeconds": round(age, 1),
                 "measuredAt": data.get("measuredAt"),
+                "egressIp": None,
             }
-    payload = _worker_build_payload(_worker_fetch_raw())
+    raw = _worker_fetch_raw()
+    payload = _worker_build_payload(raw)
     envelope_out = json.dumps(
         {"at": time.time(), "data": payload}, ensure_ascii=False)
     stored = _kv_command(
@@ -3500,6 +3509,7 @@ def do_worker_cycle(params):
         "registered": payload["registered"],
         "balanceCad": payload["balanceCad"],
         "cdrCallsToday": payload["cdrCallsToday"],
+        "egressIp": raw.get("egressIp"),
     }
 
 
