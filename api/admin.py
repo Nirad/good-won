@@ -401,6 +401,114 @@ def _kv_calls_key(key):
     return "gw:calls:" + hashlib.sha256(key.encode()).hexdigest()
 
 
+# --- Admin du cache serveur (Admin → Compte VoIP.ms) ----------------
+# Taille et purge des caches L2 (Redis), derrière le mot de passe
+# admin. Groupes = les préfixes « gw: » des données du tableau; la
+# protection anti-force-brute (gw:adminfail:*) n'en fait PAS partie :
+# la purger affaiblirait la sécurité, elle n'est ni listée ni purgée.
+CACHE_GROUPS = (
+    ("snapshot", "gw:snapshot", "Photo du tableau"),
+    ("dids", "gw:dids", "Numéros (DID)"),
+    ("calls", "gw:calls:*", "Réponses appels (filtres et pages)"),
+    ("cdrrange", "gw:cdrrange:*", "Plages CDR préchargées (30 j)"),
+)
+CACHE_SCAN_CAP = 300
+
+
+def _kv_scan_keys(pattern):
+    """Clés Redis d'un motif via SCAN; None si le L2 ne répond pas."""
+    keys = []
+    cursor = "0"
+    for _ in range(60):
+        res = _kv_command(["SCAN", cursor, "MATCH", pattern,
+                           "COUNT", "100"])
+        if not isinstance(res, list) or len(res) != 2:
+            return None
+        cursor = str(res[0])
+        batch = res[1] if isinstance(res[1], list) else []
+        keys.extend(str(k) for k in batch)
+        if cursor == "0" or len(keys) >= CACHE_SCAN_CAP:
+            break
+    return keys[:CACHE_SCAN_CAP]
+
+
+def _fmt_bytes(n):
+    if n < 1024:
+        return str(n) + " o"
+    if n < 1024 * 1024:
+        return ("%.1f" % (n / 1024.0)).replace(".", ",") + " Ko"
+    return ("%.2f" % (n / 1048576.0)).replace(".", ",") + " Mo"
+
+
+def do_cache_info(params):
+    groups = []
+    total_keys = 0
+    total_bytes = 0
+    for gid, pattern, label in CACHE_GROUPS:
+        keys = _kv_scan_keys(pattern)
+        if keys is None:
+            return {"available": False,
+                    "message": "Cache Redis injoignable ou non configuré."}
+        size = 0
+        for key in keys:
+            n = _kv_command(["STRLEN", key])
+            if isinstance(n, int):
+                size += n
+        group = {"id": gid, "label": label, "keys": len(keys),
+                 "bytes": size, "sizeLabel": _fmt_bytes(size)}
+        if gid == "cdrrange":
+            ranges = []
+            for key in keys:
+                ttl = _kv_command(["TTL", key])
+                ranges.append({
+                    "range": key[len("gw:cdrrange:"):],
+                    "ttlDays": (round(ttl / 86400.0, 1)
+                                if isinstance(ttl, int) and ttl >= 0
+                                else None),
+                })
+            group["ranges"] = sorted(ranges, key=lambda r: r["range"])
+        groups.append(group)
+        total_keys += len(keys)
+        total_bytes += size
+    return {"available": True, "groups": groups, "totalKeys": total_keys,
+            "totalBytes": total_bytes,
+            "totalSizeLabel": _fmt_bytes(total_bytes),
+            "l1": {"calls": len(_CALLS_CACHE),
+                   "cdrrange": len(_CDRRANGE_CACHE)}}
+
+
+def do_cache_purge(params):
+    scope = str(params.get("scope", "all") or "all").strip().lower()
+    valid = {g[0] for g in CACHE_GROUPS} | {"all"}
+    if scope not in valid:
+        raise BadParams("scope doit valoir all, snapshot, dids, "
+                        "calls ou cdrrange")
+    selected = [g for g in CACHE_GROUPS if scope == "all" or g[0] == scope]
+    deleted = 0
+    kv_ok = True
+    for gid, pattern, _label in selected:
+        keys = _kv_scan_keys(pattern)
+        if keys is None:
+            kv_ok = False
+            continue
+        for i in range(0, len(keys), 50):
+            n = _kv_command(["DEL"] + keys[i:i + 50])
+            if isinstance(n, int):
+                deleted += n
+            else:
+                kv_ok = False
+    # L1 de cette instance : vidé aux mêmes scopes, toujours.
+    if scope in ("all", "calls"):
+        _CALLS_CACHE.clear()
+    if scope in ("all", "cdrrange"):
+        _CDRRANGE_CACHE.clear()
+    if scope in ("all", "snapshot"):
+        _SNAP_CACHE.update(at=0.0, payload=None)
+    if scope in ("all", "dids"):
+        _DID_CACHE.update(at=0.0, payload=None)
+    return {"available": kv_ok, "scope": scope, "deleted": deleted}
+
+
 # --- Backoff anti-force-brute du mot de passe admin (D3, Phase 5) --
 # La voie POST authentifiée n'avait AUCUNE limite de tentatives : un
 # seul mot de passe gardait lectures complètes et écritures du
@@ -2353,6 +2461,8 @@ ACTIONS = {
     "status": do_status,
     "cdr": do_cdr,
     "calls": do_calls,
+    "cache_info": do_cache_info,
+    "cache_purge": do_cache_purge,
     "set_sms": do_set_sms,
     "set_routing": do_set_routing,
     "set_pop": do_set_pop,

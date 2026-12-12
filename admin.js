@@ -114,6 +114,31 @@ function awsBlock(){
   +(awsErr?'<p '+M13+';line-height:1.55;margin:.5rem 0 0">'+esc(awsErr)+' Source officielle : <a href="https://ip-ranges.amazonaws.com/ip-ranges.json" target="_blank" rel="noopener">ip-ranges.json (AWS)</a>.</p>':"");
 }
 
+/* Cache serveur (Redis) : taille et purge, chargés à la demande via
+   cache_info / cache_purge (mot de passe admin). La purge ne touche
+   jamais le compte VoIP.ms : le cache se remplit tout seul. */
+let cacheInfo=null,cacheBusy=false,cacheMsg="";
+function cacheBlock(){
+  let h=''+SEC+'Cache serveur (Redis)</h2>'
+  +'<p '+M13+';line-height:1.55;margin:.4rem 0 0">Copies rapides gardées côté serveur : photo du tableau, réponses d\'appels et plages CDR préchargées. Les originaux restent chez VoIP.ms; purger ne supprime rien du compte, le cache se remplit tout seul au besoin.</p>';
+  if(!cacheInfo){
+    h+=''+BB2+'voipms-cache-load"'+(cacheBusy?" disabled":"")+'>'+(cacheBusy?"Chargement…":"Voir la taille du cache")+'</button>';
+  }else if(cacheInfo.available===false){
+    h+='<p '+M13+';line-height:1.55;margin:.6rem 0 0">Cache Redis injoignable ou non configuré.</p>'
+    +''+BB2+'voipms-cache-load">Réessayer</button>';
+  }else{
+    h+='<div style="margin-top:.6rem">'+cacheInfo.groups.map(g=>kv(esc(g.label),g.keys+" clé"+(g.keys>1?"s":"")+" · "+esc(g.sizeLabel))).join("")+kv("Total",cacheInfo.totalKeys+" clés · "+esc(cacheInfo.totalSizeLabel))+'</div>';
+    const cg=cacheInfo.groups.find(g=>g.id==="cdrrange");
+    const rg=cg&&Array.isArray(cg.ranges)?cg.ranges:[];
+    if(rg.length)h+='<p '+M12+';line-height:1.6;margin:.5rem 0 0">Plages en cache : '+rg.map(r=>esc(r.range)+(r.ttlDays!=null?" ("+String(r.ttlDays).replace(".",",")+" j restants)":"")).join(" · ")+'</p>';
+    h+=''+BB2+'voipms-cache-purge-cdr">Purger les plages CDR</button>'
+    +''+BB2+'voipms-cache-purge-all">Tout purger</button>'
+    +''+BB2+'voipms-cache-load">Actualiser</button>';
+  }
+  if(cacheMsg)h+='<p '+M13+';line-height:1.55;margin:.5rem 0 0">'+esc(cacheMsg)+'</p>';
+  return h;
+}
+
 /* 7c. Admin « Tableau » : persistance se */
 let tableauTimer=null,tableauPulled=false,tableauApplying=false;
 function scheduleTableauPush(){
@@ -286,6 +311,7 @@ function voipmsSection(){
         return '<div class="kv"><span class="k">'+labels[k]+'</span><span class="v">'+(p.ok?(rows.length?rows.map(r=>esc(r.name||r.description||r.id||"—")).join(", "):"aucun"):"erreur : "+esc(p.error||""))+'</span></div>'}).join("");
     }
   }
+  h+=cacheBlock();
   return h+"</section>";
 }
 /* --- Phase 3 (C + S2) : alertes locales généralisées, en langage clair.
@@ -582,6 +608,8 @@ else if(act==="voipms-transactions"){vLoad("transactions",{},"transactions","Tra
 else if(act==="voipms-directory"){vLoad("directory",{},"directory","Configuration chargée.")}
 else if(act==="voipms-ip-status"){voipmsCall("ip_status",{}).then(r=>{if(r){state.voipms.ipStatus=r;state.voipms.ipCheckedAt=Date.now();state.voipms.msg="État de la liste blanche vérifié."}render()})}
 else if(act==="voipms-aws"){awsBusy=true;render();voipmsCall("ip_status",{ranges:1}).then(r=>{awsBusy=false;if(r&&Array.isArray(r.awsRanges)&&r.awsRanges.length){awsRanges=r.awsRanges;awsSource=String(r.awsSource||"");awsErr=""}else awsErr="Le serveur ne renvoie pas encore la liste des plages.";render()})}
+else if(act==="voipms-cache-load"){cacheBusy=true;render();voipmsCall("cache_info",{}).then(r=>{cacheBusy=false;if(r){cacheInfo=r;cacheMsg=""}else cacheMsg="Échec de la lecture du cache.";render()})}
+else if(act==="voipms-cache-purge-cdr"||act==="voipms-cache-purge-all"){const scope=act==="voipms-cache-purge-all"?"all":"cdrrange";if(typeof confirm!=="undefined"&&!confirm(scope==="all"?"Purger TOUT le cache serveur ? Il se remplira tout seul au besoin.":"Purger les plages CDR préchargées ? Elles se rechargeront à la prochaine demande."))return;voipmsCall("cache_purge",{scope:scope}).then(r=>{if(r){cacheMsg="Purge : "+r.deleted+" clé(s) supprimée(s).";cacheInfo=null;voipmsCall("cache_info",{}).then(i=>{if(i)cacheInfo=i;render()})}else cacheMsg="Échec de la purge.";render()})}
 else if(act==="ip-copy"){const ip=adm.dataset.ip||"";const copied=()=>{state.voipms.msg="IP copiée : "+ip;render()};const failed=()=>{state.voipms.msg="Copie impossible ici — copie l'IP à la main.";render()};if(typeof navigator!=="undefined"&&navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(ip).then(copied).catch(failed);else failed()}
 else if(act.startsWith("pin-"))handlePin(act);
 else if(act==="reset"){clearAdminSettings();state.adminMsg="Réglages réinitialisés.";audit("Réinitialisation des réglages","");render()}

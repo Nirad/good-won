@@ -146,6 +146,33 @@ class KVTestCase(unittest.TestCase):
                 ttl = int(command[4])
             self.kv_store[command[1]] = (command[2], time.time() + ttl)
             return FakeResponse({"result": "OK"})
+        if op == "SCAN":
+            import fnmatch
+            cursor = str(command[1])
+            pattern = str(command[3]) if len(command) > 3 else "*"
+            if cursor != "0":
+                return FakeResponse({"result": ["0", []]})
+            keys = [k for k, (_v, exp) in self.kv_store.items()
+                    if exp >= time.time() and fnmatch.fnmatch(k, pattern)]
+            return FakeResponse({"result": ["0", sorted(keys)]})
+        if op == "STRLEN":
+            item = self.kv_store.get(command[1])
+            if item is None or item[1] < time.time():
+                return FakeResponse({"result": 0})
+            return FakeResponse(
+                {"result": len(str(item[0]).encode("utf-8"))})
+        if op == "TTL":
+            item = self.kv_store.get(command[1])
+            if item is None:
+                return FakeResponse({"result": -2})
+            return FakeResponse(
+                {"result": max(0, int(item[1] - time.time()))})
+        if op == "DEL":
+            n = 0
+            for key in command[1:]:
+                if self.kv_store.pop(key, None) is not None:
+                    n += 1
+            return FakeResponse({"result": n})
         raise AssertionError("commande Redis inattendue : " + op)
 
     # --- utilitaires --------------------------------------------------
@@ -302,3 +329,70 @@ class TestKvStale(KVTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCacheAdmin(KVTestCase):
+    """Admin du cache : taille par groupe et purge scopée."""
+
+    def post(self, action, params=None):
+        body = json.dumps(
+            {"action": action, "params": params or {}}).encode()
+        return admin.handle_request(
+            "POST", {"X-Admin-Password": ENV["ADMIN_PASSWORD"]}, body)
+
+    def seed_all(self):
+        self.seed_kv("gw:snapshot", {"status": "ok"})
+        self.seed_kv("gw:dids", {"dids": []})
+        self.seed_kv("gw:calls:" + "a" * 64, {"total": 3})
+        self.seed_kv("gw:cdrrange:2026-12-06:2026-12-11",
+                     [{"date": "2026-12-10 11:42:26"}])
+        # Protection anti-force-brute : jamais listée ni purgée.
+        self.kv_store["gw:adminfail:count"] = ("2", time.time() + 900)
+
+    def test_info_groups_and_excludes_adminfail(self):
+        self.seed_all()
+        code, payload = self.post("cache_info")
+        self.assertEqual(code, 200, payload)
+        result = payload["result"]
+        self.assertTrue(result["available"])
+        self.assertEqual(result["totalKeys"], 4)
+        groups = {g["id"]: g for g in result["groups"]}
+        self.assertEqual(groups["snapshot"]["keys"], 1)
+        self.assertEqual(groups["cdrrange"]["keys"], 1)
+        self.assertEqual(groups["cdrrange"]["ranges"][0]["range"],
+                         "2026-12-06:2026-12-11")
+        self.assertIsNotNone(
+            groups["cdrrange"]["ranges"][0]["ttlDays"])
+
+    def test_purge_cdrrange_only(self):
+        # Appel direct de l'action (hors handle_request) : la couche
+        # auth réinitialise le compteur anti-force-brute à chaque
+        # succès, ce qui masquerait ce que la purge elle-même touche.
+        self.seed_all()
+        result = admin.do_cache_purge({"scope": "cdrrange"})
+        self.assertEqual(result["deleted"], 1)
+        self.assertNotIn("gw:cdrrange:2026-12-06:2026-12-11",
+                         self.kv_store)
+        self.assertIn("gw:snapshot", self.kv_store)
+        self.assertIn("gw:adminfail:count", self.kv_store)
+
+    def test_purge_all_keeps_adminfail(self):
+        self.seed_all()
+        result = admin.do_cache_purge({"scope": "all"})
+        self.assertEqual(result["deleted"], 4)
+        self.assertEqual(list(self.kv_store), ["gw:adminfail:count"])
+        # Aucune commande de la purge ne vise le préfixe adminfail.
+        for command in self.kv_requests:
+            for part in command[1:]:
+                self.assertFalse(
+                    str(part).startswith("gw:adminfail"), command)
+
+    def test_kv_down_is_honest_not_fatal(self):
+        self.seed_all()
+        self.kv_down = True
+        code, payload = self.post("cache_info")
+        self.assertEqual(code, 200, payload)
+        self.assertFalse(payload["result"]["available"])
+        code, payload = self.post("cache_purge", {"scope": "all"})
+        self.assertEqual(code, 200, payload)
+        self.assertFalse(payload["result"]["available"])
