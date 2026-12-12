@@ -2277,14 +2277,18 @@ def do_public_sms_meta(params):
 # date) dès la lecture, comme public_sms_meta. Chaque événement porte
 # un statut en langage clair et, pour les échecs d'appel, une cause
 # lisible déduite de la disposition (jamais le code brut seul).
-# Plafond 500 événements, signalé (truncated). Cache en processus
-# 60 s; repli honnête identique à public_sms_meta : en cas d'erreur
-# VoIP.ms, la dernière réponse connue de moins d'une heure est servie
-# avec stale=true et son âge, sinon l'erreur d'origine remonte (502).
+# Plafond 500 événements, signalé (truncated). Cache L1 en processus
+# 60 s + L2 Redis partagé (patron public_calls, clé « gw:activity ») :
+# une instance froide sert la copie fraîche écrite par une autre
+# instance au lieu de payer le calcul complet. Repli honnête
+# identique à public_sms_meta : en cas d'erreur VoIP.ms, la dernière
+# réponse connue de moins d'une heure (L1 d'abord, puis L2) est
+# servie avec stale=true et son âge, sinon l'erreur remonte (502).
 ACTIVITY_DAYS = 7
 ACTIVITY_MAX_EVENTS = 500
 ACTIVITY_TTL = 60.0
 ACTIVITY_FALLBACK_MAX_AGE = 3600.0
+ACTIVITY_KV_KEY = "gw:activity"
 _ACTIVITY_CACHE = {"at": 0.0, "payload": None}
 
 # Disposition CDR brute -> (statut en langage clair, cause lisible).
@@ -2307,47 +2311,69 @@ def _activity_window():
 
 def _activity_compute():
     date_from, date_to = _activity_window()
-    events = []
-    # Appels : _filtered_calls applique EXACTEMENT la classification
-    # (direction) et le niveau de détail de public_calls.
-    filtered = _filtered_calls({"from": date_from, "to": date_to})
-    for item, is_inbound in zip(filtered["items"], filtered["inbound"]):
-        status, cause = CALL_EVENT_STATUS.get(
-            item["disposition"], ("failed", "Échec de l'appel"))
-        events.append({
-            "kind": "call",
-            "date": item["date"],
-            "direction": "inbound" if is_inbound else "outbound",
-            "status": status,
-            "cause": cause,
-            "callerid": item["callerid"],
-            "destination": item["destination"],
-            "description": item["description"],
-            "durationSeconds": item["durationSeconds"],
-            "total": item["total"],
-        })
-    # SMS : métadonnées seulement (voir l'en-tête de section) — seuls
-    # le DID, le sens (champ « type » de getSMS, même convention que
-    # public_sms_meta) et la date sont copiés dans l'événement.
-    info = get_dids_info()
-    dids = [
-        str(r.get("did", ""))
-        for r in _rows(info.get("dids", []) if isinstance(info, dict) else [])
-        if DID_RE.match(str(r.get("did", "")))
-    ][:10]
-    for one in dids:
-        resp = call_list("getSMS", "sms", ("no_sms",), did=one,
-                         **{"from": date_from, "to": date_to})
-        for row in _rows(resp.get("sms", [])):
-            outbound = str(row.get("type", "")) == "1"
+    # Lectures indépendantes en parallèle (patron _worker_fetch_raw) :
+    # en séquence, le CDR des 7 jours, la liste des DID puis un
+    # getSMS par DID s'additionnaient (~40 s mesurés à froid le
+    # 2026-12-12); en parallèle, le calcul coûte le plus lent des
+    # appels, pas leur somme. Mêmes données, même fenêtre, mêmes
+    # champs — seul l'ordre d'attente change, et le tri final rend
+    # la sortie identique. Une erreur d'une lecture fait échouer le
+    # calcul entier, comme avant (repli stale de l'appelant).
+    pool = ThreadPoolExecutor(max_workers=8)
+    try:
+        f_filtered = pool.submit(
+            _filtered_calls, {"from": date_from, "to": date_to})
+        f_info = pool.submit(get_dids_info)
+        filtered = f_filtered.result()
+        info = f_info.result()
+        dids = [
+            str(r.get("did", ""))
+            for r in _rows(
+                info.get("dids", []) if isinstance(info, dict) else [])
+            if DID_RE.match(str(r.get("did", "")))
+        ][:10]
+        f_sms = [
+            pool.submit(call_list, "getSMS", "sms", ("no_sms",), did=one,
+                        **{"from": date_from, "to": date_to})
+            for one in dids
+        ]
+        events = []
+        # Appels : _filtered_calls applique EXACTEMENT la classification
+        # (direction) et le niveau de détail de public_calls.
+        for item, is_inbound in zip(filtered["items"],
+                                    filtered["inbound"]):
+            status, cause = CALL_EVENT_STATUS.get(
+                item["disposition"], ("failed", "Échec de l'appel"))
             events.append({
-                "kind": "sms",
-                "date": str(row.get("date", "")),
-                "direction": "outbound" if outbound else "inbound",
-                "status": "sent" if outbound else "received",
-                "cause": None,
-                "did": one,
+                "kind": "call",
+                "date": item["date"],
+                "direction": "inbound" if is_inbound else "outbound",
+                "status": status,
+                "cause": cause,
+                "callerid": item["callerid"],
+                "destination": item["destination"],
+                "description": item["description"],
+                "durationSeconds": item["durationSeconds"],
+                "total": item["total"],
             })
+        # SMS : métadonnées seulement (voir l'en-tête de section) —
+        # seuls le DID, le sens (champ « type » de getSMS, même
+        # convention que public_sms_meta) et la date sont copiés
+        # dans l'événement.
+        for one, fut in zip(dids, f_sms):
+            resp = fut.result()
+            for row in _rows(resp.get("sms", [])):
+                outbound = str(row.get("type", "")) == "1"
+                events.append({
+                    "kind": "sms",
+                    "date": str(row.get("date", "")),
+                    "direction": "outbound" if outbound else "inbound",
+                    "status": "sent" if outbound else "received",
+                    "cause": None,
+                    "did": one,
+                })
+    finally:
+        pool.shutdown(wait=False)
     events.sort(key=lambda e: e["date"], reverse=True)
     total = len(events)
     return {
@@ -2368,10 +2394,24 @@ def do_public_activity(params):
         result = dict(payload)
         result["cacheAgeSeconds"] = round(now - _ACTIVITY_CACHE["at"], 1)
         return result
+    # L1 non frais : le L2 a peut-être la réponse fraîche, écrite par
+    # une autre instance (même fraîcheur exigée, même âge signalé, et
+    # la copie remonte en L1). Sans L2, enveloppe None et rien ne
+    # change — c'est ce qui rend le premier chargement indépendant
+    # de l'instance qui reçoit la demande.
+    envelope = _kv_get_envelope(ACTIVITY_KV_KEY)
+    if envelope is not None and now - envelope["at"] < ACTIVITY_TTL:
+        _ACTIVITY_CACHE.update(
+            at=envelope["at"], payload=envelope["data"])
+        result = dict(envelope["data"])
+        result["cacheAgeSeconds"] = round(now - envelope["at"], 1)
+        return result
     try:
         result = _activity_compute()
     except Exception as exc:
         # Même repli honnête que public_sms_meta (voir do_public_sms_meta).
+        # Le repli cherche en L1 d'abord (comportement historique),
+        # puis dans le L2, qui rend le repli indépendant de l'instance.
         if payload is not None and (
                 now - _ACTIVITY_CACHE["at"] < ACTIVITY_FALLBACK_MAX_AGE):
             stale = dict(payload)
@@ -2381,8 +2421,18 @@ def do_public_activity(params):
                 exc.code if isinstance(exc, VoipmsError)
                 else type(exc).__name__)
             return stale
+        if envelope is not None and (
+                now - envelope["at"] < ACTIVITY_FALLBACK_MAX_AGE):
+            stale = dict(envelope["data"])
+            stale["stale"] = True
+            stale["cacheAgeSeconds"] = round(now - envelope["at"], 1)
+            stale["staleReason"] = (
+                exc.code if isinstance(exc, VoipmsError)
+                else type(exc).__name__)
+            return stale
         raise
     _ACTIVITY_CACHE.update(at=now, payload=result)
+    _kv_set_envelope(ACTIVITY_KV_KEY, result, ACTIVITY_FALLBACK_MAX_AGE)
     return result
 
 

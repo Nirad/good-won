@@ -327,6 +327,79 @@ class TestKvStale(KVTestCase):
         self.assertEqual(result["total"], 3)
 
 
+class TestKvActivity(KVTestCase):
+    """public_activity : cache L2 partagé « gw:activity » (patron
+    public_calls) — une instance froide sert la copie fraîche écrite
+    par une autre instance au lieu de payer le calcul 7 jours; en
+    cas d'erreur VoIP.ms, la copie L2 de moins d'une heure est
+    servie stale, signalée. L2 en panne : calcul normal (fail-open)."""
+
+    ACTIVITY_SEED = {
+        "periodDays": 7, "from": "2026-12-05", "to": "2026-12-11",
+        "total": 2, "count": 2, "truncated": False,
+        "events": [
+            {"kind": "sms", "date": "2026-12-11 09:15:00",
+             "direction": "outbound", "status": "sent", "cause": None,
+             "did": DID},
+            {"kind": "call", "date": "2026-12-10 11:42:26",
+             "direction": "inbound", "status": "answered", "cause": None,
+             "callerid": "8195550100", "destination": DID,
+             "description": "Inbound DID", "durationSeconds": 60,
+             "total": 0.009},
+        ],
+    }
+
+    def set_responses(self):
+        self.responses.update({
+            "getDIDsInfo": {"status": "success", "dids": [{"did": DID}]},
+            "getCDR": {"status": "success", "cdr": [
+                {"date": "2026-12-10 11:42:26",
+                 "callerid": "8195550100", "destination": DID,
+                 "description": "Inbound DID", "disposition": "ANSWERED",
+                 "seconds": "60", "total": "0.009"}]},
+            "getSMS": {"status": "success", "sms": [
+                {"id": "1", "date": "2026-12-10 12:00:00", "type": "0",
+                 "did": DID, "contact": "8195559999",
+                 "message": "corps jamais copié"}]},
+        })
+
+    def test_activity_served_from_l2_without_voipms(self):
+        self.seed_kv(admin.ACTIVITY_KV_KEY, self.ACTIVITY_SEED, age=5)
+        result = admin.do_public_activity({})
+        self.assertEqual(result["total"], 2)
+        self.assertGreaterEqual(result["cacheAgeSeconds"], 4)
+        self.assertEqual(self.calls, [])
+
+    def test_activity_write_through_then_cold_instance(self):
+        self.set_responses()
+        result = admin.do_public_activity({})
+        self.assertEqual(result["total"], 2)
+        self.assertIn(admin.ACTIVITY_KV_KEY, self.kv_store)
+        # Nouvelle instance : L1 vidé, VoIP.ms ne doit plus être lu.
+        admin._reset_perf_caches()
+        self.calls.clear()
+        again = admin.do_public_activity({})
+        self.assertEqual(again["total"], 2)
+        self.assertEqual(self.calls, [])
+
+    def test_activity_stale_l2_on_voipms_error(self):
+        self.seed_kv(admin.ACTIVITY_KV_KEY, self.ACTIVITY_SEED, age=600)
+        self.set_responses()
+        self.responses["getCDR"] = {"status": "ip_not_enabled"}
+        result = admin.do_public_activity({})
+        self.assertTrue(result["stale"])
+        self.assertEqual(result["staleReason"], "ip_not_enabled")
+        self.assertEqual(result["total"], 2)
+        self.assertGreaterEqual(result["cacheAgeSeconds"], 599)
+
+    def test_activity_kv_down_still_computes(self):
+        self.kv_down = True
+        self.set_responses()
+        result = admin.do_public_activity({})
+        self.assertEqual(result["total"], 2)
+        self.assertNotIn("stale", result)
+
+
 if __name__ == "__main__":
     unittest.main()
 
