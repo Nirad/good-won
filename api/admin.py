@@ -550,7 +550,7 @@ def do_cache_purge(params):
 SETTINGS_KEY = "gw:settings"
 _SETTINGS_CACHE = {"at": 0.0, "data": None}
 SETTINGS_BOUNDS = {
-    "cdrrange_days": (1, 90),
+    "cdrrange_days": (1, 365),
     "calls_ttl_s": (60, 86400),
     "stale_ttl_s": (300, 86400),
 }
@@ -622,6 +622,55 @@ def do_cache_settings_set(params):
                            "enregistrés."}
     _SETTINGS_CACHE.update(at=time.time(), data=merged)
     return {"available": True, "settings": merged}
+
+
+def _archive_month_chunks(start, end):
+    """Découpe [start, end] (dates) en tranches de MOIS CALENDAIRES.
+
+    Jamais de tranche par jour : chaque tranche va d'un début (le 1er
+    du mois ou le début de la période) à une fin (la fin du mois ou la
+    fin de la période). Les bords de période peuvent donc être des
+    tranches partielles, y compris d'un seul jour.
+    """
+    chunks = []
+    cur = start
+    while cur <= end:
+        if cur.month == 12:
+            next_month = cur.replace(year=cur.year + 1, month=1, day=1)
+        else:
+            next_month = cur.replace(month=cur.month + 1, day=1)
+        chunk_end = min(next_month - timedelta(days=1), end)
+        chunks.append((cur, chunk_end))
+        cur = chunk_end + timedelta(days=1)
+    return chunks
+
+
+def do_archive_warm(params):
+    """Archive systématique des CDR fermés, par mois calendaires.
+
+    Période : d'aujourd'hui (Toronto) moins « cdrrange_days » jours,
+    jusqu'à hier — donc uniquement des plages fermées, immuables.
+    Chaque tranche passe par _cdr_rows : un seul appel VoIP.ms par
+    tranche non cachée, puis la copie vit dans Redis avec le TTL des
+    réglages (périssable, purgeable via cache_purge). Lectures
+    seulement chez VoIP.ms; aucune écriture au compte.
+    """
+    days = _cache_settings()["cdrrange_days"]
+    today_str = toronto_today()
+    today = datetime.strptime(today_str, "%Y-%m-%d").date()
+    end = today - timedelta(days=1)
+    start = today - timedelta(days=days)
+    chunks = _archive_month_chunks(start, end)[-13:]
+    out = []
+    total = 0
+    for chunk_from, chunk_to in chunks:
+        rows = _cdr_rows(chunk_from.strftime("%Y-%m-%d"),
+                         chunk_to.strftime("%Y-%m-%d"), today_str)
+        out.append({"from": chunk_from.strftime("%Y-%m-%d"),
+                    "to": chunk_to.strftime("%Y-%m-%d"),
+                    "rows": len(rows)})
+        total += len(rows)
+    return {"chunks": out, "totalRows": total, "days": days}
 
 
 # --- Backoff anti-force-brute du mot de passe admin (D3, Phase 5) --
@@ -2579,6 +2628,7 @@ ACTIONS = {
     "cache_info": do_cache_info,
     "cache_purge": do_cache_purge,
     "cache_settings_set": do_cache_settings_set,
+    "archive_warm": do_archive_warm,
     "set_sms": do_set_sms,
     "set_routing": do_set_routing,
     "set_pop": do_set_pop,

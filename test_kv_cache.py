@@ -440,3 +440,71 @@ class TestCacheAdmin(KVTestCase):
             admin.do_cache_settings_set({"calls_ttl_s": "abc"})
         with self.assertRaises(admin.BadParams):
             admin.do_cache_settings_set({"stale_ttl_s": 10})
+
+    def test_settings_cdrrange_bound_365(self):
+        # Nouvelle borne haute : 365 accepté, 366 refusé.
+        result = admin.do_cache_settings_set({"cdrrange_days": 365})
+        self.assertTrue(result["available"])
+        self.assertEqual(result["settings"]["cdrrange_days"], 365)
+        with self.assertRaises(admin.BadParams):
+            admin.do_cache_settings_set({"cdrrange_days": 366})
+
+    # --- archive_warm : tranches mensuelles, jamais par jour --------
+    def _fake_cdr_by_range(self, query):
+        # Deux lignes par appel, datées aux bords de la plage demandée.
+        def row(day, seconds):
+            return {"date": day + " 09:00:00", "callerid": "8195550100",
+                    "destination": DID, "description": "Inbound DID",
+                    "disposition": "ANSWERED", "seconds": str(seconds),
+                    "total": "0.005"}
+        return {"status": "success", "cdr": [
+            row(query["date_from"], 30), row(query["date_to"], 45)]}
+
+    def test_archive_warm_monthly_chunks_default_30d(self):
+        self.responses["getCDR"] = self._fake_cdr_by_range
+        with mock.patch.object(admin, "toronto_today",
+                               return_value="2026-12-12"):
+            code, payload = self.post("archive_warm")
+        self.assertEqual(code, 200, payload)
+        result = payload["result"]
+        self.assertEqual(result["days"], 30)
+        # 2026-11-12 → 2026-12-11 : deux tranches de mois calendaires,
+        # aucune tranche d'un seul jour.
+        self.assertEqual(result["chunks"], [
+            {"from": "2026-11-12", "to": "2026-11-30", "rows": 2},
+            {"from": "2026-12-01", "to": "2026-12-11", "rows": 2},
+        ])
+        self.assertEqual(result["totalRows"], 4)
+        # Les clés Redis attendues ont été écrites par _cdr_rows.
+        self.assertIn("gw:cdrrange:2026-11-12:2026-11-30", self.kv_store)
+        self.assertIn("gw:cdrrange:2026-12-01:2026-12-11", self.kv_store)
+        # Un seul appel getCDR par tranche, aux bornes exactes.
+        cdr_calls = [(q["date_from"], q["date_to"])
+                     for m, q in self.calls if m == "getCDR"]
+        self.assertEqual(cdr_calls, [("2026-11-12", "2026-11-30"),
+                                     ("2026-12-01", "2026-12-11")])
+        # Deuxième réchauffement : tout vient du cache, zéro appel.
+        self.calls.clear()
+        with mock.patch.object(admin, "toronto_today",
+                               return_value="2026-12-12"):
+            again = admin.do_archive_warm({})
+        self.assertEqual(again["totalRows"], 4)
+        self.assertEqual(self.calls, [])
+
+    def test_archive_warm_365d_caps_at_13_month_chunks(self):
+        admin.do_cache_settings_set({"cdrrange_days": 365})
+        self.responses["getCDR"] = self._fake_cdr_by_range
+        with mock.patch.object(admin, "toronto_today",
+                               return_value="2026-12-12"):
+            result = admin.do_archive_warm({})
+        self.assertEqual(result["days"], 365)
+        chunks = result["chunks"]
+        self.assertEqual(len(chunks), 13)
+        self.assertEqual(chunks[0]["from"], "2025-12-12")
+        self.assertEqual(chunks[0]["to"], "2025-12-31")
+        self.assertEqual(chunks[-1]["from"], "2026-12-01")
+        self.assertEqual(chunks[-1]["to"], "2026-12-11")
+        self.assertEqual(result["totalRows"], 26)
+        # Chaque tranche reste à l'intérieur d'un seul mois calendaire.
+        for chunk in chunks:
+            self.assertEqual(chunk["from"][:7], chunk["to"][:7])

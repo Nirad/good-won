@@ -139,6 +139,18 @@ function cacheBlock(){
   return h;
 }
 
+/* Archives CDR : copie de l'historique par tranches de mois dans le
+   cache serveur (action archive_warm), gardée le nombre de jours du
+   réglage « Plages CDR préchargées », puis purgée automatiquement
+   par expiration. Les originaux restent chez VoIP.ms. */
+let archiveBusy=false,archiveMsg="";
+function archiveBlock(){
+  let h=''+SEC+'Archives CDR</h2>'
+  +'<p '+M13+';line-height:1.55;margin:.4rem 0 0">L\'historique des appels est copié par tranches de mois dans le cache serveur : l\'Historique s\'affiche alors vite, sans re-télécharger chez VoIP.ms. Chaque archive est gardée le nombre de jours du réglage « Plages CDR préchargées » ci-dessus, puis purgée automatiquement par expiration. Les originaux restent chez VoIP.ms.</p>'
+  +''+BB2+'voipms-archive-warm"'+(archiveBusy?" disabled":"")+'>'+(archiveBusy?"Archivage en cours…":"Archiver l'historique (par mois)")+'</button>';
+  if(archiveMsg)h+='<p '+M13+';line-height:1.55;margin:.5rem 0 0">'+esc(archiveMsg)+'</p>';
+  return h+'</section>';
+}
 
 function sysFld(id,label,val){
   return '<label '+LF+id+'">'+label+'</label>'
@@ -150,7 +162,7 @@ function systemSection(){
   const s=cacheInfo&&cacheInfo.settings;
   if(s){
     h+='<div style="margin-top:.7rem">'
-    +sysFld("sys-cdrrange","Plages CDR préchargées — durée de garde (jours, 1 à 90)",s.cdrrange_days)
+    +sysFld("sys-cdrrange","Plages CDR préchargées — durée de garde (jours, 1 à 365)",s.cdrrange_days)
     +sysFld("sys-calls","Réponses d\'appels — cache Redis (secondes, 60 à 86400)",s.calls_ttl_s)
     +sysFld("sys-stale","Photo et numéros — fenêtre de repli (secondes, 300 à 86400)",s.stale_ttl_s)
     +'</div>'
@@ -159,6 +171,7 @@ function systemSection(){
     h+='<p '+M13+';line-height:1.55;margin:.6rem 0 0">Charge l\'état du cache (carte ci-dessous) pour voir et modifier les réglages.</p>';
   }
   h+='</section>';
+  h+=archiveBlock();
   h+=cacheBlock();
   h+=''+SEC+'Informations</h2><div style="margin-top:.4rem">'
   +kv("Région des fonctions Vercel",cacheInfo?esc(cacheInfo.region||"—"):"— (charge l\'état du cache)")
@@ -641,6 +654,7 @@ else if(act==="voipms-aws"){awsBusy=true;render();voipmsCall("ip_status",{ranges
 else if(act==="voipms-cache-load"){cacheBusy=true;render();voipmsCall("cache_info",{}).then(r=>{cacheBusy=false;if(r){cacheInfo=r;cacheMsg=""}else cacheMsg="Échec de la lecture du cache.";render()})}
 else if(act==="voipms-cache-purge-cdr"||act==="voipms-cache-purge-all"){const scope=act==="voipms-cache-purge-all"?"all":"cdrrange";if(typeof confirm!=="undefined"&&!confirm(scope==="all"?"Purger TOUT le cache serveur ? Il se remplira tout seul au besoin.":"Purger les plages CDR préchargées ? Elles se rechargeront à la prochaine demande."))return;voipmsCall("cache_purge",{scope:scope}).then(r=>{if(r){cacheMsg="Purge : "+r.deleted+" clé(s) supprimée(s).";cacheInfo=null;voipmsCall("cache_info",{}).then(i=>{if(i)cacheInfo=i;render()})}else cacheMsg="Échec de la purge.";render()})}
 else if(act==="voipms-cache-settings-save"){const gv=id=>{const el=document.getElementById(id);return el?Number(el.value):NaN};voipmsCall("cache_settings_set",{cdrrange_days:gv("sys-cdrrange"),calls_ttl_s:gv("sys-calls"),stale_ttl_s:gv("sys-stale")}).then(r=>{if(r&&r.settings){if(cacheInfo)cacheInfo.settings=r.settings;cacheMsg=r.available===false?"Redis injoignable : réglages non enregistrés.":"Réglages enregistrés — déjà en vigueur."}else cacheMsg="Échec de l'enregistrement des réglages.";render()})}
+else if(act==="voipms-archive-warm"){archiveBusy=true;archiveMsg="";render();voipmsCall("archive_warm",{}).then(r=>{archiveBusy=false;if(r&&Array.isArray(r.chunks)){const ch=r.chunks;const total=r.totalRows!=null?Number(r.totalRows):ch.reduce((a,c)=>a+(Number(c.rows)||0),0);archiveMsg="Archivage terminé : "+ch.length+" tranche"+(ch.length>1?"s":"")+" de mois · "+total+" appel"+(total>1?"s":"")+" archivé"+(total>1?"s":"")+(ch.length?" · période "+ch[0].from+" → "+ch[ch.length-1].to:"")+(r.days!=null?" · gardées "+r.days+" jours":"")+".";cacheInfo=null;voipmsCall("cache_info",{}).then(i=>{if(i)cacheInfo=i;render()})}else{archiveMsg="Échec de l'archivage : le serveur n'a pas renvoyé le résumé attendu.";render()}})}
 else if(act==="ip-copy"){const ip=adm.dataset.ip||"";const copied=()=>{state.voipms.msg="IP copiée : "+ip;render()};const failed=()=>{state.voipms.msg="Copie impossible ici — copie l'IP à la main.";render()};if(typeof navigator!=="undefined"&&navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(ip).then(copied).catch(failed);else failed()}
 else if(act.startsWith("pin-"))handlePin(act);
 else if(act==="reset"){clearAdminSettings();state.adminMsg="Réglages réinitialisés.";audit("Réinitialisation des réglages","");render()}
