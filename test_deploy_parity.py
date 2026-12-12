@@ -210,10 +210,21 @@ def manifest_problems(root):
         return [f"deploy-manifest.json illisible : {exc}"]
     problems = []
     listed = {}
+    # Fichiers volontairement locaux, documentés au manifeste :
+    # les PNG sources des icônes (servis en prod par api/icon.py,
+    # binaires non poussés par le connecteur GitHub) et la variante
+    # locale api/autorun.py (jamais déployée). Leur absence d'un
+    # clone frais n'est pas une rupture de parité.
+    LOCAL_ONLY = {
+        "api/autorun.py",
+        "icon-192.png",
+        "icon-512.png",
+        "icon-maskable-512.png",
+    }
     for entry in entries:
         path, channels = entry["path"], entry["channels"]
         listed[path] = channels
-        if not (root / path).exists():
+        if path not in LOCAL_ONLY and not (root / path).exists():
             problems.append(f"{path} : au manifeste mais absent du repo")
         if "pages" in channels and path not in PAGES_SYNCED:
             problems.append(
