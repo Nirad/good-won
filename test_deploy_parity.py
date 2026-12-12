@@ -31,6 +31,7 @@ Si un de ces tests échoue, NE PAS déployer par le canal par fichiers.
 import hashlib
 import json
 import pathlib
+import re
 import tempfile
 import unittest
 
@@ -266,6 +267,103 @@ class ManifestParityTest(unittest.TestCase):
                 any("hors-manifeste.js" in p for p in problems),
                 f"fichier hors manifeste non détecté : {problems}",
             )
+
+
+# ------------------------------------------------------------------
+# Budget payload d'index.html (Phase 5, item PLAFOND — volet mesure;
+# l'extraction de vue est un lot séparé). Le canal par fichiers
+# refuse tout argument >= 130 000 octets (MAX_ARG) et index.html
+# est de loin le plus gros fichier du payload : ce budget rend le
+# mur visible AVANT le push. Alerte à 90 % du plafond, échec à
+# 97 % — la marge entre 97 % et 100 % est le coussin d'un correctif
+# d'urgence, pas un espace de croissance.
+# ------------------------------------------------------------------
+
+PAYLOAD_LIMIT = 130_000
+PAYLOAD_WARN_AT = int(PAYLOAD_LIMIT * 0.90)   # 117 000
+PAYLOAD_FAIL_AT = int(PAYLOAD_LIMIT * 0.97)   # 126 100
+
+
+def payload_breakdown(text):
+    """Ventile index.html en trois sections (octets UTF-8) : le bloc
+    <script> inline, le bloc <style>, et le reste (squelette HTML).
+    La somme des trois égale la taille totale du fichier."""
+    total = len(text.encode())
+    script = style = 0
+    m = re.search(r"<script>([\s\S]*)</script>", text)
+    if m:
+        script = len(m.group(1).encode()) + len("<script></script>")
+    m = re.search(r"<style>([\s\S]*)</style>", text)
+    if m:
+        style = len(m.group(1).encode()) + len("<style></style>")
+    return {
+        "total": total,
+        "script": script,
+        "style": style,
+        "markup": total - script - style,
+    }
+
+
+def payload_budget(root):
+    """Retourne (problèmes, alertes, ventilation) pour l'index.html
+    sous `root`. Fonction pure, testable en répertoire temporaire."""
+    path = root / "index.html"
+    if not path.exists():
+        return ["index.html absent du repo"], [], {}
+    parts = payload_breakdown(path.read_text(encoding="utf-8"))
+    total = parts["total"]
+    pct = 100.0 * total / PAYLOAD_LIMIT
+    detail = (
+        f"index.html : {total} octets = {pct:.1f} % du plafond de "
+        f"{PAYLOAD_LIMIT} (script {parts['script']}, style "
+        f"{parts['style']}, squelette {parts['markup']})"
+    )
+    if total >= PAYLOAD_FAIL_AT:
+        return [
+            f"{detail} — ÉCHEC : >= 97 % du plafond, extraction "
+            "d'une vue en module externe requise avant tout ajout"
+        ], [], parts
+    if total >= PAYLOAD_WARN_AT:
+        return [], [
+            f"{detail} — ALERTE : >= 90 % du plafond, le prochain "
+            "ajout dans index.html doit être précédé de l'extraction "
+            "PLAFOND"
+        ], parts
+    return [], [], parts
+
+
+class PayloadBudgetTest(unittest.TestCase):
+    def test_index_within_hard_budget(self):
+        problems, warnings, parts = payload_budget(REPO_ROOT)
+        for warning in warnings:
+            print("\n" + warning)
+        self.assertEqual(problems, [])
+        self.assertGreater(parts["total"], 0)
+
+    def test_breakdown_sums_to_total(self):
+        parts = payload_breakdown(
+            (REPO_ROOT / "index.html").read_text(encoding="utf-8"))
+        self.assertEqual(
+            parts["script"] + parts["style"] + parts["markup"],
+            parts["total"],
+        )
+        self.assertGreater(parts["script"], parts["style"])
+
+    def test_bloated_index_fails_and_midrange_warns(self):
+        """Preuve dans les deux sens, en répertoire temporaire :
+        120 000 octets = alerte sans échec; 127 000 = échec."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "index.html").write_text(
+                "<script>" + "x" * 120_000 + "</script>")
+            problems, warnings, _ = payload_budget(root)
+            self.assertEqual(problems, [])
+            self.assertEqual(len(warnings), 1)
+            (root / "index.html").write_text(
+                "<script>" + "x" * 127_000 + "</script>")
+            problems, warnings, _ = payload_budget(root)
+            self.assertEqual(len(problems), 1)
+            self.assertIn("97 %", problems[0])
 
 
 if __name__ == "__main__":

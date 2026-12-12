@@ -294,6 +294,7 @@ _CALLS_CACHE = {}
 
 def _reset_perf_caches():
     """Vide les caches perf (isolation des tests, diagnostics)."""
+    _AUTH_FAIL.update(count=0, until=0.0, last=0.0)
     _DID_CACHE.update(at=0.0, payload=None)
     _CALLS_CACHE.clear()
     _AWS_CACHE.update(at=0.0, ranges=None, source="")
@@ -397,6 +398,113 @@ def _kv_calls_key(key):
     # La clé L1 d'appels est un JSON de paramètres (texte de
     # recherche inclus, longueur libre) : le L2 la hache.
     return "gw:calls:" + hashlib.sha256(key.encode()).hexdigest()
+
+
+# --- Backoff anti-force-brute du mot de passe admin (D3, Phase 5) --
+# La voie POST authentifiée n'avait AUCUNE limite de tentatives : un
+# seul mot de passe gardait lectures complètes et écritures du
+# compte. Ce backoff ne protège QUE cette voie; les actions
+# publiques (PUBLIC_ACTIONS) et le GET snapshot ne passent jamais
+# par lui et n'en subissent aucun délai.
+#
+# Seuils (échecs CONSÉCUTIFS, fenêtre glissante de 900 s sans échec
+# avant retour à zéro) :
+#   échecs 1 à 3 : aucun délai, simple 401 comme avant;
+#   échec n°4 -> 2 s, n°5 -> 5 s, n°6 -> 10 s, n°7 -> 20 s,
+#   n°8 -> 40 s, n°9 et suivants -> 60 s (PLAFOND).
+# Pendant un délai, TOUTE tentative — même avec le bon mot de
+# passe — reçoit 429 + retryAfter sans vérification du mot de
+# passe. Le plafond de 60 s et la réinitialisation au premier
+# succès font qu'on ne peut jamais se verrouiller dehors pour de
+# bon : au pire, une minute d'attente.
+#
+# Stockage, deux couches aux mêmes règles :
+#   1. Upstash (si configuré et joignable) : compteur ATOMIQUE
+#      INCR + TTL de fenêtre, échéance « until » en clé séparée —
+#      partagés par TOUTES les instances serverless, là où un
+#      compteur mémoire seul serait poreux (chaque instance froide
+#      repartirait à zéro et l'attaquant n'aurait qu'à attendre un
+#      cold start).
+#   2. Mémoire de l'instance : repli quand le L2 est absent ou en
+#      panne (mêmes seuils, même fenêtre). La dégradation va TOUJOURS
+#      vers ce compteur — jamais vers « aucun backoff ». Les lectures
+#      prennent le max des deux couches et les écritures se
+#      recopient dans la couche locale, pour qu'un changement de
+#      couche en pleine rafale ne remette pas le compteur à zéro.
+AUTH_FAIL_WINDOW = 900.0
+AUTH_FAIL_FREE = 3
+AUTH_FAIL_DELAYS = (2, 5, 10, 20, 40, 60)
+AUTH_KV_COUNT_KEY = "gw:adminfail:count"
+AUTH_KV_UNTIL_KEY = "gw:adminfail:until"
+_AUTH_FAIL = {"count": 0, "until": 0.0, "last": 0.0}
+
+
+def _auth_delay_for(count):
+    """Délai (secondes) imposé après le count-ième échec consécutif."""
+    if count <= AUTH_FAIL_FREE:
+        return 0
+    idx = min(count - AUTH_FAIL_FREE - 1, len(AUTH_FAIL_DELAYS) - 1)
+    return AUTH_FAIL_DELAYS[idx]
+
+
+def _auth_kv_available():
+    """Le L2 est-il configuré et hors coupe-circuit en ce moment?"""
+    return _kv_config() is not None and time.time() >= _KV_STATE["down_until"]
+
+
+def _auth_blocked_remaining():
+    """Secondes de backoff restantes (0 = voie libre), max des couches."""
+    now = time.time()
+    until = _AUTH_FAIL["until"]
+    if _auth_kv_available():
+        raw = _kv_command(["GET", AUTH_KV_UNTIL_KEY])
+        if isinstance(raw, str):
+            try:
+                until = max(until, float(raw))
+            except ValueError:
+                pass
+    if until > now:
+        return int(until - now) + 1
+    return 0
+
+
+def _auth_record_failure():
+    """Comptabilise un échec; retourne le délai imposé (secondes)."""
+    now = time.time()
+    count = None
+    if _auth_kv_available():
+        result = _kv_command(["INCR", AUTH_KV_COUNT_KEY])
+        if isinstance(result, int):
+            count = result
+            _kv_command(
+                ["EXPIRE", AUTH_KV_COUNT_KEY, int(AUTH_FAIL_WINDOW)])
+    if count is None:
+        # Repli mémoire : même fenêtre glissante que le TTL Redis.
+        if now - _AUTH_FAIL["last"] > AUTH_FAIL_WINDOW:
+            _AUTH_FAIL["count"] = 0
+        _AUTH_FAIL["count"] += 1
+        count = _AUTH_FAIL["count"]
+    else:
+        # Miroir local : si le L2 tombe en pleine rafale, la couche
+        # mémoire repart du compteur déjà atteint, pas de zéro.
+        _AUTH_FAIL["count"] = max(_AUTH_FAIL["count"], count)
+    _AUTH_FAIL["last"] = now
+    delay = _auth_delay_for(count)
+    if delay > 0:
+        until = now + delay
+        _AUTH_FAIL["until"] = max(_AUTH_FAIL["until"], until)
+        if count is not None and _auth_kv_available():
+            _kv_command(["SET", AUTH_KV_UNTIL_KEY, repr(until),
+                         "EX", int(delay) + 60])
+    return delay
+
+
+def _auth_record_success():
+    """Un succès remet le compteur à zéro, dans les deux couches."""
+    _AUTH_FAIL.update(count=0, until=0.0, last=0.0)
+    if _auth_kv_available():
+        _kv_command(["DEL", AUTH_KV_COUNT_KEY])
+        _kv_command(["DEL", AUTH_KV_UNTIL_KEY])
 
 
 def get_dids_info():
@@ -2318,8 +2426,19 @@ def handle_request(method, headers, body, path=""):
     if missing:
         return 503, {"ok": False, "error": "not_configured", "missing": missing}
     provided = headers.get("x-admin-password", "")
+    # Backoff D3 : pendant un délai d'échec, aucune vérification du
+    # mot de passe — 429 immédiat, même pour le bon mot de passe.
+    remaining = _auth_blocked_remaining()
+    if remaining > 0:
+        return 429, {"ok": False, "error": "too_many_attempts",
+                     "retryAfter": remaining}
     if not hmac.compare_digest(provided, env("ADMIN_PASSWORD")):
-        return 401, {"ok": False, "error": "unauthorized"}
+        delay = _auth_record_failure()
+        payload = {"ok": False, "error": "unauthorized"}
+        if delay > 0:
+            payload["retryAfter"] = delay
+        return 401, payload
+    _auth_record_success()
     if body is None or len(body) > MAX_BODY:
         return 400, {"ok": False, "error": "invalid_body"}
     try:
