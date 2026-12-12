@@ -1418,9 +1418,10 @@ function phoneTestSync() {
   if (t.step === "wait" && !t.timerArmed) {
     t.timerArmed = true;
     const wait = Math.max(0, t.nextAt - Date.now());
-    setTimeout(() => {
+    const tt = setTimeout(() => {
       if (phoneCallTest.step === "wait") { phoneCallTest.step = "ready2"; phoneCallTest.timerArmed = false; phoneRerender(); }
     }, wait + 60);
+    if (tt && typeof tt.unref === "function") tt.unref();
   }
   if (t.step === "dialed2" && ended) t.step = "done";
 }
@@ -1518,7 +1519,10 @@ function phoneRecallScriptHTML() {
    en attente), cible (numéro cible du test), solde (le
    solde de la photo du compte, 0 si illisible). Une erreur
    arrête le script et nomme sa ligne — rien n'est deviné.
-   Calcul seulement : ce script ne compose aucun appel. */
+   Instructions d'action (ajoutées à sa demande) : call,
+   sms, wait — elles bâtissent un PLAN d'étapes armées
+   (voir phonePlanHTML) : le script ne compose ni n'envoie
+   JAMAIS tout seul, chaque étape part de son toucher. */
 function phoneScriptSolde() {
   try {
     if (typeof state !== "undefined" && state && state.data && typeof state.data.balance === "number")
@@ -1565,7 +1569,7 @@ function phoneScriptTokens(line) {
       toks.push({ t: "id", v: s }); i = j; continue;
     }
     if (c === "." && line[i + 1] === ".") { toks.push({ t: "op", v: ".." }); i += 2; continue; }
-    if ("+-*/%^()=".indexOf(c) >= 0) { toks.push({ t: "op", v: c }); i++; continue; }
+    if ("+-*/%^()=,".indexOf(c) >= 0) { toks.push({ t: "op", v: c }); i++; continue; }
     throw new Error("caractère inconnu : " + c);
   }
   return toks;
@@ -1640,37 +1644,232 @@ function phoneScriptParse(toks, vars) {
     }
     throw new Error("élément inattendu : " + tk.v);
   }
-  return { parseExpr: parseExpr, done: () => pos >= toks.length };
+  return {
+    parseExpr: parseExpr,
+    done: () => pos >= toks.length,
+    expectOp: (v) => {
+      const tk = next();
+      if (!tk || tk.t !== "op" || tk.v !== v) throw new Error("« " + v + " » attendu");
+    },
+    expectId: (v) => {
+      const tk = next();
+      if (!tk || tk.t !== "id" || tk.v !== v) throw new Error("« " + v + " » attendu");
+    },
+    peekOp: (v) => {
+      const tk = peek();
+      return !!(tk && tk.t === "op" && tk.v === v);
+    },
+  };
 }
+const PHONE_SCRIPT_FOR_MAX = 1000; /* tours de boucle max, anti-emballement */
 function phoneScriptRun(src) {
   const vars = phoneScriptBuiltins();
   const out = [];
+  const steps = [];
   const lines = String(src == null ? "" : src).split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
+  const err = phoneScriptExec(lines, 0, lines.length, vars, out, steps, 0);
+  return { out: out, error: err, steps: steps };
+}
+/* Exécute les lignes [start, end) ; retourne le numéro de
+   ligne en erreur, ou 0. Les boucles for rappellent cette
+   fonction pour leur corps (profondeur max 4). */
+function phoneScriptExec(lines, start, end, vars, out, steps, depth) {
+  for (let i = start; i < end; i++) {
     const lineNo = i + 1;
+    let toks;
+    try { toks = phoneScriptTokens(lines[i]); } catch (e) {
+      out.push("Erreur ligne " + lineNo + " : " + e.message);
+      return lineNo;
+    }
+    if (!toks.length) continue;
     try {
-      const toks = phoneScriptTokens(lines[i]);
-      if (!toks.length) continue;
-      let start = 0;
-      let assignTo = null;
-      if (toks[0].t === "id" && toks[0].v === "local") start = 1;
-      if (toks[start] && toks[start].t === "id" && toks[start + 1] && toks[start + 1].t === "op" && toks[start + 1].v === "=") {
-        assignTo = toks[start].v;
-        start += 2;
-      } else if (toks[0].t === "id" && toks[0].v === "print") {
-        start = 1; /* print(expr) : l'atome parenthèse fait le reste */
+      if (toks[0].t === "id" && toks[0].v === "end")
+        throw new Error("« end » sans boucle for ouverte");
+      if (toks[0].t === "id" && toks[0].v === "for") {
+        i = phoneScriptFor(lines, i, end, vars, out, steps, depth);
+        continue;
       }
-      const ps = phoneScriptParse(toks.slice(start), vars);
+      let start2 = 0;
+      let assignTo = null;
+      if (toks[0].t === "id" && toks[0].v === "local") start2 = 1;
+      if (toks[start2] && toks[start2].t === "id" && toks[start2 + 1] && toks[start2 + 1].t === "op" && toks[start2 + 1].v === "=") {
+        assignTo = toks[start2].v;
+        start2 += 2;
+      } else if (toks[0].t === "id" && toks[0].v === "print") {
+        start2 = 1; /* print(expr) : l'atome parenthèse fait le reste */
+      }
+      /* Instructions d'action — call / sms / wait. Elles ne
+         FONT rien ici : elles ajoutent une ÉTAPE ARMÉE au
+         plan. L'exécution réelle (composer, préparer le SMS)
+         part du toucher de Jean-Martin sur le bouton de
+         l'étape, jamais de l'exécution du script. */
+      const kw = !assignTo && toks[start2] && toks[start2].t === "id" ? toks[start2].v : "";
+      if (kw === "call" || kw === "wait" || kw === "sms") {
+        const ps = phoneScriptParse(toks.slice(start2 + 1), vars);
+        if (kw === "call") {
+          const v = ps.parseExpr();
+          if (!ps.done()) throw new Error("éléments en trop en fin de ligne");
+          const num = phoneScriptFmt(v).replace(/\D/g, "");
+          if (num.length < 7) throw new Error("numéro trop court pour un appel : " + phoneScriptFmt(v));
+          steps.push({ type: "call", number: num });
+          out.push("Étape " + steps.length + " : appeler le " + num + " — armée, à ton toucher.");
+        } else if (kw === "wait") {
+          const v = ps.parseExpr();
+          if (!ps.done()) throw new Error("éléments en trop en fin de ligne");
+          if (typeof v !== "number" || !(v > 0) || v > 3600) throw new Error("wait exige un nombre de secondes entre 1 et 3600");
+          steps.push({ type: "wait", seconds: Math.round(v) });
+          out.push("Étape " + steps.length + " : attendre " + Math.round(v) + " s.");
+        } else {
+          const dst = ps.parseExpr();
+          ps.expectOp(",");
+          const msg = ps.parseExpr();
+          if (!ps.done()) throw new Error("éléments en trop en fin de ligne");
+          const num = phoneScriptFmt(dst).replace(/\D/g, "");
+          if (num.length < 7) throw new Error("numéro trop court pour un SMS : " + phoneScriptFmt(dst));
+          const text = phoneScriptFmt(msg);
+          if (!text) throw new Error("sms exige un message non vide");
+          if (text.length > 320) throw new Error("message SMS trop long (" + text.length + " caractères, 320 max)");
+          steps.push({ type: "sms", number: num, message: text });
+          out.push("Étape " + steps.length + " : SMS au " + num + " — préparé, envoi à ton toucher.");
+        }
+        continue;
+      }
+      const ps = phoneScriptParse(toks.slice(start2), vars);
       const value = ps.parseExpr();
       if (!ps.done()) throw new Error("éléments en trop en fin de ligne");
       if (assignTo) vars[assignTo] = value;
       else out.push(phoneScriptFmt(value));
     } catch (e) {
+      if (e && e.scriptError) return e.scriptError;
       out.push("Erreur ligne " + lineNo + " : " + e.message);
-      return { out: out, error: lineNo };
+      return lineNo;
     }
   }
-  return { out: out, error: 0 };
+  return 0;
+}
+/* Boucle for numérique, façon Lua : for i = a, b[, pas] do
+   … end. Corps calcul/print seulement — les actions
+   (call/sms/wait) y sont refusées nommément, avant de
+   rouler : un plan se déroule au toucher, pas en boucle.
+   Max 1000 tours, imbrication max 4. */
+function phoneScriptFor(lines, i, end, vars, out, steps, depth) {
+  if (depth >= 4) throw new Error("boucles imbriquées : max 4 niveaux");
+  const toks = phoneScriptTokens(lines[i]);
+  if (!toks[1] || toks[1].t !== "id" || !toks[2] || toks[2].t !== "op" || toks[2].v !== "=")
+    throw new Error("for mal formé — attendu : for i = début, fin do");
+  const varName = toks[1].v;
+  const ps = phoneScriptParse(toks.slice(3), vars);
+  const a = ps.parseExpr();
+  ps.expectOp(",");
+  const b = ps.parseExpr();
+  let step = 1;
+  if (ps.peekOp(",")) { ps.expectOp(","); step = ps.parseExpr(); }
+  ps.expectId("do");
+  if (!ps.done()) throw new Error("éléments en trop après « do »");
+  if (typeof a !== "number" || typeof b !== "number" || typeof step !== "number")
+    throw new Error("for exige des nombres (début, fin, pas)");
+  if (step === 0) throw new Error("le pas d'un for ne peut pas être 0");
+  /* Trouver le « end » qui ferme, en comptant les for imbriqués. */
+  let bodyEnd = -1, nest = 0;
+  for (let j = i + 1; j < end; j++) {
+    let tj = null;
+    try { tj = phoneScriptTokens(lines[j]); } catch (e) { tj = null; }
+    if (!tj || !tj.length || tj[0].t !== "id") continue;
+    if (tj[0].v === "for") nest++;
+    else if (tj[0].v === "end") { if (nest === 0) { bodyEnd = j; break; } nest--; }
+  }
+  if (bodyEnd < 0) throw new Error("boucle for sans « end »");
+  /* Les actions sont refusées dans le corps, avant de rouler. */
+  for (let k = i + 1; k < bodyEnd; k++) {
+    let tk = null;
+    try { tk = phoneScriptTokens(lines[k]); } catch (e) { tk = null; }
+    if (!tk || !tk.length) continue;
+    const s0 = tk[0].t === "id" && tk[0].v === "local" ? 1 : 0;
+    const w = tk[s0] && tk[s0].t === "id" ? tk[s0].v : "";
+    const isAssign = tk[s0 + 1] && tk[s0 + 1].t === "op" && tk[s0 + 1].v === "=";
+    if (!isAssign && (w === "call" || w === "sms" || w === "wait")) {
+      out.push("Erreur ligne " + (k + 1) + " : les actions (call/sms/wait) ne vont pas dans une boucle — le plan se déroule au toucher, une étape à la fois.");
+      throw { scriptError: k + 1 };
+    }
+  }
+  let count = 0;
+  for (let v = a; step > 0 ? v <= b : v >= b; v += step) {
+    if (++count > PHONE_SCRIPT_FOR_MAX)
+      throw new Error("boucle trop longue (max " + PHONE_SCRIPT_FOR_MAX + " tours)");
+    vars[varName] = v;
+    const err = phoneScriptExec(lines, i + 1, bodyEnd, vars, out, steps, depth + 1);
+    if (err) throw { scriptError: err };
+  }
+  return bodyEnd;
+}
+
+/* ---------- Plan d'action du mini-script (étapes armées) ----------
+   L'exécution d'un script qui contient call/sms/wait bâtit
+   un PLAN : une suite d'étapes montrées une à une. call →
+   bouton « Composer » (même chemin que le bouton Appeler);
+   sms → bouton « Préparer le SMS » (le destinataire est
+   pré-rempli via GWAdmin.prefillSmsDst et le message posé
+   dans le champ si le formulaire Admin est à l'écran —
+   l'ENVOI reste le toucher « Envoyer » de l'Admin, avec la
+   session admin); wait → compte à rebours visible, puis
+   l'étape suivante s'arme. Le plan avance à chaque toucher
+   (ou à la fin d'un wait) — jamais tout seul d'un bout à
+   l'autre. « Sauter » et « Arrêter le plan » en tout temps. */
+let phonePlan = null; /* { steps, idx, phase, waitUntil, timerArmed } */
+let phonePlanSmsNote = "";
+function phonePlanEnter() {
+  const p = phonePlan;
+  if (!p) return;
+  if (p.idx >= p.steps.length) { p.phase = "done"; return; }
+  const s = p.steps[p.idx];
+  if (s.type === "wait") { p.phase = "waiting"; p.waitUntil = Date.now() + s.seconds * 1000; p.timerArmed = false; }
+  else p.phase = "armed";
+}
+function phonePlanSync() {
+  const p = phonePlan;
+  if (!p || p.phase !== "waiting") return;
+  if (Date.now() >= p.waitUntil) { p.idx++; phonePlanEnter(); return; }
+  if (!p.timerArmed) {
+    p.timerArmed = true;
+    const wait = Math.max(0, p.waitUntil - Date.now());
+    const t = setTimeout(() => {
+      if (phonePlan === p && p.phase === "waiting") { p.idx++; phonePlanEnter(); phoneRerender(); }
+    }, wait + 60);
+    if (t && typeof t.unref === "function") t.unref();
+  }
+}
+function phonePlanAdvance() {
+  if (!phonePlan) return;
+  phonePlan.idx++;
+  phonePlanEnter();
+}
+function phonePlanHTML() {
+  const p = phonePlan;
+  if (!p) return "";
+  phonePlanSync();
+  let h = '<div style="margin-top:.7rem;padding:.6rem .7rem;border:1px solid #1d2c4d;border-radius:10px">';
+  if (phonePlanSmsNote) {
+    h += '<p class="muted" style="font-size:13px;line-height:1.55;margin:0 0 .6rem">' + esc(phonePlanSmsNote) + "</p>";
+    phonePlanSmsNote = "";
+  }
+  if (p.phase === "done") {
+    h += '<p style="font-size:14px;line-height:1.55;margin:0">Plan terminé ✔ — ' + p.steps.length + ' étape(s) déroulée(s), chacune partie de ton toucher.</p>';
+    return h + "</div>";
+  }
+  const s = p.steps[p.idx];
+  h += '<p style="font-size:14px;margin:0 0 .6rem"><b>Plan d\'action — étape ' + (p.idx + 1) + " sur " + p.steps.length + "</b></p>";
+  if (s.type === "call") {
+    h += '<p style="font-size:14px;line-height:1.55;margin:0 0 .7rem">Appeler le <b>' + esc(s.number) + '</b></p>'
+      + '<button class="btn" data-phone="plan-call">Composer</button> ';
+  } else if (s.type === "sms") {
+    h += '<p style="font-size:14px;line-height:1.55;margin:0 0 .7rem">SMS au <b>' + esc(s.number) + '</b> : « ' + esc(s.message) + ' »<br><span class="muted" style="font-size:13px">Le bouton prépare le formulaire dans l\'onglet Admin (destinataire + message) — l\'envoi reste ton toucher là-bas, avec ta session admin.</span></p>'
+      + '<button class="btn" data-phone="plan-sms">Préparer le SMS</button> ';
+  } else if (s.type === "wait") {
+    const reste = Math.max(0, Math.ceil((p.waitUntil - Date.now()) / 1000));
+    h += '<p style="font-size:14px;line-height:1.55;margin:0 0 .7rem">Attente de <b>' + s.seconds + ' s</b> — reste environ <b>' + reste + ' s</b>, puis l\'étape suivante s\'arme toute seule.</p>';
+  }
+  h += '<button class="btn ghost" data-phone="plan-skip">Sauter</button> <button class="btn ghost" data-phone="plan-stop">Arrêter le plan</button>';
+  return h + "</div>";
 }
 let phoneScriptText = null; /* null = pas encore lu du stockage */
 let phoneScriptOut = null;  /* dernières lignes de résultat */
@@ -1683,6 +1882,8 @@ const PHONE_SCRIPT_EXAMPLES = [
   { title: "Durée décomposée", code: "-- Exemple 3 : décomposer une durée en secondes\nduree = 3661\nmin = (duree - duree % 60) / 60\nsec = duree % 60\nprint(duree .. \" s = \" .. min .. \" min \" .. sec .. \" s\")" },
   { title: "Budget mensuel", code: "-- Exemple 4 : budget mensuel estimé\npar_numero = 1.10\nnumeros = 3\nminutes = 200\ncout_minutes = minutes * 0.009\ntotal = numeros * par_numero + cout_minutes\nprint(\"Numéros : \" .. numeros * par_numero .. \" $\")\nprint(\"Minutes : \" .. cout_minutes .. \" $\")\nprint(\"Total estimé : \" .. total .. \" $ / mois\")" },
   { title: "Mon journal", code: "-- Exemple 5 : les chiffres du module, fournis tout seuls\nprint(\"Bilans au journal : \" .. journal)\nprint(\"Manqués en attente : \" .. manques)\nprint(\"Numéro cible du test : \" .. cible)" },
+  { title: "Plan d'action", code: "-- Exemple 6 : plan d'action — étapes armées\n-- Chaque étape part de TON toucher, rien tout seul.\ncall cible\nwait 5\nsms cible, \"Ceci est un test de Good won.\"" },
+  { title: "Boucle for", code: "-- Exemple 7 : boucle for — coût cumulé, minute par minute\ntotal = 0\nfor i = 1, 5 do\n  total = total + i * 0.009 * 60\n  print(\"Minute \" .. i .. \" : cumul \" .. total .. \" $\")\nend\nprint(\"Total : \" .. total .. \" $\")" },
 ];
 function phoneScriptLoad() {
   if (phoneScriptText == null) {
@@ -1692,7 +1893,7 @@ function phoneScriptLoad() {
   return phoneScriptText;
 }
 function phoneScriptCalcHTML() {
-  let body = '<p class="muted" style="font-size:13.5px;line-height:1.55;margin:0 0 .6rem">Un mini-script en <b>syntaxe Lua simple</b> qui marche pour vrai : <b>variables</b> (<code>x = 5</code>), <b>maths</b> (<code>+ - * / % ^</code>, parenthèses), <code>print(...)</code> pour afficher, <code>..</code> pour coller du texte, <code>--</code> pour commenter. Variables fournies : <code>journal</code>, <code>manques</code>, <code>cible</code>, <code>solde</code>. Calcul seulement — ce script ne compose aucun appel. Ton texte est gardé sur cet appareil.</p>'
+  let body = '<p class="muted" style="font-size:13.5px;line-height:1.55;margin:0 0 .6rem">Un mini-script en <b>syntaxe Lua simple</b> qui marche pour vrai : <b>variables</b> (<code>x = 5</code>), <b>maths</b> (<code>+ - * / % ^</code>, parenthèses), <code>print(...)</code> pour afficher, <code>..</code> pour coller du texte, <code>--</code> pour commenter. Variables fournies : <code>journal</code>, <code>manques</code>, <code>cible</code>, <code>solde</code>. Boucle : <code>for i = 1, 5 do … end</code> (calcul et print seulement). Instructions d\'action : <code>call numéro</code>, <code>sms numéro, "message"</code>, <code>wait secondes</code> — Exécuter bâtit un <b>plan d\'étapes armées</b> : chaque appel ou SMS part de ton toucher sur le bouton de son étape, jamais de l\'exécution du script. Ton texte est gardé sur cet appareil.</p>'
     + '<p style="margin:0 0 .6rem">' + PHONE_SCRIPT_EXAMPLES.map((ex, i) => '<button class="btn secondary" data-phone="script-example" data-idx="' + i + '" style="margin:0 .35rem .35rem 0">' + (i + 1) + ". " + esc(ex.title) + "</button>").join("") + "</p>"
     + '<textarea id="phone-script-src" rows="7" style="width:100%;box-sizing:border-box;font-family:ui-monospace,monospace;font-size:13.5px;line-height:1.5;padding:.6rem;border-radius:10px;border:1px solid #1d2c4d;background:transparent;color:inherit">' + esc(phoneScriptLoad()) + "</textarea>"
     + '<p style="margin:.6rem 0 0"><button class="btn" data-phone="script-run">Exécuter</button></p>';
@@ -1701,6 +1902,7 @@ function phoneScriptCalcHTML() {
       + (phoneScriptOut.length ? phoneScriptOut.map((l) => esc(l)).join("<br>") : '<span class="muted">Aucune sortie — ajoute des lignes print(...).</span>')
       + "</div>";
   }
+  body += phonePlanHTML();
   return '<div class="phone-script" style="margin-top:1rem;border-top:1px solid #1d2c4d;padding-top:.9rem"><h3 style="margin:0 0 .5rem">Mini-script — maths et variables (Lua simple)</h3>' + body + "</div>";
 }
 
@@ -2103,9 +2305,53 @@ async function handlePhoneAction(act, el) {
     const src = phoneFieldVal("phone-script-src");
     phoneScriptText = src;
     phoneLsSetJson("script", src);
-    phoneScriptOut = phoneScriptRun(src).out;
+    const res = phoneScriptRun(src);
+    phoneScriptOut = res.out;
+    phonePlanSmsNote = "";
+    phonePlan = res.steps.length
+      ? { steps: res.steps, idx: 0, phase: "armed", waitUntil: 0, timerArmed: false }
+      : null;
+    if (phonePlan) phonePlanEnter();
     phoneRerender(); return;
   }
+  if (act === "plan-call") {
+    /* Le toucher sur l'étape call : le numéro va dans le
+       champ du panneau et part par le MÊME chemin que le
+       bouton Appeler ordinaire. Le plan avance d'une étape. */
+    const s = phonePlan && phonePlan.steps[phonePlan.idx];
+    if (!s || s.type !== "call") return;
+    try {
+      const input = typeof document !== "undefined" ? document.getElementById("phone-number") : null;
+      if (input) input.value = s.number;
+    } catch (e) {}
+    phonePlanAdvance();
+    await handlePhoneAction("call", el);
+    return;
+  }
+  if (act === "plan-sms") {
+    /* Le toucher sur l'étape sms : PRÉPARE seulement — le
+       destinataire est pré-rempli via l'Admin (persistant)
+       et le message posé dans le champ si le formulaire est
+       à l'écran. L'envoi reste le bouton Envoyer de l'Admin. */
+    const s = phonePlan && phonePlan.steps[phonePlan.idx];
+    if (!s || s.type !== "sms") return;
+    let okDst = false, okMsg = false;
+    try {
+      if (typeof window !== "undefined" && window.GWAdmin && typeof window.GWAdmin.prefillSmsDst === "function") {
+        window.GWAdmin.prefillSmsDst(s.number);
+        okDst = true;
+      }
+      const ta = typeof document !== "undefined" ? document.getElementById("voipms-sms-msg") : null;
+      if (ta) { ta.value = s.message; okMsg = true; }
+    } catch (e) {}
+    phonePlanSmsNote = okDst
+      ? "SMS préparé : destinataire pré-rempli dans l'onglet Admin" + (okMsg ? ", message aussi." : " (ouvre l'Admin pour y mettre le message, il est dans l'étape ci-dessus).") + " L'envoi reste à ton toucher là-bas."
+      : "Admin pas chargé dans cette page : rien n'a été pré-rempli. Ouvre l'onglet Admin et compose le SMS à la main — numéro et message sont dans l'étape.";
+    phonePlanAdvance();
+    phoneRerender(); return;
+  }
+  if (act === "plan-skip") { phonePlanAdvance(); phoneRerender(); return; }
+  if (act === "plan-stop") { phonePlan = null; phonePlanSmsNote = ""; phoneRerender(); return; }
   if (act === "native-unlock") {
     const pwd = phoneFieldVal("phone-admin-pwd");
     if (pwd) {

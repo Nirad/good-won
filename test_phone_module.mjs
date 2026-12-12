@@ -1275,17 +1275,112 @@ test("mini-script lua : variables fournies par le module (manques, journal, cibl
   assert.deepEqual(GWPhone.runScript("print(cible)").out, ["8734730882"]);
 });
 
-test("mini-script lua : 5 exemples prêts — chacun roule sans erreur, même journal vide", () => {
+test("mini-script lua : exemples prêts — les 5 de calcul roulent sans erreur, le 6e bâtit son plan", () => {
   const { GWPhone } = makePhone({ store: { ...NATIVE_STORE } });
   const exs = GWPhone.scriptExamples;
-  assert.ok(exs.length >= 3 && exs.length <= 5, "entre 3 et 5 exemples, pas " + exs.length);
-  for (const ex of exs) {
+  assert.equal(exs.length, 7, "5 exemples de calcul + 1 plan + 1 boucle, pas " + exs.length);
+  for (const ex of exs.slice(0, 5)) {
     const r = GWPhone.runScript(ex.code);
     assert.equal(r.error, 0, "l'exemple « " + ex.title + " » doit rouler sans erreur : " + r.out.join(" | "));
     assert.ok(r.out.length >= 1, "l'exemple « " + ex.title + " » doit afficher quelque chose");
+    assert.deepEqual(r.steps, [], "l'exemple « " + ex.title + " » est du calcul seulement, aucun plan");
   }
   assert.deepEqual(GWPhone.runScript(exs[0].code).out, ["Coût pour 120 minutes : 1.08 $"], "exemple 1, chiffres exacts");
   assert.deepEqual(GWPhone.runScript(exs[2].code).out, ["3661 s = 61 min 1 s"], "exemple 3, décomposition exacte");
+  const plan = GWPhone.runScript(exs[5].code);
+  assert.equal(plan.error, 0, "l'exemple de plan doit rouler sans erreur : " + plan.out.join(" | "));
+  assert.deepEqual(plan.steps.map((s) => s.type), ["call", "wait", "sms"], "le plan de l'exemple 6 : call, wait, sms");
+  assert.equal(plan.steps[0].number, "8734730882", "call cible = le propre DID");
+  assert.equal(plan.steps[1].seconds, 5);
+  assert.equal(plan.steps[2].number, "8734730882");
+  const boucle = GWPhone.runScript(exs[6].code);
+  assert.equal(boucle.error, 0, "l'exemple de boucle doit rouler sans erreur : " + boucle.out.join(" | "));
+  assert.equal(boucle.out[boucle.out.length - 1], "Total : 8.1 $", "exemple 7, total exact");
+  assert.deepEqual(boucle.steps, [], "la boucle de l'exemple 7 est du calcul seulement");
+});
+
+test("mini-script lua : boucle for — compte, pas, accumulation, imbrication", () => {
+  const { GWPhone } = makePhone({ store: { ...NATIVE_STORE } });
+  assert.deepEqual(GWPhone.runScript("for i = 1, 3 do\nprint(i)\nend").out, ["1", "2", "3"]);
+  assert.deepEqual(GWPhone.runScript("for i = 10, 1, -3 do\nprint(i)\nend").out, ["10", "7", "4", "1"], "pas négatif");
+  assert.deepEqual(
+    GWPhone.runScript("s = 0\nfor i = 1, 4 do\ns = s + i\nend\nprint(s)").out, ["10"],
+    "la variable de boucle et l'accumulateur extérieur doivent marcher");
+  assert.deepEqual(
+    GWPhone.runScript("for i = 1, 2 do\nfor j = 1, 2 do\nprint(i * 10 + j)\nend\nend").out,
+    ["11", "12", "21", "22"], "boucles imbriquées");
+  const sansEnd = GWPhone.runScript("for i = 1, 3 do\nprint(i)");
+  assert.equal(sansEnd.error, 1, "for sans end : erreur à la ligne du for");
+  assert.ok(sansEnd.out[0].includes("sans « end »"), sansEnd.out[0]);
+  const trop = GWPhone.runScript("for i = 1, 5000 do\nx = i\nend");
+  assert.equal(trop.error, 1);
+  assert.ok(trop.out[trop.out.length - 1].includes("trop longue"), "le plafond de 1000 tours doit être dit");
+});
+
+test("mini-script lua : les actions sont refusées dans une boucle, nommément", () => {
+  const { GWPhone } = makePhone({ store: { ...NATIVE_STORE } });
+  const fake = makeFakeAdapter();
+  GWPhone.registerAdapter(fake);
+  const r = GWPhone.runScript("for i = 1, 3 do\ncall cible\nend");
+  assert.equal(r.error, 2, "l'erreur doit nommer la ligne de l'action");
+  assert.ok(r.out[0].includes("ne vont pas dans une boucle"), r.out[0]);
+  assert.deepEqual(r.steps, [], "aucune étape ne doit être créée depuis une boucle");
+  assert.deepEqual(fake.calls.filter((c) => c[0] === "call"), [], "et évidemment aucun appel");
+});
+
+test("mini-script lua : call/sms/wait — étapes validées, erreurs nommées, aucun appel au run", () => {
+  const { GWPhone } = makePhone({ store: { ...NATIVE_STORE } });
+  const fake = makeFakeAdapter();
+  GWPhone.registerAdapter(fake);
+  const r = GWPhone.runScript("call 5141112222\nwait 30\nsms 5141112222, \"allo\"");
+  assert.equal(r.error, 0);
+  assert.deepEqual(r.steps.map((s) => s.type), ["call", "wait", "sms"]);
+  assert.deepEqual(fake.calls, [], "l'exécution du script ne doit composer AUCUN appel");
+  const court = GWPhone.runScript("call 123");
+  assert.equal(court.error, 1);
+  assert.ok(court.out[0].includes("numéro trop court"), court.out[0]);
+  const w0 = GWPhone.runScript("wait 0");
+  assert.equal(w0.error, 1);
+  assert.ok(w0.out[0].includes("wait exige"), w0.out[0]);
+  const virg = GWPhone.runScript("sms cible \"allo\"");
+  assert.equal(virg.error, 1);
+  assert.ok(virg.out[0].includes("« , » attendu"), virg.out[0]);
+  const avecVar = GWPhone.runScript("n = 5141112222\ncall n");
+  assert.equal(avecVar.error, 0);
+  assert.equal(avecVar.steps[0].number, "5141112222", "call accepte une variable");
+});
+
+test("mini-script lua : le plan avance au toucher — call compose, wait s'arme, sms prépare sans envoyer", async () => {
+  const fields = {
+    "phone-number": { value: "" },
+    "phone-script-src": { value: "call 5141112222\nwait 3600\nsms 8195556666, \"test plan\"" },
+  };
+  const { GWPhone } = makePhone({ fields, store: { "goodone.phone.adapter": "fake" } });
+  const fake = makeFakeAdapter();
+  GWPhone.registerAdapter(fake);
+  await GWPhone.init();
+
+  await GWPhone.handle("script-run");
+  let out = GWPhone.viewPhone();
+  assert.ok(out.includes("Plan d'action — étape 1 sur 3"), "le plan doit s'afficher après Exécuter : " + out.slice(0, 200));
+  assert.deepEqual(fake.calls.filter((c) => c[0] === "call"), [], "aucun appel avant le toucher sur l'étape");
+
+  await GWPhone.handle("plan-call");
+  assert.deepEqual(fake.calls.filter((c) => c[0] === "call"), [["call", "5141112222"]],
+    "le toucher sur « Composer » compose le numéro de l'étape");
+  out = GWPhone.viewPhone();
+  assert.ok(out.includes("étape 2 sur 3"), "le plan doit avancer à l'étape wait");
+  assert.ok(out.includes("Attente de"), "l'étape wait doit être montrée en cours");
+
+  await GWPhone.handle("plan-skip");
+  out = GWPhone.viewPhone();
+  assert.ok(out.includes("étape 3 sur 3"), "Sauter doit mener à l'étape sms");
+
+  await GWPhone.handle("plan-sms");
+  out = GWPhone.viewPhone();
+  assert.ok(out.includes("Plan terminé"), "après la dernière étape, le plan est terminé");
+  assert.deepEqual(fake.calls.filter((c) => c[0] === "call"), [["call", "5141112222"]],
+    "l'étape sms ne compose rien et n'envoie rien toute seule");
 });
 
 test("mini-script lua : un bouton d'exemple charge l'exemple dans l'éditeur, sans l'exécuter", async () => {
