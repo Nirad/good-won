@@ -297,6 +297,7 @@ def _reset_perf_caches():
     _AUTH_FAIL.update(count=0, until=0.0, last=0.0)
     _DID_CACHE.update(at=0.0, payload=None)
     _CALLS_CACHE.clear()
+    _CDRRANGE_CACHE.clear()
     _AWS_CACHE.update(at=0.0, ranges=None, source="")
     _SMS_META_CACHE.update(at=0.0, payload=None)
     _ACTIVITY_CACHE.update(at=0.0, payload=None)
@@ -669,6 +670,42 @@ def _query_matches(query, haystack, number_fields):
     return False
 
 
+CDRRANGE_TTL = 30 * 86400
+_CDRRANGE_CACHE = {}
+
+
+def _cdr_rows(date_from, date_to, today_str):
+    # Lignes CDR brutes d'une plage. Plage FERMÉE (to < aujourd'hui) :
+    # immuable, donc cachée 30 jours (L1 mémoire + L2 Redis
+    # « gw:cdrrange:<from>:<to> ») après UN seul appel VoIP.ms —
+    # c'est ce qui rend le préchargement utile : réchauffer la plage
+    # une fois la rend instantanée pour tous les filtres, pages et
+    # exports qui la couvrent. Plage incluant aujourd'hui : lecture
+    # directe, comme avant (fraîcheur et repli stale inchangés).
+    if date_to >= today_str:
+        resp = call_cdr(date_from, date_to, -5)
+        return _rows(resp.get("cdr", []) if isinstance(resp, dict) else [])
+    key = date_from + ":" + date_to
+    now = time.time()
+    entry = _CDRRANGE_CACHE.get(key)
+    if entry is not None and now - entry["at"] < CDRRANGE_TTL:
+        return entry["rows"]
+    envelope = _kv_get_envelope("gw:cdrrange:" + key)
+    if envelope is not None and now - envelope["at"] < CDRRANGE_TTL:
+        rows = envelope["data"]
+        if len(_CDRRANGE_CACHE) > 32:
+            _CDRRANGE_CACHE.clear()
+        _CDRRANGE_CACHE[key] = {"at": envelope["at"], "rows": rows}
+        return rows
+    resp = call_cdr(date_from, date_to, -5)
+    rows = _rows(resp.get("cdr", []) if isinstance(resp, dict) else [])
+    if len(_CDRRANGE_CACHE) > 32:
+        _CDRRANGE_CACHE.clear()
+    _CDRRANGE_CACHE[key] = {"at": now, "rows": rows}
+    _kv_set_envelope("gw:cdrrange:" + key, rows, CDRRANGE_TTL)
+    return rows
+
+
 def _filtered_calls(params):
     # Journal d'appels filtré côté serveur (lecture seule), partagé par
     # la pagination (do_calls) et l'export CSV complet (format="csv").
@@ -711,10 +748,9 @@ def _filtered_calls(params):
         str(r.get("did", ""))
         for r in _rows(info.get("dids", []) if isinstance(info, dict) else [])
     }
-    resp = call_cdr(date_from, date_to, -5)
     items = []
     inbound_flags = []
-    for row in _rows(resp.get("cdr", []) if isinstance(resp, dict) else []):
+    for row in _cdr_rows(date_from, date_to, today):
         disposition = str(row.get("disposition", "")).upper()
         key = CALLS_DISPOSITIONS.get(disposition, "failed")
         destination = str(row.get("destination", ""))

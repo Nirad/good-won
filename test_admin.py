@@ -968,6 +968,10 @@ class TestCalls(AdminTestCase):
              "destination": DID, "description": "Appel Montréal",
              "disposition": "ANSWERED", "seconds": "30", "total": "0.01"},
         ]}
+        # La plage 9-10 déc. est fermée : ses lignes sont cachées par
+        # plage (30 j). Changer la fixture = nouvelle source : on vide
+        # les caches perf, comme un redéploiement le ferait.
+        admin._reset_perf_caches()
         res = self.result(dict(base, query="montreal"))
         self.assertEqual(res["total"], 1)
         res = self.result(dict(base, query="MONTRÉAL"))
