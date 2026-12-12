@@ -1371,6 +1371,8 @@ test("mini-script lua : le plan avance au toucher — call compose, wait s'arme,
   out = GWPhone.viewPhone();
   assert.ok(out.includes("étape 2 sur 3"), "le plan doit avancer à l'étape wait");
   assert.ok(out.includes("Attente de"), "l'étape wait doit être montrée en cours");
+  assert.ok(out.includes("Ensuite : SMS au 8195556666"), "pendant l'attente, le SMS à venir doit être affiché : " + out.slice(0, 400));
+  assert.ok(out.includes("« test plan »"), "le texte du SMS à venir doit se lire pendant l'attente");
 
   await GWPhone.handle("plan-skip");
   out = GWPhone.viewPhone();

@@ -1843,6 +1843,14 @@ function phonePlanAdvance() {
   phonePlan.idx++;
   phonePlanEnter();
 }
+/* Étiquette courte d'une étape, pour l'aperçu « Ensuite : … »
+   pendant une attente : le SMS à venir s'y lit au complet. */
+function phonePlanStepLabel(s) {
+  if (!s) return "";
+  if (s.type === "call") return "appeler le " + s.number;
+  if (s.type === "sms") return "SMS au " + s.number + " : « " + s.message + " »";
+  return "attendre " + s.seconds + " s";
+}
 function phonePlanHTML() {
   const p = phonePlan;
   if (!p) return "";
@@ -1866,7 +1874,10 @@ function phonePlanHTML() {
       + '<button class="btn" data-phone="plan-sms">Préparer le SMS</button> ';
   } else if (s.type === "wait") {
     const reste = Math.max(0, Math.ceil((p.waitUntil - Date.now()) / 1000));
-    h += '<p style="font-size:14px;line-height:1.55;margin:0 0 .7rem">Attente de <b>' + s.seconds + ' s</b> — reste environ <b>' + reste + ' s</b>, puis l\'étape suivante s\'arme toute seule.</p>';
+    h += '<p style="font-size:14px;line-height:1.55;margin:0 0 .7rem">Attente de <b>' + s.seconds + ' s</b> — reste environ <b>' + reste + ' s</b>, puis l\'étape suivante s\'arme toute seule.';
+    const next = p.steps[p.idx + 1];
+    if (next) h += '<br><span class="muted" style="font-size:13px">Ensuite : ' + esc(phonePlanStepLabel(next)) + "</span>";
+    h += "</p>";
   }
   h += '<button class="btn ghost" data-phone="plan-skip">Sauter</button> <button class="btn ghost" data-phone="plan-stop">Arrêter le plan</button>';
   return h + "</div>";
