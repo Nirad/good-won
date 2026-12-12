@@ -1237,3 +1237,50 @@ test("scripts d'action : rappel du dernier manqué — vide dit vide, un manqué
   assert.deepEqual(fake.calls.filter((c) => c[0] === "call"), [["call", "5141112222"]],
     "le toucher sur « Composer le rappel » doit composer le numéro via l'adaptateur, rien avant");
 });
+
+/* --- Mini-script Lua simple (2026-12-12) : maths et variables
+   qui marchent pour vrai, parseur maison, jamais d'eval(). --- */
+test("mini-script lua : maths, variables, print — pour vrai", () => {
+  const { GWPhone } = makePhone({ store: { ...NATIVE_STORE } });
+  const r = GWPhone.runScript("x = 2\ny = x * 3 + 1\nprint(y)");
+  assert.deepEqual(r.out, ["7"]);
+  assert.equal(r.error, 0);
+  assert.deepEqual(GWPhone.runScript("print(2 + 3 * 4)").out, ["14"], "priorité des opérateurs");
+  assert.deepEqual(GWPhone.runScript("print((2 + 3) * 4)").out, ["20"], "parenthèses");
+  assert.deepEqual(GWPhone.runScript("print(2 ^ 10)").out, ["1024"], "puissance");
+  assert.deepEqual(GWPhone.runScript("local a = 5\nprint(-a + 10 % 3)").out, ["-4"], "local, moins unaire, modulo");
+  assert.deepEqual(GWPhone.runScript('print("total : " .. 5)').out, ["total : 5"], "concaténation Lua « .. »");
+  assert.deepEqual(GWPhone.runScript("-- rien qu'un commentaire\n\nprint(1)").out, ["1"], "commentaires et lignes vides ignorés");
+});
+
+test("mini-script lua : erreurs nommées par ligne, rien de deviné", () => {
+  const { GWPhone } = makePhone({ store: { ...NATIVE_STORE } });
+  const inc = GWPhone.runScript("print(inconnue)");
+  assert.equal(inc.error, 1);
+  assert.ok(inc.out[0].includes("variable inconnue"), inc.out[0]);
+  const div = GWPhone.runScript("x = 1\nprint(x / 0)");
+  assert.equal(div.error, 2, "l'erreur doit nommer sa ligne");
+  assert.ok(div.out[0].includes("division par zéro"), div.out[0]);
+  const txt = GWPhone.runScript('print("a" + 1)');
+  assert.equal(txt.error, 1);
+  assert.ok(txt.out[0].includes(".."), "« + » sur du texte doit pointer vers « .. » : " + txt.out[0]);
+});
+
+test("mini-script lua : variables fournies par le module (manques, journal, cible)", () => {
+  const now = Date.now();
+  const seed = [bilan(isoAt(now - H_MS), "5141112222", "in", "missed")];
+  const { GWPhone } = makePhone({ store: { "goodone.phone.adapter": "fake", "goodone.phone.callLog": JSON.stringify(seed) } });
+  assert.deepEqual(GWPhone.runScript("print(manques)").out, ["1"]);
+  assert.deepEqual(GWPhone.runScript("print(journal)").out, ["1"]);
+  assert.deepEqual(GWPhone.runScript("print(cible)").out, ["8734730882"]);
+});
+
+test("mini-script lua : le panneau montre l'éditeur et le bouton Exécuter exécute", async () => {
+  const fields = { "phone-script-src": { value: "print(6 * 7 + 1000)" } };
+  const { GWPhone } = makePhone({ fields, store: { ...NATIVE_STORE } });
+  const out = GWPhone.viewPhone();
+  assert.ok(out.includes("Mini-script"), "le bloc mini-script est absent du panneau");
+  assert.ok(out.includes('data-phone="script-run"'), "le bouton Exécuter est absent");
+  await GWPhone.handle("script-run");
+  assert.ok(GWPhone.viewPhone().includes("1042"), "le résultat de l'exécution doit s'afficher dans le panneau");
+});

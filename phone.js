@@ -1473,6 +1473,7 @@ function phoneScriptsHTML() {
     + '<p class="muted" style="font-size:13.5px;line-height:1.55;margin:0 0 .9rem">Des suites d\'actions préparées d\'avance : le script arme les étapes, chronomètre et journalise — <b>chaque appel part de ton toucher</b>, jamais tout seul.</p>';
   h += phoneTestHTML();
   h += phoneRecallScriptHTML();
+  h += phoneScriptCalcHTML();
   return h + "</section>";
 }
 
@@ -1497,6 +1498,191 @@ function phoneRecallScriptHTML() {
       + '<button class="btn" data-phone="callback-call" data-num="' + esc(r.number) + '">Composer le rappel</button>';
   }
   return '<div class="phone-script" style="margin-top:1rem;border-top:1px solid #1d2c4d;padding-top:.9rem"><h3 style="margin:0 0 .5rem">Rappeler le dernier manqué</h3>' + body + "</div>";
+}
+
+/* ---------- Mini-script : syntaxe Lua simple, maths et variables (2026-12-12) ----------
+   Demandé par Jean-Martin : dans les scripts, les maths et
+   les variables doivent MARCHER. Syntaxe Lua simple (son
+   choix de famille, tranché « à toi » : Lua plutôt que JS
+   ou visuel), évaluée par un parseur maison — jamais
+   d'eval() : son texte ne devient pas du code du module.
+   Une instruction par ligne :
+     nom = expression          (variable; « local » accepté)
+     print(expression)         (affiche une ligne de résultat)
+     -- commentaire
+   Expressions : nombres, "chaînes", variables, + - * / % ^,
+   « .. » pour coller du texte (comme en Lua), parenthèses,
+   moins unaire. « + » est strictement numérique, comme en
+   Lua : pour du texte, c'est « .. ». Variables fournies :
+   journal (bilans du journal du module), manques (rappels
+   en attente), cible (numéro cible du test). Une erreur
+   arrête le script et nomme sa ligne — rien n'est deviné.
+   Calcul seulement : ce script ne compose aucun appel. */
+function phoneScriptBuiltins() {
+  return {
+    journal: phoneCallLog().length,
+    manques: phoneCallbackList().length,
+    cible: phoneTestTarget(),
+  };
+}
+function phoneScriptFmt(v) {
+  if (typeof v === "string") return v;
+  if (typeof v !== "number" || !isFinite(v)) return String(v);
+  return String(Math.round(v * 10000) / 10000);
+}
+function phoneScriptTokens(line) {
+  const toks = [];
+  let i = 0;
+  while (i < line.length) {
+    const c = line[i];
+    if (c === " " || c === "\t" || c === "\r") { i++; continue; }
+    if (c === "-" && line[i + 1] === "-") break; /* commentaire Lua */
+    if (c === '"' || c === "'") {
+      let j = i + 1, s = "";
+      while (j < line.length && line[j] !== c) { s += line[j]; j++; }
+      if (j >= line.length) throw new Error("chaîne non fermée");
+      toks.push({ t: "str", v: s }); i = j + 1; continue;
+    }
+    if (c >= "0" && c <= "9") {
+      let j = i, s = "";
+      while (j < line.length && /[0-9.]/.test(line[j])) { s += line[j]; j++; }
+      const n = Number(s);
+      if (!isFinite(n)) throw new Error("nombre illisible : " + s);
+      toks.push({ t: "num", v: n }); i = j; continue;
+    }
+    if (/[A-Za-z_]/.test(c)) {
+      let j = i, s = "";
+      while (j < line.length && /[A-Za-z0-9_]/.test(line[j])) { s += line[j]; j++; }
+      toks.push({ t: "id", v: s }); i = j; continue;
+    }
+    if (c === "." && line[i + 1] === ".") { toks.push({ t: "op", v: ".." }); i += 2; continue; }
+    if ("+-*/%^()=".indexOf(c) >= 0) { toks.push({ t: "op", v: c }); i++; continue; }
+    throw new Error("caractère inconnu : " + c);
+  }
+  return toks;
+}
+function phoneScriptParse(toks, vars) {
+  let pos = 0;
+  const peek = () => toks[pos];
+  const next = () => toks[pos++];
+  function num2(a, b, op) {
+    if (typeof a !== "number" || typeof b !== "number")
+      throw new Error("« " + op + " » exige des nombres (pour du texte, utilise « .. »)");
+    if ((op === "/" || op === "%") && b === 0) throw new Error("division par zéro");
+    if (op === "+") return a + b;
+    if (op === "-") return a - b;
+    if (op === "*") return a * b;
+    if (op === "/") return a / b;
+    if (op === "%") return a % b;
+    return Math.pow(a, b);
+  }
+  function parseExpr() { return parseConcat(); }
+  function parseConcat() {
+    const left = parseAdd();
+    const tk = peek();
+    if (tk && tk.t === "op" && tk.v === "..") { next(); return phoneScriptFmt(left) + phoneScriptFmt(parseConcat()); }
+    return left;
+  }
+  function parseAdd() {
+    let left = parseMul();
+    for (;;) {
+      const tk = peek();
+      if (tk && tk.t === "op" && (tk.v === "+" || tk.v === "-")) { next(); left = num2(left, parseMul(), tk.v); }
+      else return left;
+    }
+  }
+  function parseMul() {
+    let left = parsePow();
+    for (;;) {
+      const tk = peek();
+      if (tk && tk.t === "op" && (tk.v === "*" || tk.v === "/" || tk.v === "%")) { next(); left = num2(left, parsePow(), tk.v); }
+      else return left;
+    }
+  }
+  function parsePow() {
+    const base = parseUnary();
+    const tk = peek();
+    if (tk && tk.t === "op" && tk.v === "^") { next(); return num2(base, parsePow(), "^"); }
+    return base;
+  }
+  function parseUnary() {
+    const tk = peek();
+    if (tk && tk.t === "op" && tk.v === "-") {
+      next();
+      const v = parseUnary();
+      if (typeof v !== "number") throw new Error("« - » exige un nombre");
+      return -v;
+    }
+    return parseAtom();
+  }
+  function parseAtom() {
+    const tk = next();
+    if (!tk) throw new Error("expression incomplète");
+    if (tk.t === "num" || tk.t === "str") return tk.v;
+    if (tk.t === "id") {
+      if (!(tk.v in vars)) throw new Error("variable inconnue : " + tk.v);
+      return vars[tk.v];
+    }
+    if (tk.t === "op" && tk.v === "(") {
+      const v = parseExpr();
+      const close = next();
+      if (!close || close.t !== "op" || close.v !== ")") throw new Error("« ) » attendu");
+      return v;
+    }
+    throw new Error("élément inattendu : " + tk.v);
+  }
+  return { parseExpr: parseExpr, done: () => pos >= toks.length };
+}
+function phoneScriptRun(src) {
+  const vars = phoneScriptBuiltins();
+  const out = [];
+  const lines = String(src == null ? "" : src).split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const lineNo = i + 1;
+    try {
+      const toks = phoneScriptTokens(lines[i]);
+      if (!toks.length) continue;
+      let start = 0;
+      let assignTo = null;
+      if (toks[0].t === "id" && toks[0].v === "local") start = 1;
+      if (toks[start] && toks[start].t === "id" && toks[start + 1] && toks[start + 1].t === "op" && toks[start + 1].v === "=") {
+        assignTo = toks[start].v;
+        start += 2;
+      } else if (toks[0].t === "id" && toks[0].v === "print") {
+        start = 1; /* print(expr) : l'atome parenthèse fait le reste */
+      }
+      const ps = phoneScriptParse(toks.slice(start), vars);
+      const value = ps.parseExpr();
+      if (!ps.done()) throw new Error("éléments en trop en fin de ligne");
+      if (assignTo) vars[assignTo] = value;
+      else out.push(phoneScriptFmt(value));
+    } catch (e) {
+      out.push("Erreur ligne " + lineNo + " : " + e.message);
+      return { out: out, error: lineNo };
+    }
+  }
+  return { out: out, error: 0 };
+}
+let phoneScriptText = null; /* null = pas encore lu du stockage */
+let phoneScriptOut = null;  /* dernières lignes de résultat */
+const PHONE_SCRIPT_EXAMPLE = "-- Exemple : maths et variables\nprix = 1.10\nnb = 12\ntotal = prix * nb\nprint(\"Coût pour \" .. nb .. \" appels : \" .. total)\nprint(\"Manqués en attente : \" .. manques)\nprint(\"Bilans au journal : \" .. journal)";
+function phoneScriptLoad() {
+  if (phoneScriptText == null) {
+    const saved = phoneLsJson("script", null);
+    phoneScriptText = typeof saved === "string" && saved ? saved : PHONE_SCRIPT_EXAMPLE;
+  }
+  return phoneScriptText;
+}
+function phoneScriptCalcHTML() {
+  let body = '<p class="muted" style="font-size:13.5px;line-height:1.55;margin:0 0 .6rem">Un mini-script en <b>syntaxe Lua simple</b> qui marche pour vrai : <b>variables</b> (<code>x = 5</code>), <b>maths</b> (<code>+ - * / % ^</code>, parenthèses), <code>print(...)</code> pour afficher, <code>..</code> pour coller du texte, <code>--</code> pour commenter. Variables fournies : <code>journal</code>, <code>manques</code>, <code>cible</code>. Calcul seulement — ce script ne compose aucun appel. Ton texte est gardé sur cet appareil.</p>'
+    + '<textarea id="phone-script-src" rows="7" style="width:100%;box-sizing:border-box;font-family:ui-monospace,monospace;font-size:13.5px;line-height:1.5;padding:.6rem;border-radius:10px;border:1px solid #1d2c4d;background:transparent;color:inherit">' + esc(phoneScriptLoad()) + "</textarea>"
+    + '<p style="margin:.6rem 0 0"><button class="btn" data-phone="script-run">Exécuter</button></p>';
+  if (phoneScriptOut) {
+    body += '<div style="margin-top:.7rem;padding:.6rem .7rem;border:1px solid #1d2c4d;border-radius:10px;font-family:ui-monospace,monospace;font-size:13px;line-height:1.6">'
+      + (phoneScriptOut.length ? phoneScriptOut.map((l) => esc(l)).join("<br>") : '<span class="muted">Aucune sortie — ajoute des lignes print(...).</span>')
+      + "</div>";
+  }
+  return '<div class="phone-script" style="margin-top:1rem;border-top:1px solid #1d2c4d;padding-top:.9rem"><h3 style="margin:0 0 .5rem">Mini-script — maths et variables (Lua simple)</h3>' + body + "</div>";
 }
 
 /* Pré-composition depuis l'extérieur (GWPhone.prefill) : le cœur
@@ -1878,6 +2064,16 @@ async function handlePhoneAction(act, el) {
     }
     phoneRerender(); return;
   }
+  if (act === "script-run") {
+    /* Mini-script Lua simple : le texte vient du champ du
+       panneau, il est gardé tel quel (stockage du module) et
+       exécuté par le parseur maison — jamais d'eval(). */
+    const src = phoneFieldVal("phone-script-src");
+    phoneScriptText = src;
+    phoneLsSetJson("script", src);
+    phoneScriptOut = phoneScriptRun(src).out;
+    phoneRerender(); return;
+  }
   if (act === "native-unlock") {
     const pwd = phoneFieldVal("phone-admin-pwd");
     if (pwd) {
@@ -1971,4 +2167,4 @@ async function handlePhoneAction(act, el) {
   }
 }
 
-window.GWPhone={viewPhone:viewPhoneImpl,handle:handlePhoneAction,prefill:phonePrefillNumber,init:phoneInit,registerAdapter:phoneRegisterAdapter,adapter:phoneAdapter,settings:phoneSettings,clearSettings:phoneClearSettings,lineState:()=>phoneLine,sessionState:()=>phoneSession,liveState:()=>phoneLiveState,refreshLiveState:phoneFetchLiveState,nativePhase:()=>phoneNativePhase,timingLog:()=>phoneTiming.slice(),callLog:phoneCallLog,contacts:phoneContacts,contactName:phoneContactName,setContact:phoneSetContact,parseStats:phoneParseStatsReport,qualityWord:phoneQualityWord,qualityNow:()=>phoneCallQuality,echoState:()=>phoneEcho,echoVerdict:phoneEchoVerdict,receptionState:()=>phoneReception,noteAbsence:phoneNoteAbsence,callbacks:phoneCallbackList,dismissCallback:phoneDismissCallback,qualityWeek:phoneQualityWeek,testState:()=>phoneCallTest,testTarget:phoneTestTarget,SIPERB_PHONE_URL:SIPERB_PHONE_URL};
+window.GWPhone={viewPhone:viewPhoneImpl,handle:handlePhoneAction,prefill:phonePrefillNumber,init:phoneInit,registerAdapter:phoneRegisterAdapter,adapter:phoneAdapter,settings:phoneSettings,clearSettings:phoneClearSettings,lineState:()=>phoneLine,sessionState:()=>phoneSession,liveState:()=>phoneLiveState,refreshLiveState:phoneFetchLiveState,nativePhase:()=>phoneNativePhase,timingLog:()=>phoneTiming.slice(),callLog:phoneCallLog,contacts:phoneContacts,contactName:phoneContactName,setContact:phoneSetContact,parseStats:phoneParseStatsReport,qualityWord:phoneQualityWord,qualityNow:()=>phoneCallQuality,echoState:()=>phoneEcho,echoVerdict:phoneEchoVerdict,receptionState:()=>phoneReception,noteAbsence:phoneNoteAbsence,callbacks:phoneCallbackList,dismissCallback:phoneDismissCallback,qualityWeek:phoneQualityWeek,testState:()=>phoneCallTest,testTarget:phoneTestTarget,runScript:phoneScriptRun,SIPERB_PHONE_URL:SIPERB_PHONE_URL};
