@@ -285,7 +285,7 @@ const parseDate=s=>{if(!s)return null;const d=new Date(String(s).replace(" ","T"
 const hm=d=>d?d.getHours()+" h "+String(d.getMinutes()).padStart(2,"0"):"—";
 const hms=d=>d?hm(d)+" min "+String(d.getSeconds()).padStart(2,"0")+" s":"—";
 const hmOf=s=>hm(parseDate(s)),hmsOf=s=>hms(parseDate(s));
-/* Plages publiques AWS us-east-1 : référence chargée à la demande depuis le serveur (action ip_status, champ awsRanges). Aucune donnée embarquée dans la page. */
+/* Plages AWS us-east-1 : chargées du serveur (ip_status, awsRanges), rien d'embarqué. */
 const dayLabel=d=>d?new Intl.DateTimeFormat("fr-CA",{weekday:"long",day:"numeric",month:"long"}).format(d):"";
 const fmtNum=n=>{let d=String(n||"").replace(/\D/g,"");if(d.length===11&&d[0]==="1")d=d.slice(1);return d.length===10?d.slice(0,3)+"-"+d.slice(3,6)+"-"+d.slice(6):String(n||"")};
 const maskNum=n=>{if(!state.mask)return fmtNum(n);const d=String(n||"").replace(/\D/g,"");return d.length>=4?"•••-•••-"+d.slice(-4):"•••"};
@@ -381,10 +381,12 @@ const CALLS_PAGE_SIZE=20;
 function callIsInbound(call){if(call.direction)return call.direction==="inbound";if(String(call.description||"").toUpperCase().startsWith("IN"))return true;const dest=String(call.destination||"");return((state.data&&state.data.dids)||[]).some(x=>x.number===dest)}
 async function publicCalls(params){
 const attempt=async()=>{
-const r=await fetch("./api/admin",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"public_calls",params:params||{}})});
+const c=new AbortController();const t=setTimeout(()=>c.abort(),10000);
+try{
+const r=await fetch("./api/admin",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"public_calls",params:params||{}}),signal:c.signal});
 const payload=await r.json().catch(()=>null);
-return (!r.ok||!payload||!payload.ok)?null:payload.result};
-/* Lecture seule : un accrochage = un réessai auto après 900 ms. */
+return (!r.ok||!payload||!payload.ok)?null:payload.result}finally{clearTimeout(t)}};
+/* Lecture seule : 10 s max par essai, un réessai après 900 ms. */
 try{const f=await attempt();if(f)return f}catch(e){}
 await new Promise(res=>setTimeout(res,900));
 try{return await attempt()}catch(e){return null}

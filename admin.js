@@ -154,6 +154,55 @@ function archiveBlock(){
   return h+'</section>';
 }
 
+/* Archives SMS : même patron que les Archives CDR — copies des SMS
+   par tranches de mois dans le cache serveur (action
+   sms_archive_warm), gardées le nombre de jours du réglage
+   « Plages CDR préchargées », puis purgées automatiquement par
+   expiration. Les originaux restent chez VoIP.ms. */
+let archiveSmsBusy=false,archiveSmsMsg="";
+function archiveSmsBlock(){
+  let h=''+SEC+'Archives SMS</h2>'
+  +'<p '+M13+';line-height:1.55;margin:.4rem 0 0">Les SMS sont copiés par tranches de mois dans le cache serveur : ils se consultent alors vite, sans re-télécharger chez VoIP.ms. Chaque archive est gardée le nombre de jours du réglage « Plages CDR préchargées » ci-dessus, puis purgée automatiquement par expiration. Les originaux restent chez VoIP.ms.</p>'
+  +''+BB2+'voipms-sms-archive-warm"'+(archiveSmsBusy?" disabled":"")+'>'+(archiveSmsBusy?"Archivage en cours…":"Archiver les SMS (par mois)")+'</button>';
+  if(archiveSmsMsg)h+='<p '+M13+';line-height:1.55;margin:.5rem 0 0">'+esc(archiveSmsMsg)+'</p>';
+  return h+'</section>';
+}
+
+/* Archives transactions : même patron que les Archives SMS — copies
+   des transactions du compte par tranches de mois dans le cache
+   serveur (action transactions_archive_warm), gardées le nombre de
+   jours du réglage « Plages CDR préchargées », puis purgées
+   automatiquement par expiration. Les originaux restent chez
+   VoIP.ms. */
+let archiveTxBusy=false,archiveTxMsg="";
+function archiveTxBlock(){
+  let h=''+SEC+'Archives transactions</h2>'
+  +'<p '+M13+';line-height:1.55;margin:.4rem 0 0">Les transactions du compte sont copiées par tranches de mois dans le cache serveur : elles se consultent alors vite, sans re-télécharger chez VoIP.ms. Chaque archive est gardée le nombre de jours du réglage « Plages CDR préchargées » ci-dessus, puis purgée automatiquement par expiration. Les originaux restent chez VoIP.ms.</p>'
+  +''+BB2+'voipms-tx-archive-warm"'+(archiveTxBusy?" disabled":"")+'>'+(archiveTxBusy?"Archivage en cours…":"Archiver les transactions (par mois)")+'</button>';
+  if(archiveTxMsg)h+='<p '+M13+';line-height:1.55;margin:.5rem 0 0">'+esc(archiveTxMsg)+'</p>';
+  return h+'</section>';
+}
+
+/* Journal du serveur : derniers événements enregistrés côté serveur
+   (action server_log, mot de passe admin), chargé tout seul à
+   l'ouverture de la section Système quand une session admin existe
+   (voir maybeAutoServerLog); le bouton recharge à la demande. */
+let serverLog=null,serverLogBusy=false,serverLogMsg="";
+function serverLogBlock(){
+  let h=''+SEC+'Journal du serveur</h2>';
+  if(serverLog&&Array.isArray(serverLog.events)){
+    if(serverLog.events.length)h+='<div style="margin-top:.6rem">'+serverLog.events.map(e=>kv(esc(e.at||""),esc(e.kind||"")+(e.detail?" — "+esc(e.detail):""))).join("")+'</div>';
+    else h+='<p '+M13+';line-height:1.55;margin:.6rem 0 0">Aucun événement enregistré pour l\'instant.</p>';
+  }else{
+    let hasPwd=false;try{hasPwd=!!ssGet(SS_PWD)}catch(e){}
+    if(!hasPwd)h+='<p '+M13+';line-height:1.55;margin:.6rem 0 0">Connecte-toi d\'abord dans <b>Compte VoIP.ms</b> (mot de passe admin) : le journal se chargera ici automatiquement.</p>';
+    else h+='<p '+M13+';line-height:1.55;margin:.6rem 0 0">Le journal se charge automatiquement à l\'ouverture de la section.</p>';
+  }
+  h+=''+BB2+'voipms-server-log-refresh"'+(serverLogBusy?" disabled":"")+'>'+(serverLogBusy?"Chargement…":"Actualiser")+'</button>';
+  if(serverLogMsg)h+='<p '+M13+';line-height:1.55;margin:.5rem 0 0">'+esc(serverLogMsg)+'</p>';
+  return h+'</section>';
+}
+
 function sysFld(id,label,val){
   return '<label '+LF+id+'">'+label+'</label>'
   +'<input '+FD+id+'" type="number" step="1" value="'+esc(val)+'">';
@@ -174,7 +223,10 @@ function systemSection(){
   }
   h+='</section>';
   h+=archiveBlock();
+  h+=archiveSmsBlock();
+  h+=archiveTxBlock();
   h+=cacheBlock();
+  h+=serverLogBlock();
   h+=''+SEC+'Informations</h2><div style="margin-top:.4rem">'
   +kv("Région des fonctions Vercel",cacheInfo?esc(cacheInfo.region||"—"):"— (charge l\'état du cache)")
   +kv("Heure du serveur (Toronto)",cacheInfo?esc(cacheInfo.serverTime||"—"):"—")
@@ -582,7 +634,7 @@ h+=''+SEC+'Données / suppression</h2><div class="spread" style="flex-wrap:wrap"
 flush("vue-ensemble");const adminBanner='<div class="banner">Admin local au navigateur : ne change rien côté VoIP.ms ni Vercel et ne protège pas le lien public — quiconque a le lien voit les données non masquées sur son appareil.</div>';
 return head+adminSubnav()+(state.adminMsg?'<div class="adminmsg" aria-live="polite" style="margin:0 0 .9rem">'+esc(state.adminMsg)+"</div>":"")+(sections[state.adminSection]||sections["vue-ensemble"])+(state.adminSection==="vue-ensemble"?adminBanner:"")}
 
-function scrollAdminChip(){try{const bar=document.querySelector(".adminnav"),chip=bar&&bar.querySelector(".adminchip.active");if(bar&&chip)bar.scrollLeft=Math.max(0,chip.offsetLeft-(bar.clientWidth-chip.offsetWidth)/2)}catch(e){}maybeAutoCacheInfo()}
+function scrollAdminChip(){try{const bar=document.querySelector(".adminnav"),chip=bar&&bar.querySelector(".adminchip.active");if(bar&&chip)bar.scrollLeft=Math.max(0,chip.offsetLeft-(bar.clientWidth-chip.offsetWidth)/2)}catch(e){}maybeAutoCacheInfo();maybeAutoServerLog()}
 /* État du cache chargé tout seul à l'ouverture de la section Système
    quand une session admin existe (même patron que maybeAutoIpStatus) :
    la taille s'affiche sans devoir peser sur le bouton. Une tentative
@@ -595,6 +647,20 @@ function maybeAutoCacheInfo(){
   if(!pwd)return;
   cacheAutoTried=true;cacheBusy=true;
   voipmsCall("cache_info",{}).then(r=>{cacheBusy=false;if(r){cacheInfo=r;cacheMsg=""}else cacheMsg=state.voipms.error||"Échec de la lecture du cache.";render()});
+}
+/* Journal du serveur chargé tout seul à l'ouverture de la section
+   Système quand une session admin existe (même patron que
+   maybeAutoCacheInfo) : une tentative automatique par session de
+   page, silencieuse si elle échoue; le bouton « Actualiser » de la
+   carte reste pour recharger et, lui, affiche l'erreur. */
+let serverLogAutoTried=false;
+function maybeAutoServerLog(){
+  if(state.view!=="admin"||state.adminSection!=="systeme")return;
+  if(serverLogAutoTried||serverLogBusy||serverLog)return;
+  let pwd="";try{pwd=ssGet(SS_PWD)||""}catch(e){}
+  if(!pwd)return;
+  serverLogAutoTried=true;serverLogBusy=true;
+  voipmsCall("server_log",{}).then(r=>{serverLogBusy=false;if(r)serverLog=r;render()});
 }
 
 function clearAdminSettings(clearPin){[LS_MASK,LS_REFRESH,LS_THRESH].forEach(lsDel);state.mask=false;state.refreshSec=30;state.thresholds={balance:5,age:5,rate:20,fails:3,projDays:7,flap:3};if(clearPin){lsDel(LS_PIN);state.pinHash="";state.pinUnlocked=false}startRefreshTimer()}
@@ -670,6 +736,9 @@ else if(act==="voipms-cache-load"){cacheBusy=true;render();voipmsCall("cache_inf
 else if(act==="voipms-cache-purge-cdr"||act==="voipms-cache-purge-all"){const scope=act==="voipms-cache-purge-all"?"all":"cdrrange";if(typeof confirm!=="undefined"&&!confirm(scope==="all"?"Purger TOUT le cache serveur ? Il se remplira tout seul au besoin.":"Purger les plages CDR préchargées ? Elles se rechargeront à la prochaine demande."))return;voipmsCall("cache_purge",{scope:scope}).then(r=>{if(r){cacheMsg="Purge : "+r.deleted+" clé(s) supprimée(s).";cacheInfo=null;voipmsCall("cache_info",{}).then(i=>{if(i)cacheInfo=i;render()})}else cacheMsg="Échec de la purge.";render()})}
 else if(act==="voipms-cache-settings-save"){const gv=id=>{const el=document.getElementById(id);return el?Number(el.value):NaN};voipmsCall("cache_settings_set",{cdrrange_days:gv("sys-cdrrange"),calls_ttl_s:gv("sys-calls"),stale_ttl_s:gv("sys-stale")}).then(r=>{if(r&&r.settings){if(cacheInfo)cacheInfo.settings=r.settings;cacheMsg=r.available===false?"Redis injoignable : réglages non enregistrés.":"Réglages enregistrés — déjà en vigueur."}else cacheMsg="Échec de l'enregistrement des réglages.";render()})}
 else if(act==="voipms-archive-warm"){archiveBusy=true;archiveMsg="";render();voipmsCall("archive_warm",{}).then(r=>{archiveBusy=false;if(r&&Array.isArray(r.chunks)){const ch=r.chunks;const total=r.totalRows!=null?Number(r.totalRows):ch.reduce((a,c)=>a+(Number(c.rows)||0),0);archiveMsg="Archivage terminé : "+ch.length+" tranche"+(ch.length>1?"s":"")+" de mois · "+total+" appel"+(total>1?"s":"")+" archivé"+(total>1?"s":"")+(ch.length?" · période "+ch[0].from+" → "+ch[ch.length-1].to:"")+(r.days!=null?" · gardées "+r.days+" jours":"")+".";cacheInfo=null;voipmsCall("cache_info",{}).then(i=>{if(i)cacheInfo=i;render()})}else{archiveMsg="Échec de l'archivage : le serveur n'a pas renvoyé le résumé attendu.";render()}})}
+else if(act==="voipms-sms-archive-warm"){archiveSmsBusy=true;archiveSmsMsg="";render();voipmsCall("sms_archive_warm",{}).then(r=>{archiveSmsBusy=false;if(r&&Array.isArray(r.chunks)){const ch=r.chunks;const total=r.totalRows!=null?Number(r.totalRows):ch.reduce((a,c)=>a+(Number(c.rows)||0),0);archiveSmsMsg="Archivage terminé : "+total+" SMS archivé"+(total>1?"s":"")+" en "+ch.length+" tranche"+(ch.length>1?"s":"")+" de mois"+(ch.length?" · période "+ch[0].from+" → "+ch[ch.length-1].to:"")+(r.days!=null?" · gardés "+r.days+" jours":"")+".";cacheInfo=null;voipmsCall("cache_info",{}).then(i=>{if(i)cacheInfo=i;render()})}else{archiveSmsMsg=state.voipms.error||"Échec de l'archivage des SMS : le serveur n'a pas renvoyé le résumé attendu.";render()}})}
+else if(act==="voipms-tx-archive-warm"){archiveTxBusy=true;archiveTxMsg="";render();voipmsCall("transactions_archive_warm",{}).then(r=>{archiveTxBusy=false;if(r&&Array.isArray(r.chunks)){const ch=r.chunks;const total=r.totalRows!=null?Number(r.totalRows):ch.reduce((a,c)=>a+(Number(c.rows)||0),0);archiveTxMsg="Archivage terminé : "+total+" transaction"+(total>1?"s":"")+" archivée"+(total>1?"s":"")+" en "+ch.length+" tranche"+(ch.length>1?"s":"")+" de mois"+(ch.length?" · période "+ch[0].from+" → "+ch[ch.length-1].to:"")+(r.days!=null?" · gardées "+r.days+" jours":"")+".";cacheInfo=null;voipmsCall("cache_info",{}).then(i=>{if(i)cacheInfo=i;render()})}else{archiveTxMsg=state.voipms.error||"Échec de l'archivage des transactions : le serveur n'a pas renvoyé le résumé attendu.";render()}})}
+else if(act==="voipms-server-log-refresh"){serverLogBusy=true;serverLogMsg="";render();voipmsCall("server_log",{}).then(r=>{serverLogBusy=false;if(r){serverLog=r;serverLogMsg=""}else serverLogMsg=state.voipms.error||"Échec de la lecture du journal.";render()})}
 else if(act==="ip-copy"){const ip=adm.dataset.ip||"";const copied=()=>{state.voipms.msg="IP copiée : "+ip;render()};const failed=()=>{state.voipms.msg="Copie impossible ici — copie l'IP à la main.";render()};if(typeof navigator!=="undefined"&&navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(ip).then(copied).catch(failed);else failed()}
 else if(act.startsWith("pin-"))handlePin(act);
 else if(act==="reset"){clearAdminSettings();state.adminMsg="Réglages réinitialisés.";audit("Réinitialisation des réglages","");render()}
