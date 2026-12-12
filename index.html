@@ -398,10 +398,7 @@ const res=await publicCalls({period:f.period,direction:{inbound:"in",outbound:"o
 state.cL=false;
 if(res&&Array.isArray(res.items)){state.cD=res;state.cP=res.page||state.cP;render();return}
 state.cD=null;state.cE="Le serveur n'a pas répondu. Vérifie ta connexion, puis réessaie.";render()}
-/* --- Phase 3 : voie publique générique ---
-   Même patron que publicCalls : POST ./api/admin {action, params},
-   aucun mot de passe, jamais de session admin. Échec réseau, HTTP
-   non-200 ou action absente côté serveur : null — l'UI affiche
+/* Phase 3 : voie publique générique (patron publicCalls). Échec : null — l'UI affiche
    alors son repli honnête, jamais de données inventées. */
 async function publicAction(action,params){
 try{
@@ -620,11 +617,8 @@ return '<div class="sheetwrap"><div class="sheetbg" data-customize-close></div><
 +ALL_CARDS.map(id=>'<div class="custrow"><span style="font-size:14.5px">'+esc(CARD_LABELS[id]||id)+'</span><button class="switch'+(on(id)?" on":"")+'" data-card-toggle="'+id+'" role="switch" aria-checked="'+on(id)+'" aria-label="'+esc(CARD_LABELS[id]||id)+'"><i></i></button></div>').join("")
 +'<p '+M13+';line-height:1.55;margin:.8rem 0 0">Appliqué tout de suite, gardé dans ce navigateur. En Mode Simple, seules les cartes client (état de la ligne, solde, messages, numéros) peuvent s\'afficher. Masquer l\'état de la ligne masque aussi le sélecteur Simple / Complet.</p>'
 +"</div></div>"}
-/* --- Phase 4 (produit) : fraîcheur à la demande ---
-   « Actualiser maintenant » refait une vraie demande : photo du
-   serveur (load) + données en direct de la vue ouverte. L'étiquette
-   après coup dit la vérité : heure, temps de réponse, et si la
-   photo a avancé ou non — les photos partent aux ~2 minutes, un
+/* Phase 4 : « Actualiser maintenant » refait une vraie demande
+   (photo serveur + données de la vue); l'étiquette dit la vérité :
    rafraîchissement ne peut pas en inventer une. */
 function syncText(){if(state.loading)return"Synchro en cours…";if(state.error)return"Synchro en échec — données du "+(state.data?hmsOf(state.data.measuredAt):"—");if(state.lastOk)return"Synchronisé à "+hms(state.lastOk);return""}
 function syncLineHTML(){const t=syncText();return t?'<div class="muted" style="font-size:12.5px;margin-top:.45rem"><span id="sync-text">'+esc(t)+"</span></div>":""}
@@ -1097,6 +1091,8 @@ document.addEventListener("pointercancel",()=>{if(peopleTimer){clearTimeout(peop
 document.addEventListener("visibilitychange",onVisibility);
 if(typeof window!=="undefined"&&window.addEventListener)window.addEventListener("hashchange",applyRoute);
 if(typeof window!=="undefined"&&window.addEventListener){window.addEventListener("online",()=>render());window.addEventListener("offline",()=>render())}
+/* Firefox : menu du bas cloué au viewport visuel (sa barre d'outils le fait sauter). */
+if(window.visualViewport){const vv=visualViewport,pinNav=()=>{const n=byId("nav");if(n)n.style.transform="translateZ(0) translateY("+Math.max(0,window.innerHeight-vv.height-vv.offsetTop)+"px)"};vv.addEventListener("resize",pinNav);vv.addEventListener("scroll",pinNav);pinNav()}
 try{if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){})})}}catch(e){}
 </script>
 </body>
