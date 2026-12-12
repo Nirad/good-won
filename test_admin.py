@@ -1479,7 +1479,8 @@ class TestCallsFallback(AdminTestCase):
         code, first = self.post("public_calls", {"period": "30d"},
                                 password="")
         self.assertEqual(code, 200, first)
-        self.age_entries(60)  # expiré pour le TTL 15 s, frais pour le repli
+        # expiré pour le TTL de fraîcheur, frais pour le repli (1 h)
+        self.age_entries(admin.CALLS_CACHE_TTL + 30)
         self.responses["getCDR"] = {"status": "ip_not_enabled"}
         code, payload = self.post("public_calls", {"period": "30d"},
                                   password="")
@@ -1487,14 +1488,15 @@ class TestCallsFallback(AdminTestCase):
         result = payload["result"]
         self.assertTrue(result["stale"])
         self.assertEqual(result["staleReason"], "ip_not_enabled")
-        self.assertGreaterEqual(result["cacheAgeSeconds"], 59)
+        self.assertGreaterEqual(result["cacheAgeSeconds"],
+                                admin.CALLS_CACHE_TTL)
         self.assertEqual(result["total"], first["result"]["total"])
         self.assertEqual(result["totalCost"], first["result"]["totalCost"])
 
     def test_stale_served_on_timeout_error(self):
         code, _ = self.post("calls", {})
         self.assertEqual(code, 200)
-        self.age_entries(30)
+        self.age_entries(admin.CALLS_CACHE_TTL + 1)
         self.responses["getCDR"] = {"status": "success", "cdr": []}
         with mock.patch.object(
                 admin, "call_cdr",

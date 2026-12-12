@@ -313,11 +313,12 @@ def do_cdr(params):
 DID_CACHE_TTL = 600.0
 _DID_CACHE = {"at": 0.0, "payload": None}
 
-# Réponses calls/public_calls cachées 15 s à paramètres identiques
-# (pagination, retour d'onglet) et conservées 1 h comme repli : si
-# VoIP.ms tombe ou dépasse son timeout, la dernière réponse connue
+# Réponses calls/public_calls cachées 120 s à paramètres identiques
+# (pagination, retour d'onglet) — fenêtre alignée sur le sondage aux
+# 2 minutes qui réchauffe ces vues — et conservées 1 h comme repli :
+# si VoIP.ms tombe ou dépasse son timeout, la dernière réponse connue
 # est servie avec stale=true et son âge, jamais une erreur nue.
-CALLS_CACHE_TTL = 15.0
+CALLS_CACHE_TTL = 120.0
 CALLS_CACHE_FALLBACK_MAX_AGE = 3600.0
 _CALLS_CACHE = {}
 
