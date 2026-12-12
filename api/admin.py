@@ -329,6 +329,9 @@ def _reset_perf_caches():
     _CALLS_CACHE.clear()
     _CDRRANGE_CACHE.clear()
     _SMSRANGE_CACHE.clear()
+    _TXRANGE_CACHE.clear()
+    _RECORDINGS_CACHE.clear()
+    _DIRECTORY_CACHE.clear()
     _SETTINGS_CACHE.update(at=0.0, data=None)
     _AWS_CACHE.update(at=0.0, ranges=None, source="")
     _SMS_META_CACHE.update(at=0.0, payload=None)
@@ -482,6 +485,9 @@ CACHE_GROUPS = (
     ("calls", "gw:calls:*", "Réponses appels (filtres et pages)"),
     ("cdrrange", "gw:cdrrange:*", "Plages CDR préchargées (30 j)"),
     ("sms", "gw:smsrange:*", "SMS archivés"),
+    ("transactions", "gw:txrange:*", "Transactions archivées"),
+    ("recordings", "gw:recordings:*", "Enregistrements (liste)"),
+    ("directory", "gw:directory:*", "Répertoire"),
     ("log", "gw:log", "Journal du serveur"),
 )
 CACHE_SCAN_CAP = 300
@@ -561,7 +567,8 @@ def do_cache_info(params):
             "serverTime": toronto_now().strftime("%Y-%m-%d %H:%M:%S"),
             "l1": {"calls": len(_CALLS_CACHE),
                    "cdrrange": len(_CDRRANGE_CACHE),
-                   "smsrange": len(_SMSRANGE_CACHE)}}
+                   "smsrange": len(_SMSRANGE_CACHE),
+                   "txrange": len(_TXRANGE_CACHE)}}
 
 
 def do_cache_purge(params):
@@ -569,7 +576,8 @@ def do_cache_purge(params):
     valid = {g[0] for g in CACHE_GROUPS} | {"all"}
     if scope not in valid:
         raise BadParams("scope doit valoir all, snapshot, dids, "
-                        "calls, cdrrange, sms ou log")
+                        "calls, cdrrange, sms, transactions, "
+                        "recordings, directory ou log")
     selected = [g for g in CACHE_GROUPS if scope == "all" or g[0] == scope]
     deleted = 0
     kv_ok = True
@@ -591,6 +599,12 @@ def do_cache_purge(params):
         _CDRRANGE_CACHE.clear()
     if scope in ("all", "sms"):
         _SMSRANGE_CACHE.clear()
+    if scope in ("all", "transactions"):
+        _TXRANGE_CACHE.clear()
+    if scope in ("all", "recordings"):
+        _RECORDINGS_CACHE.clear()
+    if scope in ("all", "directory"):
+        _DIRECTORY_CACHE.clear()
     if scope in ("all", "snapshot"):
         _SNAP_CACHE.update(at=0.0, payload=None)
     if scope in ("all", "dids"):
@@ -864,6 +878,128 @@ def do_sms_archive_warm(params):
                     "rows": len(rows)})
         total += len(rows)
     _log_event("sms_archive_warm",
+               {"days": days, "chunks": len(out), "totalRows": total})
+    return {"chunks": out, "totalRows": total, "days": days}
+
+
+# --- Archives transactions (Admin → Système) ------------------------
+# Même patron que les archives CDR/SMS : les transactions des plages
+# fermées sont copiées par tranches de mois calendaires sous
+# « gw:txrange:<from>:<to> » (L1 mémoire + L2 Redis, TTL
+# _cdrrange_ttl), après un seul passage de lecture
+# getTransactionHistory par tranche (lecture seule, mêmes paramètres
+# que do_transactions). Les originaux restent chez VoIP.ms; la copie
+# est périssable et purgeable (scope « transactions » de cache_purge).
+_TXRANGE_CACHE = {}
+
+
+def _tx_fetch_range(date_from, date_to):
+    """Lecture live d'une plage : un getTransactionHistory."""
+    resp = call_list("getTransactionHistory", "transactions", (),
+                     date_from=date_from, date_to=date_to)
+    return _rows(resp.get("transactions", []))
+
+
+def _tx_rows(date_from, date_to, today_str):
+    # Miroir de _sms_rows pour les transactions : plage FERMÉE
+    # (to < aujourd'hui) cachée L1 + L2 « gw:txrange:<from>:<to> »
+    # après un seul passage de lecture; plage incluant aujourd'hui
+    # lue en direct, sans cache, comme avant.
+    if date_to >= today_str:
+        return _tx_fetch_range(date_from, date_to)
+    key = date_from + ":" + date_to
+    now = time.time()
+    entry = _TXRANGE_CACHE.get(key)
+    if entry is not None and now - entry["at"] < _cdrrange_ttl():
+        return entry["rows"]
+    envelope = _kv_get_envelope("gw:txrange:" + key)
+    if envelope is not None and now - envelope["at"] < _cdrrange_ttl():
+        rows = envelope["data"]
+        if len(_TXRANGE_CACHE) > 32:
+            _TXRANGE_CACHE.clear()
+        _TXRANGE_CACHE[key] = {"at": envelope["at"], "rows": rows}
+        return rows
+    rows = _tx_fetch_range(date_from, date_to)
+    if len(_TXRANGE_CACHE) > 32:
+        _TXRANGE_CACHE.clear()
+    _TXRANGE_CACHE[key] = {"at": now, "rows": rows}
+    _kv_set_envelope("gw:txrange:" + key, rows, _cdrrange_ttl())
+    return rows
+
+
+def _tx_cached_rows(date_from, date_to):
+    """Lignes de transactions brutes des archives « gw:txrange:* »
+    si elles couvrent ENTIÈREMENT [date_from, date_to]; None au
+    moindre doute (couverture partielle, enveloppe absente ou
+    illisible, date de ligne malformée) — l'appelant retombe alors
+    sur la lecture live, inchangée (miroir de _sms_cached_rows)."""
+    keys = _kv_scan_keys("gw:txrange:*")
+    if not keys:
+        return None
+    spans = []
+    for key in keys:
+        parts = key[len("gw:txrange:"):].split(":")
+        if len(parts) != 2:
+            return None
+        spans.append((parts[0], parts[1], key))
+    spans.sort()
+    needed = []
+    cursor = date_from
+    for span_from, span_to, key in spans:
+        if span_from > cursor:
+            break
+        if span_to < cursor:
+            continue
+        needed.append(key)
+        cursor = (datetime.strptime(span_to, "%Y-%m-%d")
+                  + timedelta(days=1)).strftime("%Y-%m-%d")
+        if cursor > date_to:
+            break
+    if cursor <= date_to or not needed:
+        return None
+    merged = []
+    for key in needed:
+        envelope = _kv_get_envelope(key)
+        if envelope is None:
+            return None
+        for row in _rows(envelope["data"]):
+            day = str(row.get("date", ""))[:10]
+            try:
+                datetime.strptime(day, "%Y-%m-%d")
+            except ValueError:
+                return None
+            if date_from <= day <= date_to:
+                merged.append(row)
+    return merged
+
+
+def do_transactions_archive_warm(params):
+    """Archive systématique des transactions fermées, par mois
+    calendaires.
+
+    Même contrat que do_sms_archive_warm : période fermée
+    (aujourd'hui Toronto moins « cdrrange_days » jours, jusqu'à
+    hier), tranches de _archive_month_chunks plafonnées à 13, chaque
+    tranche lue une seule fois chez VoIP.ms (getTransactionHistory,
+    lecture seule) puis servie du cache « gw:txrange:* » avec le
+    TTL des réglages.
+    """
+    days = _cache_settings()["cdrrange_days"]
+    today_str = toronto_today()
+    today = datetime.strptime(today_str, "%Y-%m-%d").date()
+    end = today - timedelta(days=1)
+    start = today - timedelta(days=days)
+    chunks = _archive_month_chunks(start, end)[-13:]
+    out = []
+    total = 0
+    for chunk_from, chunk_to in chunks:
+        rows = _tx_rows(chunk_from.strftime("%Y-%m-%d"),
+                        chunk_to.strftime("%Y-%m-%d"), today_str)
+        out.append({"from": chunk_from.strftime("%Y-%m-%d"),
+                    "to": chunk_to.strftime("%Y-%m-%d"),
+                    "rows": len(rows)})
+        total += len(rows)
+    _log_event("transactions_archive_warm",
                {"days": days, "chunks": len(out), "totalRows": total})
     return {"chunks": out, "totalRows": total, "days": days}
 
@@ -2734,18 +2870,81 @@ def do_voicemail_delete_all(params):
     return api_call("delMessages", mailbox=mailbox)
 
 
-def do_recordings(params):
+# --- Cache court partagé (enregistrements, répertoire) --------------
+# Lectures VoIP.ms lentes dont le contenu bouge peu à court terme :
+# la réponse est cachée L1 mémoire + L2 Redis sous une clé dérivée
+# des paramètres normalisés (même esprit que _calls_cache_key,
+# hachée comme _kv_calls_key), avec le TTL des réponses d'appels
+# (_calls_ttl, réglage « calls_ttl_s »). Seules les réponses
+# calculées sans erreur sont cachées : une exception du calcul
+# remonte telle quelle et ne laisse aucune entrée. Les originaux
+# restent chez VoIP.ms; les copies sont périssables et purgeables
+# (scopes « recordings » / « directory » de cache_purge).
+_RECORDINGS_CACHE = {}
+_DIRECTORY_CACHE = {}
+_SHORT_CACHE_MAX = 128
+
+
+def _norm_days(value, default):
+    # Même normalisation que date_range : entier borné à 1..365,
+    # défaut si la valeur est illisible.
+    try:
+        days = int(value)
+    except (TypeError, ValueError):
+        days = default
+    return max(1, min(days, 365))
+
+
+def _short_cached(cache, kv_prefix, norm, compute):
+    """Réponse de compute() servie du cache court quand elle y est.
+
+    L1 (cette instance) d'abord, puis L2 (autres instances), sinon
+    compute() puis écriture dans les deux couches. Fail-open sur le
+    L2 comme partout : sans Redis, le L1 seul s'applique.
+    """
+    key = json.dumps(norm, sort_keys=True, ensure_ascii=False)
+    now = time.time()
+    ttl = _calls_ttl()
+    entry = cache.get(key)
+    if entry is not None and now - entry["at"] < ttl:
+        return entry["result"]
+    kv_key = kv_prefix + hashlib.sha256(key.encode()).hexdigest()
+    envelope = _kv_get_envelope(kv_key)
+    if envelope is not None and now - envelope["at"] < ttl:
+        if len(cache) > _SHORT_CACHE_MAX:
+            cache.clear()
+        cache[key] = {"at": envelope["at"], "result": envelope["data"]}
+        return envelope["data"]
+    result = compute()
+    if len(cache) > _SHORT_CACHE_MAX:
+        cache.clear()
+    cache[key] = {"at": now, "result": result}
+    _kv_set_envelope(kv_key, result, ttl)
+    return result
+
+
+def _recordings_compute(days):
+    # Liste des enregistrements seulement (métadonnées de
+    # getCallRecordings) : l'audio n'est jamais téléchargé ici.
     sip = env("VOIPMS_SIP_ACCOUNT")
-    if not sip:
-        return {"ok": False, "error": "VOIPMS_SIP_ACCOUNT manquant",
-                "recordings": []}
-    date_from, date_to = date_range(params.get("days"), default=30)
+    date_from, date_to = date_range(days, default=30)
     resp = api_call("getCallRecordings", account=sip,
                     date_from=date_from, date_to=date_to)
     rows = _rows(resp.get("recordings", []) if isinstance(resp, dict) else [])
     return {"recordings": rows[:100], "count": len(rows),
             "total": resp.get("recordsTotal") if isinstance(resp, dict) else None,
             "from": date_from, "to": date_to}
+
+
+def do_recordings(params):
+    sip = env("VOIPMS_SIP_ACCOUNT")
+    if not sip:
+        return {"ok": False, "error": "VOIPMS_SIP_ACCOUNT manquant",
+                "recordings": []}
+    days = _norm_days(params.get("days"), 30)
+    return _short_cached(_RECORDINGS_CACHE, "gw:recordings:",
+                         {"days": days},
+                         lambda: _recordings_compute(days))
 
 
 TRANSACTIONS_EXPORT_MAX_ROWS = 5000
@@ -2762,9 +2961,17 @@ def do_transactions(params):
     if fmt not in ("json", "csv"):
         raise BadParams("format doit valoir json ou csv")
     date_from, date_to = date_range(params.get("days"), default=90)
-    resp = call_list("getTransactionHistory", "transactions", (),
-                     date_from=date_from, date_to=date_to)
-    rows = _rows(resp.get("transactions", []))
+    rows = None
+    if date_to < toronto_today():
+        # Fenêtre entièrement fermée : si les archives transactions
+        # couvrent toute la plage, la copie est servie sans rappeler
+        # getTransactionHistory; au moindre doute, None et la lecture
+        # live ci-dessous reprend, inchangée.
+        rows = _tx_cached_rows(date_from, date_to)
+    if rows is None:
+        resp = call_list("getTransactionHistory", "transactions", (),
+                         date_from=date_from, date_to=date_to)
+        rows = _rows(resp.get("transactions", []))
     rows.sort(key=lambda r: str(r.get("date", "")), reverse=True)
     if fmt == "csv":
         total = len(rows)
@@ -2795,7 +3002,7 @@ DIRECTORY_PARTS = (
 )
 
 
-def do_directory(params):
+def _directory_compute():
     # Lecture seule : chaque partie est tolérante (état vide normal ou
     # erreur rapportée par partie, jamais un 500 global).
     result = {}
@@ -2821,6 +3028,14 @@ def do_directory(params):
     return result
 
 
+def do_directory(params):
+    # Aucun paramètre ne détermine la réponse : la clé normalisée est
+    # constante et la réponse entière vit dans le cache court (voir
+    # _short_cached), le répertoire bougeant très rarement.
+    return _short_cached(_DIRECTORY_CACHE, "gw:directory:", {},
+                         _directory_compute)
+
+
 ACTIONS = {
     "ip": do_ip,
     "ip_status": do_ip_status,
@@ -2833,6 +3048,7 @@ ACTIONS = {
     "cache_settings_set": do_cache_settings_set,
     "archive_warm": do_archive_warm,
     "sms_archive_warm": do_sms_archive_warm,
+    "transactions_archive_warm": do_transactions_archive_warm,
     "server_log": do_server_log,
     "set_sms": do_set_sms,
     "set_routing": do_set_routing,

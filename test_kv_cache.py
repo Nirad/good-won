@@ -751,3 +751,245 @@ class TestServerLog(ListKVTestCase):
         events = admin.do_server_log({})["events"]
         self.assertEqual([e["kind"] for e in events], ["cache_purge"])
         self.assertEqual(events[0]["detail"]["deleted"], 6)
+
+
+class TestTransactionsArchive(ListKVTestCase):
+    """Archives transactions par mois : même contrat que les SMS."""
+
+    @staticmethod
+    def _fake_tx_by_range(query):
+        # Deux lignes par appel, datées aux bords de la plage.
+        def row(day, ammount):
+            return {"date": day + " 10:00:00",
+                    "description": "Tx " + day, "ammount": ammount}
+        return {"status": "success", "transactions": [
+            row(query["date_from"], "-1.10"),
+            row(query["date_to"], "-4.95")]}
+
+    def setUp(self):
+        super().setUp()
+        self.responses["getTransactionHistory"] = self._fake_tx_by_range
+
+    def _warm(self):
+        with mock.patch.object(admin, "toronto_today",
+                               return_value="2026-12-12"):
+            return admin.do_transactions_archive_warm({})
+
+    def test_warm_monthly_chunks_and_cache(self):
+        with mock.patch.object(admin, "toronto_today",
+                               return_value="2026-12-12"):
+            code, payload = self.post("transactions_archive_warm")
+        self.assertEqual(code, 200, payload)
+        result = payload["result"]
+        self.assertEqual(result["days"], 30)
+        self.assertEqual(result["chunks"], [
+            {"from": "2026-11-12", "to": "2026-11-30", "rows": 2},
+            {"from": "2026-12-01", "to": "2026-12-11", "rows": 2},
+        ])
+        self.assertEqual(result["totalRows"], 4)
+        self.assertIn("gw:txrange:2026-11-12:2026-11-30",
+                      self.kv_store)
+        self.assertIn("gw:txrange:2026-12-01:2026-12-11",
+                      self.kv_store)
+        # Un seul getTransactionHistory par tranche, bornes exactes.
+        tx_calls = [(q["date_from"], q["date_to"])
+                    for m, q in self.calls
+                    if m == "getTransactionHistory"]
+        self.assertEqual(tx_calls, [("2026-11-12", "2026-11-30"),
+                                    ("2026-12-01", "2026-12-11")])
+        # L'archivage est journalisé.
+        events = admin.do_server_log({})["events"]
+        self.assertEqual(events[0]["kind"],
+                         "transactions_archive_warm")
+        self.assertEqual(events[0]["detail"]["totalRows"], 4)
+        # Deuxième réchauffement : tout vient du cache, zéro appel.
+        self.calls.clear()
+        again = self._warm()
+        self.assertEqual(again["totalRows"], 4)
+        self.assertEqual(self.calls, [])
+
+    def test_transactions_served_from_archive_when_closed(self):
+        self._warm()
+        admin._reset_perf_caches()
+        self.calls.clear()
+        with mock.patch.object(
+                admin, "date_range",
+                return_value=("2026-11-12", "2026-11-30")), \
+            mock.patch.object(admin, "toronto_today",
+                              return_value="2026-12-12"):
+            result = admin.do_transactions({})
+        self.assertEqual(
+            [r["date"] for r in result["transactions"]],
+            ["2026-11-30 10:00:00", "2026-11-12 10:00:00"])
+        self.assertEqual(result["count"], 2)
+        self.assertNotIn("getTransactionHistory",
+                         self.methods_called())
+
+    def test_transactions_gap_falls_back_to_live(self):
+        self._warm()
+        admin._reset_perf_caches()
+        self.calls.clear()
+        # Fenêtre d'octobre : aucune archive ne la couvre.
+        with mock.patch.object(
+                admin, "date_range",
+                return_value=("2026-10-01", "2026-10-31")), \
+            mock.patch.object(admin, "toronto_today",
+                              return_value="2026-12-12"):
+            result = admin.do_transactions({})
+        self.assertIn("getTransactionHistory", self.methods_called())
+        self.assertEqual(result["count"], 2)
+        # Couverture partielle (début avant la première archive) :
+        # doute = live aussi.
+        self.calls.clear()
+        with mock.patch.object(
+                admin, "date_range",
+                return_value=("2026-11-01", "2026-11-30")), \
+            mock.patch.object(admin, "toronto_today",
+                              return_value="2026-12-12"):
+            admin.do_transactions({})
+        self.assertIn("getTransactionHistory", self.methods_called())
+
+    def test_cache_info_new_groups(self):
+        self.seed_kv("gw:txrange:2026-11-01:2026-11-30", [])
+        self.seed_kv("gw:recordings:" + "b" * 64, {"recordings": []})
+        self.seed_kv("gw:directory:" + "c" * 64, {})
+        code, payload = self.post("cache_info")
+        self.assertEqual(code, 200, payload)
+        groups = {g["id"]: g for g in payload["result"]["groups"]}
+        self.assertEqual(groups["transactions"]["label"],
+                         "Transactions archivées")
+        self.assertEqual(groups["transactions"]["keys"], 1)
+        self.assertEqual(groups["recordings"]["label"],
+                         "Enregistrements (liste)")
+        self.assertEqual(groups["recordings"]["keys"], 1)
+        self.assertEqual(groups["directory"]["label"], "Répertoire")
+        self.assertEqual(groups["directory"]["keys"], 1)
+
+    def test_purge_scope_transactions_only(self):
+        self.seed_kv("gw:txrange:2026-11-01:2026-11-30", [])
+        self.seed_kv("gw:txrange:2026-12-01:2026-12-11", [])
+        self.seed_kv("gw:snapshot", {"status": "ok"})
+        self.kv_store["gw:adminfail:count"] = ("2", time.time() + 900)
+        result = admin.do_cache_purge({"scope": "transactions"})
+        self.assertEqual(result["deleted"], 2)
+        self.assertNotIn("gw:txrange:2026-11-01:2026-11-30",
+                         self.kv_store)
+        self.assertIn("gw:snapshot", self.kv_store)
+        self.assertIn("gw:adminfail:count", self.kv_store)
+
+    def test_purge_all_includes_tx_recordings_directory(self):
+        self.seed_kv("gw:txrange:2026-11-01:2026-11-30", [])
+        self.seed_kv("gw:recordings:" + "b" * 64, {"recordings": []})
+        self.seed_kv("gw:directory:" + "c" * 64, {})
+        self.kv_store["gw:adminfail:count"] = ("2", time.time() + 900)
+        result = admin.do_cache_purge({"scope": "all"})
+        self.assertEqual(result["deleted"], 3)
+        # Il ne reste que la protection, plus le journal qui vient
+        # d'enregistrer la purge elle-même.
+        self.assertEqual(set(self.kv_store),
+                         {"gw:adminfail:count", "gw:log"})
+        for command in self.kv_requests:
+            for part in command[1:]:
+                self.assertFalse(
+                    str(part).startswith("gw:adminfail"), command)
+
+
+class TestShortCache(KVTestCase):
+    """Cache court enregistrements + répertoire (gw:recordings:*,
+    gw:directory:*) : 2e appel sans rappel API, paramètres distincts
+    sans collision, erreur jamais cachée."""
+
+    def post(self, action, params=None):
+        body = json.dumps(
+            {"action": action, "params": params or {}}).encode()
+        return admin.handle_request(
+            "POST", {"X-Admin-Password": ENV["ADMIN_PASSWORD"]}, body)
+
+    def setUp(self):
+        super().setUp()
+        self.responses["getCallRecordings"] = {
+            "status": "success", "recordsTotal": 1, "recordings": [
+                {"uniqueid": "u1", "date": "2026-12-10 09:00:00",
+                 "callerid": "8195550100", "destination": DID,
+                 "duration": "42", "filename": "rec-u1.wav"}]}
+        self.responses.update({
+            "getPhonebook": {"status": "success", "phonebook": [
+                {"name": "Maison", "number": DID}]},
+            "getIVRs": {"status": "no_ivr"},
+            "getRingGroups": {"status": "no_ringgroup"},
+            "getQueues": {"status": "no_queue"},
+            "getTimeConditions": {"status": "no_timecondition"},
+        })
+
+    def test_recordings_second_call_served_from_cache(self):
+        code, payload = self.post("recordings", {"days": 30})
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["result"]["count"], 1)
+        self.assertEqual(self.methods_called().count(
+            "getCallRecordings"), 1)
+        # La copie L2 existe sous le préfixe attendu.
+        self.assertTrue(any(
+            k.startswith("gw:recordings:") for k in self.kv_store))
+        # 2e appel identique : aucun nouvel appel API.
+        self.calls.clear()
+        code, payload = self.post("recordings", {"days": 30})
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["result"]["count"], 1)
+        self.assertEqual(self.calls, [])
+        # Instance froide (L1 vidé) : le L2 sert, toujours sans API.
+        admin._RECORDINGS_CACHE.clear()
+        code, payload = self.post("recordings", {"days": 30})
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["result"]["count"], 1)
+        self.assertEqual(self.calls, [])
+
+    def test_recordings_different_days_no_collision(self):
+        self.post("recordings", {"days": 30})
+        self.post("recordings", {"days": 60})
+        sent = [q for m, q in self.calls if m == "getCallRecordings"]
+        self.assertEqual(len(sent), 2)
+        self.assertNotEqual(sent[0]["date_from"], sent[1]["date_from"])
+        # Chaque fenêtre garde son entrée : répéter l'une ou l'autre
+        # ne rappelle plus l'API.
+        self.calls.clear()
+        self.post("recordings", {"days": 30})
+        self.post("recordings", {"days": 60})
+        self.assertEqual(self.calls, [])
+        keys = [k for k in self.kv_store
+                if k.startswith("gw:recordings:")]
+        self.assertEqual(len(keys), 2)
+
+    def test_recordings_error_not_cached(self):
+        self.responses["getCallRecordings"] = {
+            "status": "ip_not_enabled"}
+        code, _payload = self.post("recordings", {"days": 30})
+        self.assertEqual(code, 502)
+        self.assertFalse(any(
+            k.startswith("gw:recordings:") for k in self.kv_store))
+        # L'erreur n'est pas cachée : la réponse saine suivante est
+        # bien calculée en direct.
+        self.responses["getCallRecordings"] = {
+            "status": "success", "recordings": [], "recordsTotal": 0}
+        code, payload = self.post("recordings", {"days": 30})
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["result"]["count"], 0)
+
+    def test_directory_second_call_served_from_cache(self):
+        code, payload = self.post("directory")
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["result"]["phonebook"]["count"], 1)
+        self.assertEqual(self.methods_called().count(
+            "getPhonebook"), 1)
+        self.assertTrue(any(
+            k.startswith("gw:directory:") for k in self.kv_store))
+        self.calls.clear()
+        code, payload = self.post("directory")
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["result"]["phonebook"]["count"], 1)
+        self.assertEqual(self.calls, [])
+        # Instance froide (L1 vidé) : le L2 sert, toujours sans API.
+        admin._DIRECTORY_CACHE.clear()
+        code, payload = self.post("directory")
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["result"]["phonebook"]["count"], 1)
+        self.assertEqual(self.calls, [])

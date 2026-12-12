@@ -307,6 +307,61 @@ test("handler SMS : échec = state.voipms.error affiché dans la carte", async (
   assert.ok(out.includes("Mot de passe admin incorrect."), "erreur serveur non affichée pour l'archivage SMS");
 });
 
+/* --- Système : Archives transactions (rendu + handler) --- */
+test("rendu module : Système montre Archives transactions après Archives SMS", () => {
+  const st = baseState();
+  st.adminSection = "systeme";
+  const out = makeAdmin(st)();
+  for (const marker of [
+    "Archives transactions</h2>",
+    'data-admin="voipms-tx-archive-warm"', "Archiver les transactions (par mois)",
+  ]) assert.ok(out.includes(marker), "marqueur absent de Système : " + marker);
+  const ordre = ["Archives SMS</h2>", "Archives transactions</h2>", "Cache serveur (Redis)</h2>"]
+    .map((m) => out.indexOf(m));
+  assert.ok(ordre.every((v, i) => v >= 0 && (i === 0 || ordre[i - 1] < v)),
+    "ordre des cartes Système incorrect (transactions) : " + ordre.join(","));
+});
+
+test("handler transactions : succès = résumé + cache_info rafraîchi, groupes génériques", async () => {
+  const { api, calls } = makeSys({
+    results: {
+      transactions_archive_warm: {
+        chunks: [{ from: "2026-11-01", to: "2026-11-30", rows: 12 }, { from: "2026-12-01", to: "2026-12-11", rows: 5 }],
+        totalRows: 17, days: 30,
+      },
+      cache_info: {
+        groups: [
+          { id: "snapshot", label: "Photo du tableau", keys: 1, sizeLabel: "63,6 Ko" },
+          { id: "txarchive", label: "Transactions archivées", keys: 2, sizeLabel: "4,1 Ko" },
+          { id: "recordings", label: "Enregistrements (liste)", keys: 1, sizeLabel: "2,0 Ko" },
+          { id: "directory", label: "Répertoire", keys: 1, sizeLabel: "1,2 Ko" },
+        ],
+        totalKeys: 5, totalSizeLabel: "71,0 Ko", settings: null, region: "yul1", serverTime: "07:00", l1: { calls: 0, cdrrange: 0 },
+      },
+    },
+  });
+  api.handleAdminAction("voipms-tx-archive-warm", { dataset: {} });
+  await flush(); await flush();
+  assert.deepEqual(calls, ["transactions_archive_warm", "cache_info"], "chaîne d'appels inattendue");
+  const out = api.systemSection();
+  assert.ok(out.includes("17 transactions archivées en 2 tranches de mois"), "résumé transactions absent : " + out.slice(0, 400));
+  assert.ok(out.includes("période 2026-11-01 → 2026-12-11"), "période absente du résumé transactions");
+  assert.ok(out.includes("gardées 30 jours"), "durée de garde absente du résumé transactions");
+  assert.ok(out.includes("Transactions archivées"), "groupe « Transactions archivées » non rendu par cacheBlock (générique)");
+  assert.ok(out.includes("Enregistrements (liste)"), "groupe « Enregistrements (liste) » non rendu par cacheBlock (générique)");
+  assert.ok(out.includes("Répertoire"), "groupe « Répertoire » non rendu par cacheBlock (générique)");
+  assert.ok(out.includes("5 clés · 71,0 Ko"), "total du cache absent après rafraîchissement");
+});
+
+test("handler transactions : échec = state.voipms.error affiché dans la carte", async () => {
+  const { api } = makeSys({ results: {}, error: "Mot de passe admin incorrect." });
+  api.handleAdminAction("voipms-tx-archive-warm", { dataset: {} });
+  await flush(); await flush();
+  const out = api.systemSection();
+  const carteTx = out.slice(out.indexOf("Archives transactions</h2>"), out.indexOf("Cache serveur (Redis)</h2>"));
+  assert.ok(carteTx.includes("Mot de passe admin incorrect."), "erreur serveur non affichée pour l'archivage des transactions");
+});
+
 test("journal : auto-chargement unique via scrollAdminChip, événements échappés", async () => {
   const { api, calls } = makeSys({
     results: {

@@ -168,6 +168,21 @@ function archiveSmsBlock(){
   return h+'</section>';
 }
 
+/* Archives transactions : même patron que les Archives SMS — copies
+   des transactions du compte par tranches de mois dans le cache
+   serveur (action transactions_archive_warm), gardées le nombre de
+   jours du réglage « Plages CDR préchargées », puis purgées
+   automatiquement par expiration. Les originaux restent chez
+   VoIP.ms. */
+let archiveTxBusy=false,archiveTxMsg="";
+function archiveTxBlock(){
+  let h=''+SEC+'Archives transactions</h2>'
+  +'<p '+M13+';line-height:1.55;margin:.4rem 0 0">Les transactions du compte sont copiées par tranches de mois dans le cache serveur : elles se consultent alors vite, sans re-télécharger chez VoIP.ms. Chaque archive est gardée le nombre de jours du réglage « Plages CDR préchargées » ci-dessus, puis purgée automatiquement par expiration. Les originaux restent chez VoIP.ms.</p>'
+  +''+BB2+'voipms-tx-archive-warm"'+(archiveTxBusy?" disabled":"")+'>'+(archiveTxBusy?"Archivage en cours…":"Archiver les transactions (par mois)")+'</button>';
+  if(archiveTxMsg)h+='<p '+M13+';line-height:1.55;margin:.5rem 0 0">'+esc(archiveTxMsg)+'</p>';
+  return h+'</section>';
+}
+
 /* Journal du serveur : derniers événements enregistrés côté serveur
    (action server_log, mot de passe admin), chargé tout seul à
    l'ouverture de la section Système quand une session admin existe
@@ -209,6 +224,7 @@ function systemSection(){
   h+='</section>';
   h+=archiveBlock();
   h+=archiveSmsBlock();
+  h+=archiveTxBlock();
   h+=cacheBlock();
   h+=serverLogBlock();
   h+=''+SEC+'Informations</h2><div style="margin-top:.4rem">'
@@ -721,6 +737,7 @@ else if(act==="voipms-cache-purge-cdr"||act==="voipms-cache-purge-all"){const sc
 else if(act==="voipms-cache-settings-save"){const gv=id=>{const el=document.getElementById(id);return el?Number(el.value):NaN};voipmsCall("cache_settings_set",{cdrrange_days:gv("sys-cdrrange"),calls_ttl_s:gv("sys-calls"),stale_ttl_s:gv("sys-stale")}).then(r=>{if(r&&r.settings){if(cacheInfo)cacheInfo.settings=r.settings;cacheMsg=r.available===false?"Redis injoignable : réglages non enregistrés.":"Réglages enregistrés — déjà en vigueur."}else cacheMsg="Échec de l'enregistrement des réglages.";render()})}
 else if(act==="voipms-archive-warm"){archiveBusy=true;archiveMsg="";render();voipmsCall("archive_warm",{}).then(r=>{archiveBusy=false;if(r&&Array.isArray(r.chunks)){const ch=r.chunks;const total=r.totalRows!=null?Number(r.totalRows):ch.reduce((a,c)=>a+(Number(c.rows)||0),0);archiveMsg="Archivage terminé : "+ch.length+" tranche"+(ch.length>1?"s":"")+" de mois · "+total+" appel"+(total>1?"s":"")+" archivé"+(total>1?"s":"")+(ch.length?" · période "+ch[0].from+" → "+ch[ch.length-1].to:"")+(r.days!=null?" · gardées "+r.days+" jours":"")+".";cacheInfo=null;voipmsCall("cache_info",{}).then(i=>{if(i)cacheInfo=i;render()})}else{archiveMsg="Échec de l'archivage : le serveur n'a pas renvoyé le résumé attendu.";render()}})}
 else if(act==="voipms-sms-archive-warm"){archiveSmsBusy=true;archiveSmsMsg="";render();voipmsCall("sms_archive_warm",{}).then(r=>{archiveSmsBusy=false;if(r&&Array.isArray(r.chunks)){const ch=r.chunks;const total=r.totalRows!=null?Number(r.totalRows):ch.reduce((a,c)=>a+(Number(c.rows)||0),0);archiveSmsMsg="Archivage terminé : "+total+" SMS archivé"+(total>1?"s":"")+" en "+ch.length+" tranche"+(ch.length>1?"s":"")+" de mois"+(ch.length?" · période "+ch[0].from+" → "+ch[ch.length-1].to:"")+(r.days!=null?" · gardés "+r.days+" jours":"")+".";cacheInfo=null;voipmsCall("cache_info",{}).then(i=>{if(i)cacheInfo=i;render()})}else{archiveSmsMsg=state.voipms.error||"Échec de l'archivage des SMS : le serveur n'a pas renvoyé le résumé attendu.";render()}})}
+else if(act==="voipms-tx-archive-warm"){archiveTxBusy=true;archiveTxMsg="";render();voipmsCall("transactions_archive_warm",{}).then(r=>{archiveTxBusy=false;if(r&&Array.isArray(r.chunks)){const ch=r.chunks;const total=r.totalRows!=null?Number(r.totalRows):ch.reduce((a,c)=>a+(Number(c.rows)||0),0);archiveTxMsg="Archivage terminé : "+total+" transaction"+(total>1?"s":"")+" archivée"+(total>1?"s":"")+" en "+ch.length+" tranche"+(ch.length>1?"s":"")+" de mois"+(ch.length?" · période "+ch[0].from+" → "+ch[ch.length-1].to:"")+(r.days!=null?" · gardées "+r.days+" jours":"")+".";cacheInfo=null;voipmsCall("cache_info",{}).then(i=>{if(i)cacheInfo=i;render()})}else{archiveTxMsg=state.voipms.error||"Échec de l'archivage des transactions : le serveur n'a pas renvoyé le résumé attendu.";render()}})}
 else if(act==="voipms-server-log-refresh"){serverLogBusy=true;serverLogMsg="";render();voipmsCall("server_log",{}).then(r=>{serverLogBusy=false;if(r){serverLog=r;serverLogMsg=""}else serverLogMsg=state.voipms.error||"Échec de la lecture du journal.";render()})}
 else if(act==="ip-copy"){const ip=adm.dataset.ip||"";const copied=()=>{state.voipms.msg="IP copiée : "+ip;render()};const failed=()=>{state.voipms.msg="Copie impossible ici — copie l'IP à la main.";render()};if(typeof navigator!=="undefined"&&navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(ip).then(copied).catch(failed);else failed()}
 else if(act.startsWith("pin-"))handlePin(act);
