@@ -15,6 +15,8 @@
    Jean-Martin, dans la session admin. */
 let smsPrefillDst="";
 function prefillSmsDst(num){smsPrefillDst=String(num==null?"":num).replace(/\D/g,"");try{const el=typeof document!=="undefined"?document.getElementById("voipms-sms-dst"):null;if(el)el.value=smsPrefillDst}catch(e){}return smsPrefillDst}
+let smsPrefillMsg="";
+function prefillSmsMsg(text){smsPrefillMsg=String(text==null?"":text).slice(0,320);try{const el=typeof document!=="undefined"?document.getElementById("voipms-sms-msg"):null;if(el)el.value=smsPrefillMsg}catch(e){}return smsPrefillMsg}
 
 function adminSubnav(){
   const chip=([id,label])=>'<a class="adminchip'+(state.adminSection===id?" active":"")+'" href="#/admin/'+id+'"'+(state.adminSection===id?' aria-current="page"':"")+">"+label+"</a>";
@@ -221,7 +223,7 @@ function voipmsSection(){
     +''+LF+'voipms-sms-from">De (DID)</label><select '+FD+'voipms-sms-from">'
     +dids.map(x=>'<option value="'+esc(x.did||"")+'">'+esc(maskNum(x.did||""))+'</option>').join("")+'</select>'
     +''+LF+'voipms-sms-dst">À (10 chiffres)</label><input '+FD+'voipms-sms-dst" inputmode="tel" autocomplete="off" placeholder="5145551234" value="'+esc(smsPrefillDst)+'">'
-    +''+LF+'voipms-sms-msg">Message (320 max)</label><textarea '+FD+'voipms-sms-msg" maxlength="320" rows="3"></textarea>'
+    +''+LF+'voipms-sms-msg">Message (320 max)</label><textarea '+FD+'voipms-sms-msg" maxlength="320" rows="3">'+esc(smsPrefillMsg)+'</textarea>'
     +VB("send",v)+'Envoyer le SMS</button>';
     h+=''+ES+''+SEC+'Historique SMS</h2>'
     +savedViewsHTML("sms")
@@ -561,7 +563,7 @@ if(typeof confirm!=="undefined"&&!confirm("Changer le POP de "+fmtNum(did)+" pou
 voipmsCall("set_pop",{did:did,pop:pop}).then(r=>{if(r){state.voipms.msg="POP appliqué pour "+fmtNum(did)+".";audit("VoIP.ms POP","•••-"+did.slice(-4)+" → "+pop);return voipmsCall("status",{})}return null}).then(r=>{if(r)state.voipms.status=r;render()})}
 else if(act==="voipms-send"){const did=fieldVal("voipms-sms-from"),dst=fieldVal("voipms-sms-dst").trim(),message=fieldVal("voipms-sms-msg");
 if(typeof confirm!=="undefined"&&!confirm("Envoyer ce SMS de "+fmtNum(did)+" à "+fmtNum(dst)+" ?\n\n"+message))return;
-voipmsCall("send_sms",{did:did,dst:dst,message:message}).then(r=>{if(r){state.voipms.msg="SMS envoyé à "+fmtNum(dst)+".";audit("VoIP.ms SMS envoyé","vers •••-"+dst.slice(-4))}render()})}
+voipmsCall("send_sms",{did:did,dst:dst,message:message}).then(r=>{if(r){smsPrefillMsg="";state.voipms.msg="SMS envoyé à "+fmtNum(dst)+".";audit("VoIP.ms SMS envoyé","vers •••-"+dst.slice(-4))}render()})}
 else if(act==="voipms-sms-history"){smsF={did:fieldVal("voipms-sms-hist-did"),q:fieldVal("voipms-sms-q").trim(),days:Number(fieldVal("voipms-sms-days"))||90,page:1,size:Number(fieldVal("voipms-sms-size"))||20};lsSet(LS_SMSF,JSON.stringify(smsF));loadSms()}
 else if(act==="voipms-sms-page"){smsF.page=Math.max(1,smsF.page+(Number(adm.dataset.delta)||0));lsSet(LS_SMSF,JSON.stringify(smsF));loadSms()}
 else if(act==="voipms-sms-goto"){const maxP=(state.voipms.smsHist&&state.voipms.smsHist.pages)||1;smsF.page=Math.min(Math.max(1,Number(adm.dataset.page)||1),maxP);lsSet(LS_SMSF,JSON.stringify(smsF));loadSms()}
@@ -586,4 +588,4 @@ else if(act==="reset"){clearAdminSettings();state.adminMsg="Réglages réinitial
 else if(act==="wipe"){if(typeof confirm!=="undefined"&&!confirm("Supprimer notes, journal, photos, NIP et réglages de ce navigateur ?"))return;[LS_NOTES,LS_AUDIT,LS_PHOTOS].forEach(lsDel);state.notes={};state.audit=[];state.localPhotos=[];clearAdminSettings(true);state.pinUnlocked=false;state.adminMsg="Données locales supprimées.";render()}
 }
 
-window.GWAdmin={viewAdmin:viewAdminImpl,scrollAdminChip:scrollAdminChip,maybeAutoIpStatus:maybeAutoIpStatus,handle:handleAdminAction,handlePin:handlePin,smsViewFilters:smsViewFilters,applySmsView:applySmsView,prefillSmsDst:prefillSmsDst};
+window.GWAdmin={viewAdmin:viewAdminImpl,scrollAdminChip:scrollAdminChip,maybeAutoIpStatus:maybeAutoIpStatus,handle:handleAdminAction,handlePin:handlePin,smsViewFilters:smsViewFilters,applySmsView:applySmsView,prefillSmsDst:prefillSmsDst,prefillSmsMsg:prefillSmsMsg};
