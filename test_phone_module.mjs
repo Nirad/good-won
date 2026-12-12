@@ -1540,3 +1540,13 @@ test("mini-script lua : le panneau montre l'éditeur et le bouton Exécuter exé
   await GWPhone.handle("script-run");
   assert.ok(GWPhone.viewPhone().includes("1042"), "le résultat de l'exécution doit s'afficher dans le panneau");
 });
+
+test("mini-script lua : l'exemple choisi s'impose dans le champ après le rendu", async () => {
+  const fields = { "phone-script-src": { value: "ancien script à remplacer" } };
+  const { GWPhone } = makePhone({ fields, store: { ...NATIVE_STORE } });
+  await GWPhone.handle("script-example", { dataset: { idx: "6" } });
+  assert.ok(fields["phone-script-src"].value.includes("boucle for"),
+    "le champ doit contenir l'exemple 7 après le toucher, pas l'ancien texte");
+  assert.ok(GWPhone.viewPhone().includes("boucle for"),
+    "le rendu doit aussi contenir l'exemple 7");
+});
