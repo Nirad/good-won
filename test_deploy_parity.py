@@ -159,7 +159,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent
 # qui force la question.
 PAGES_SYNCED = [
     "index.html", "admin.js", "phone.js", "data.json",
-    "sw.js", "manifest.webmanifest",
+    "sw.js", "manifest.webmanifest", "checkup.js", "views.js",
 ]
 
 # Fichiers racine qui ne sont PAS servis (outillage, exemples) et que
