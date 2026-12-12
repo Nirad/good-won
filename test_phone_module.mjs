@@ -1275,23 +1275,32 @@ test("mini-script lua : variables fournies par le module (manques, journal, cibl
   assert.deepEqual(GWPhone.runScript("print(cible)").out, ["8734730882"]);
 });
 
-test("mini-script lua : exemples prêts — 7 exemples de calcul, aucun ne contient d'action", () => {
+test("mini-script lua : exemples prêts — 7 exemples qui roulent, le 6e est le Plan d'action", () => {
   const { GWPhone } = makePhone({ store: { ...NATIVE_STORE } });
   const exs = GWPhone.scriptExamples;
-  assert.equal(exs.length, 7, "7 exemples de calcul/print, pas " + exs.length);
-  for (const ex of exs) {
-    const codeSansCommentaires = ex.code.split("\n").map((l) => l.replace(/--.*$/, "")).join("\n");
-    assert.ok(!/(^|\n)\s*(call|sms|wait)\b/.test(codeSansCommentaires),
-      "l'exemple « " + ex.title + " » ne doit contenir aucune action call/sms/wait");
+  assert.equal(exs.length, 7, "7 exemples, pas " + exs.length);
+  for (const [i, ex] of exs.entries()) {
     const r = GWPhone.runScript(ex.code);
     assert.equal(r.error, 0, "l'exemple « " + ex.title + " » doit rouler sans erreur : " + r.out.join(" | "));
     assert.ok(r.out.length >= 1, "l'exemple « " + ex.title + " » doit afficher quelque chose");
-    assert.deepEqual(r.steps, [], "l'exemple « " + ex.title + " » est du calcul seulement, steps toujours vide");
+    if (i !== 5)
+      assert.deepEqual(r.steps, [], "l'exemple « " + ex.title + " » est du calcul seulement, steps vide");
   }
   assert.deepEqual(GWPhone.runScript(exs[0].code).out, ["Coût pour 120 minutes : 1.08 $"], "exemple 1, chiffres exacts");
   assert.deepEqual(GWPhone.runScript(exs[2].code).out, ["3661 s = 61 min 1 s"], "exemple 3, décomposition exacte");
-  assert.deepEqual(GWPhone.runScript(exs[5].code).out,
-    ["Moyenne : 20 $", "Après remise de 15 % : 17 $"], "exemple 6 (moyenne et remise), chiffres exacts");
+  /* Exemple 6 : le Plan d'action — le calcul du coût, puis les
+     trois actions collectées dans l'ordre (elles ne partent
+     qu'à l'exécution automatique, pas au runScript). */
+  const plan = GWPhone.runScript(exs[5].code);
+  assert.equal(exs[5].title, "Plan d'action");
+  assert.deepEqual(plan.out.slice(0, 3),
+    ["Après 1 minute(s) : 0.54 $", "Après 2 minute(s) : 1.08 $", "Après 3 minute(s) : 1.62 $"],
+    "exemple 6, le calcul du coût d'abord");
+  assert.deepEqual(plan.steps, [
+    { type: "call", number: "8734730882" },
+    { type: "wait", seconds: 5 },
+    { type: "sms", number: "8734730882", message: "Le coût total est de 1.62 $" },
+  ], "exemple 6, les trois actions collectées dans l'ordre, message assemblé par le calcul");
   const boucle = GWPhone.runScript(exs[6].code);
   assert.equal(boucle.error, 0, "l'exemple de boucle doit rouler sans erreur : " + boucle.out.join(" | "));
   assert.equal(boucle.out[boucle.out.length - 1], "Total : 8.1 $", "exemple 7, total exact");
@@ -1316,53 +1325,198 @@ test("mini-script lua : boucle for — compte, pas, accumulation, imbrication", 
   assert.ok(trop.out[trop.out.length - 1].includes("trop longue"), "le plafond de 1000 tours doit être dit");
 });
 
-test("mini-script lua : les actions sont refusées aussi dans une boucle, nommément", () => {
+test("mini-script lua : les actions sont refusées dans une boucle, nommément, avant de rouler", () => {
   const { GWPhone } = makePhone({ store: { ...NATIVE_STORE } });
   const fake = makeFakeAdapter();
   GWPhone.registerAdapter(fake);
   const r = GWPhone.runScript("for i = 1, 3 do\ncall cible\nend");
   assert.equal(r.error, 2, "l'erreur doit nommer la ligne de l'action");
-  assert.ok(r.out[0].includes("retirées des scripts"), r.out[0]);
-  assert.deepEqual(r.steps, [], "steps toujours vide, aucune étape créée");
+  assert.ok(r.out[0].includes("les actions (call/sms/wait) ne vont pas dans une boucle"), r.out[0]);
+  assert.deepEqual(r.steps, [], "aucune étape créée : le refus est statique, avant le premier tour");
   assert.deepEqual(fake.calls.filter((c) => c[0] === "call"), [], "et évidemment aucun appel");
+  /* Scan statique : même un print AVANT l'action dans le corps
+     ne roule pas — le refus précède toute exécution du corps. */
+  const avant = GWPhone.runScript("for i = 1, 3 do\nprint(i)\nwait 5\nend");
+  assert.equal(avant.error, 3, "l'erreur nomme la ligne du wait, pas celle du for");
+  assert.deepEqual(avant.out,
+    ["Erreur ligne 3 : les actions (call/sms/wait) ne vont pas dans une boucle"],
+    "rien du corps n'a roulé : le scan passe avant");
+  /* Boucle imbriquée : l'action au fond est refusée pareil. */
+  const imbrique = GWPhone.runScript("for i = 1, 2 do\nfor j = 1, 2 do\nsms cible, \"x\"\nend\nend");
+  assert.equal(imbrique.error, 3);
+  assert.ok(imbrique.out[0].includes("ne vont pas dans une boucle"), imbrique.out[0]);
+  /* Mais une affectation à une variable nommée « call » dans
+     une boucle reste du calcul, pas une action. */
+  const varOk = GWPhone.runScript("s = 0\nfor i = 1, 3 do\ncall = i\ns = s + call\nend\nprint(s)");
+  assert.equal(varOk.error, 0, varOk.out.join(" | "));
+  assert.deepEqual(varOk.out, ["6"]);
 });
 
-test("mini-script lua : call/sms/wait retirés — erreur nommée par ligne, steps vide, aucun appel", () => {
+test("mini-script lua : call/wait/sms — étapes collectées et validées, rien ne part au run", () => {
   const { GWPhone } = makePhone({ store: { ...NATIVE_STORE } });
   const fake = makeFakeAdapter();
   GWPhone.registerAdapter(fake);
-  for (const [src, ligne] of [["call 5141112222", 1], ["wait 30", 1], ["sms 5141112222, \"allo\"", 1], ["x = 1\ncall cible", 2], ["print(1)\nwait 5", 2]]) {
+  const plan = GWPhone.runScript("call 5141112222\nwait 30\nsms 8195556666, \"allo\"");
+  assert.equal(plan.error, 0, plan.out.join(" | "));
+  assert.deepEqual(plan.steps, [
+    { type: "call", number: "5141112222" },
+    { type: "wait", seconds: 30 },
+    { type: "sms", number: "8195556666", message: "allo" },
+  ], "les trois actions, dans l'ordre du script");
+  assert.deepEqual(plan.out, [
+    "Action 1 : appeler le 5141112222",
+    "Action 2 : attendre 30 s",
+    "Action 3 : SMS au 8195556666 : « allo »",
+  ], "chaque action collectée est annoncée dans la sortie");
+  /* La cible fournie par le module se résout comme un numéro. */
+  assert.deepEqual(GWPhone.runScript("call cible").steps, [{ type: "call", number: "8734730882" }]);
+  /* Le message du sms peut être assemblé par le calcul. */
+  assert.deepEqual(
+    GWPhone.runScript("t = 1.62\nsms cible, \"Total : \" .. t .. \" $\"").steps,
+    [{ type: "sms", number: "8734730882", message: "Total : 1.62 $" }]);
+  /* runScript ne fait que collecter : l'adaptateur n'a rien reçu. */
+  assert.deepEqual(fake.calls, [], "la collecte ne doit composer AUCUN appel");
+  /* Validations : chacune refuse nommément, à sa ligne. */
+  for (const [src, bout] of [
+    ["call 123", "au moins 7 chiffres"],
+    ["call \"abc\"", "au moins 7 chiffres"],
+    ["wait 0", "entre 1 et 3600"],
+    ["wait 3601", "entre 1 et 3600"],
+    ["wait \"cinq\"", "entre 1 et 3600"],
+    ["sms 5141112222 \"allo\"", "« , » attendu"],
+    ["sms 5141112222, \"\"", "message non vide"],
+    ["sms 123, \"allo\"", "au moins 7 chiffres"],
+    ["sms 5141112222, \"" + "x".repeat(321) + "\"", "320 caractères max"],
+  ]) {
     const r = GWPhone.runScript(src);
-    assert.equal(r.error, ligne, "« " + src.split("\n")[0] + " » : l'erreur doit nommer la ligne " + ligne);
-    assert.ok(r.out[r.out.length - 1].includes("les actions (call/sms/wait) sont retirées des scripts"),
-      "le message doit dire que les actions sont retirées : " + r.out.join(" | "));
-    assert.ok(r.out[r.out.length - 1].includes("boutons du téléphone"),
-      "le message doit pointer vers les boutons : " + r.out.join(" | "));
-    assert.deepEqual(r.steps, [], "steps toujours vide");
+    assert.equal(r.error, 1, "« " + src.slice(0, 24) + "… » doit échouer à la ligne 1");
+    assert.ok(r.out[r.out.length - 1].includes(bout),
+      "« " + src.slice(0, 24) + "… » : le refus doit dire « " + bout + " » : " + r.out.join(" | "));
   }
-  assert.deepEqual(fake.calls, [], "l'exécution d'un script ne doit composer AUCUN appel");
   /* Une variable nommée comme une action reste utilisable en calcul. */
   const ok = GWPhone.runScript("call = 3\nprint(call * 2)");
   assert.equal(ok.error, 0);
   assert.deepEqual(ok.out, ["6"], "l'affectation à une variable nommée « call » n'est pas une action");
+  assert.deepEqual(ok.steps, []);
 });
 
-test("mini-script lua : aucun plan après Exécuter — l'erreur des actions s'affiche, rien ne compose", async () => {
+/* Faux GWAdmin : l'envoi SMS du module Admin, épinglé pour
+   prouver le branchement du runner (jamais un vrai envoi). */
+function makeFakeAdmin(order, res) {
+  const smsCalls = [];
+  return {
+    smsCalls,
+    async sendSms(did, dst, message) {
+      smsCalls.push([did, dst, message]);
+      if (order) order.push("sms:" + dst);
+      return res || { ok: true, result: { status: "success" } };
+    },
+  };
+}
+
+test("mini-script lua : exécution automatique — call, wait, sms partent dans l'ordre sur Exécuter", async () => {
+  const order = [];
+  const fakeAdmin = makeFakeAdmin(order);
   const fields = {
     "phone-number": { value: "" },
-    "phone-script-src": { value: "call 5141112222\nwait 3600\nsms 8195556666, \"test plan\"" },
+    "phone-script-src": { value: "call 5141112222\nwait 1\nsms 8195556666, \"allo script\"" },
   };
-  const { GWPhone } = makePhone({ fields, store: { "goodone.phone.adapter": "fake" } });
+  const { GWPhone } = makePhone({
+    fields,
+    store: { "goodone.phone.adapter": "fake" },
+    winExtra: { GWAdmin: fakeAdmin },
+  });
+  const fake = makeFakeAdapter();
+  const origCall = fake.call.bind(fake);
+  fake.call = (num) => { order.push("call:" + num); return origCall(num); };
+  GWPhone.registerAdapter(fake);
+  await GWPhone.init();
+
+  const ss = makeSessionStorage({ "goodone.adminPassword": "pw-admin" });
+  await withNativeEnv({ ss }, async () => {
+    await GWPhone.handle("script-run");
+  });
+
+  assert.deepEqual(fake.calls.filter((c) => c[0] === "call"), [["call", "5141112222"]],
+    "l'action call doit composer une fois, avec le bon numéro, via l'adaptateur");
+  assert.deepEqual(fakeAdmin.smsCalls, [["8734730882", "8195556666", "allo script"]],
+    "l'action sms doit envoyer une fois, depuis le DID cible, via GWAdmin.sendSms");
+  assert.deepEqual(order, ["call:5141112222", "sms:8195556666"],
+    "les actions partent dans l'ordre du script");
+  const out = GWPhone.viewPhone();
+  assert.ok(out.includes("Appel lancé vers le 5141112222"), "le journal doit dire l'appel lancé : " + out.slice(0, 400));
+  assert.ok(out.includes("Attente de 1 s terminée"), "le journal doit dire l'attente terminée");
+  assert.ok(out.includes("SMS envoyé au 8195556666"), "le journal doit dire le SMS envoyé");
+  assert.ok(!out.includes('data-phone="plan-'), "aucun bouton d'étape de plan ne doit exister : l'exécution est automatique");
+  assert.equal(GWPhone.scriptRunning(), false, "le garde-fou doit être relâché après le run");
+});
+
+test("mini-script lua : exécution automatique — SMS sans session Admin, erreur nommée, envoi jamais tenté", async () => {
+  const fakeAdmin = makeFakeAdmin(null);
+  const fields = {
+    "phone-number": { value: "" },
+    "phone-script-src": { value: "sms 8195556666, \"allo\"" },
+  };
+  const { GWPhone } = makePhone({
+    fields,
+    store: { "goodone.phone.adapter": "fake" },
+    winExtra: { GWAdmin: fakeAdmin },
+  });
   const fake = makeFakeAdapter();
   GWPhone.registerAdapter(fake);
   await GWPhone.init();
 
+  const ss = makeSessionStorage(); /* aucun mot de passe admin en session */
+  await withNativeEnv({ ss }, async () => {
+    await GWPhone.handle("script-run");
+  });
+
+  assert.deepEqual(fakeAdmin.smsCalls, [], "sans session Admin, l'envoi ne doit même pas être tenté");
+  const out = GWPhone.viewPhone();
+  /* La sortie du script est échappée (esc) dans le HTML : les
+     apostrophes du message y sont en &#39;. */
+  assert.ok(out.includes("SMS non envoyé : déverrouille l&#39;Admin d&#39;abord"),
+    "l'erreur nommée doit s'afficher : " + out.slice(0, 400));
+});
+
+test("mini-script lua : exécution automatique — l'erreur d'envoi réelle est journalisée (invalid_dst)", async () => {
+  const fakeAdmin = makeFakeAdmin(null, { ok: false, error: "VoIP.ms a retourné une erreur : invalid_dst" });
+  const fields = {
+    "phone-number": { value: "" },
+    "phone-script-src": { value: "sms 8734730882, \"vers mon propre DID\"" },
+  };
+  const { GWPhone } = makePhone({
+    fields,
+    store: { "goodone.phone.adapter": "fake" },
+    winExtra: { GWAdmin: fakeAdmin },
+  });
+  const fake = makeFakeAdapter();
+  GWPhone.registerAdapter(fake);
+  await GWPhone.init();
+
+  const ss = makeSessionStorage({ "goodone.adminPassword": "pw-admin" });
+  await withNativeEnv({ ss }, async () => {
+    await GWPhone.handle("script-run");
+  });
+
+  assert.equal(fakeAdmin.smsCalls.length, 1, "l'envoi doit être tenté une fois");
+  const out = GWPhone.viewPhone();
+  assert.ok(out.includes("SMS non envoyé au 8734730882"), "l'échec doit être journalisé : " + out.slice(0, 400));
+  assert.ok(out.includes("invalid_dst"), "la vraie erreur renvoyée doit apparaître, pas un message générique");
+});
+
+test("mini-script lua : exécution automatique — ligne non connectée, l'appel non lancé est dit honnêtement", async () => {
+  const fields = {
+    "phone-number": { value: "" },
+    "phone-script-src": { value: "call 5141112222" },
+  };
+  /* Adaptateur natif réel, sans SDK : call() retourne null,
+     exactement comme quand la ligne n'est pas connectée. */
+  const { GWPhone } = makePhone({ fields, store: { ...NATIVE_STORE } });
   await GWPhone.handle("script-run");
   const out = GWPhone.viewPhone();
-  assert.ok(out.includes("retirées des scripts"), "l'erreur nommée doit s'afficher après Exécuter : " + out.slice(0, 400));
-  assert.ok(!out.includes("Plan d'action"), "aucun plan ne doit plus s'afficher");
-  assert.ok(!out.includes('data-phone="plan-'), "aucun bouton d'étape de plan ne doit rester");
-  assert.deepEqual(fake.calls.filter((c) => c[0] === "call"), [], "aucun appel ne doit partir de l'exécution du script");
+  assert.ok(out.includes("Appel non lancé vers le 5141112222 : le téléphone n&#39;est pas connecté"),
+    "le journal doit dire honnêtement que l'appel n'est pas parti : " + out.slice(0, 400));
 });
 
 test("mini-script lua : un bouton d'exemple charge l'exemple dans l'éditeur, sans l'exécuter", async () => {
