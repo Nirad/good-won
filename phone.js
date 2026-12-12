@@ -1454,7 +1454,49 @@ function phoneTestHTML() {
     body = '<p style="font-size:14px;line-height:1.55;margin:0 0 .8rem">Test terminé ✔<br>Appel 1 : <b>' + esc(fmtT(t.t1)) + '</b> · Appel 2 : <b>' + esc(fmtT(t.t2)) + '</b><br>Écart entre les départs : <b>' + esc(ecart) + ' s</b> (délai de 5,0 s après la fin de l\'appel 1, plus ton temps de toucher).<br><span class="muted">Dis « reçu » à Gazizazi : elle confirme les deux appels au CDR.</span></p>'
       + '<button class="btn ghost" data-phone="test-reset">Recommencer</button>';
   }
-  return '<section class="card admin-section"><h2>Test 2 appels — SDK + script</h2>' + body + "</section>";
+  return '<div class="phone-script"><h3 style="margin:0 0 .5rem">Test 2 appels — SDK + script</h3>' + body + "</div>";
+}
+
+/* ---------- Bloc « Scripts d'action » (2026-12-12) ----------
+   Le bloc qui regroupe les scripts du panneau Téléphone :
+   des suites d'actions préparées d'avance. Chaque script
+   arme ses étapes, chronomètre et journalise — mais un
+   script ne compose JAMAIS tout seul : chaque appel part
+   du toucher de Jean-Martin, exactement comme le bouton
+   Appeler ordinaire. Mode natif seulement : l'adaptateur
+   délégué ne compose pas dans la page, le bloc y serait
+   des faux boutons. */
+function phoneScriptsHTML() {
+  const adapter = phoneAdapter();
+  if (!adapter || adapter.mode !== "native") return "";
+  let h = '<section class="card admin-section"><h2>Scripts d\'action</h2>'
+    + '<p class="muted" style="font-size:13.5px;line-height:1.55;margin:0 0 .9rem">Des suites d\'actions préparées d\'avance : le script arme les étapes, chronomètre et journalise — <b>chaque appel part de ton toucher</b>, jamais tout seul.</p>';
+  h += phoneTestHTML();
+  h += phoneRecallScriptHTML();
+  return h + "</section>";
+}
+
+/* Script « Rappeler le dernier manqué » : prend la tête de
+   la liste « À rappeler » (dérivée du journal du module)
+   et l'offre prête à composer d'un toucher — le bouton
+   réutilise l'action callback-call ordinaire. Rien en
+   attente = le script le dit, il n'invente aucun numéro. */
+function phoneRecallScriptHTML() {
+  const rows = phoneCallbackList();
+  let body = "";
+  if (!rows.length) {
+    body = '<p class="muted" style="font-size:14px;line-height:1.55;margin:0">Aucun manqué en attente dans le journal du module : rien à rappeler. Le premier entrant manqué, refusé ou échoué vu par le module apparaîtra ici, prêt à rappeler d\'un toucher.</p>';
+  } else {
+    const r = rows[0];
+    const label = r.name ? esc(r.name) + " (" + esc(r.number) + ")" : esc(r.number);
+    body = '<p style="font-size:14px;line-height:1.55;margin:0 0 .8rem">Dernier manqué en attente : <b>' + label + '</b> <span class="muted" style="font-size:13px">— '
+      + esc(PHONE_CALLBACK_WORDS[r.result] || r.result) + " · " + esc(phoneCallbackWhen(r.lastAt))
+      + (r.count > 1 ? " · ×" + r.count : "")
+      + (rows.length > 1 ? " · " + (rows.length - 1) + " autre(s) en attente dans « À rappeler » ci-dessous" : "")
+      + "</span></p>"
+      + '<button class="btn" data-phone="callback-call" data-num="' + esc(r.number) + '">Composer le rappel</button>';
+  }
+  return '<div class="phone-script" style="margin-top:1rem;border-top:1px solid #1d2c4d;padding-top:.9rem"><h3 style="margin:0 0 .5rem">Rappeler le dernier manqué</h3>' + body + "</div>";
 }
 
 /* Pré-composition depuis l'extérieur (GWPhone.prefill) : le cœur
@@ -1767,7 +1809,7 @@ function viewPhoneImpl() {
   } else {
     h += '<section class="card admin-section"><h2>Ligne</h2>' + phoneNativeHTML(adapter, st) + "</section>";
   }
-  h += phoneTestHTML();
+  h += phoneScriptsHTML();
   h += phoneCallbackHTML();
   h += phoneAudioReceptionHTML();
   if (!phoneSimple()) h += phoneSettingsHTML(adapter, st);

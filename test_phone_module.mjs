@@ -1193,3 +1193,47 @@ test("test 2 appels : carte absente en mode délégué (le délégué ne compose
   assert.ok(!GWPhone.viewPhone().includes("Test 2 appels — SDK + script"),
     "la carte de test ne doit pas apparaître en mode délégué");
 });
+
+/* --- Bloc « Scripts d'action » (2026-12-12) : le bloc regroupe
+   les scripts du panneau; le script de rappel prend la tête de
+   la liste « À rappeler » et compose via l'action ordinaire,
+   seulement sur le toucher. --- */
+test("scripts d'action : le bloc regroupe les scripts en mode natif, absent en mode délégué", () => {
+  const nat = makePhone({ store: { ...NATIVE_STORE } });
+  const out = nat.GWPhone.viewPhone();
+  assert.ok(out.includes("Scripts d'action"), "le bloc Scripts d'action est absent du panneau natif");
+  assert.ok(out.includes("Test 2 appels — SDK + script"), "le test 2 appels doit vivre dans le bloc");
+  assert.ok(out.includes("Rappeler le dernier manqué"), "le script de rappel est absent du bloc");
+  const del = makePhone({ store: { "goodone.phone.adapter": "siperb" } });
+  assert.ok(!del.GWPhone.viewPhone().includes("Scripts d'action"),
+    "le bloc ne doit pas apparaître en mode délégué (faux boutons)");
+});
+
+test("scripts d'action : rappel du dernier manqué — vide dit vide, un manqué offre le rappel, le toucher compose", async () => {
+  const vide = makePhone({ store: { ...NATIVE_STORE } });
+  assert.ok(vide.GWPhone.viewPhone().includes("rien à rappeler"),
+    "sans manqué en attente, le script doit le dire au lieu d'inventer un numéro");
+
+  const now = Date.now();
+  const seed = [
+    bilan(isoAt(now - 1 * H_MS), "5141112222", "in", "missed"),
+    bilan(isoAt(now - 2 * H_MS), "5141112222", "in", "missed"),
+    bilan(isoAt(now - 3 * H_MS), "8195556666", "in", "failed"),
+  ];
+  const fields = { "phone-number": { value: "" } };
+  const { GWPhone } = makePhone({
+    fields,
+    store: { "goodone.phone.adapter": "fake", "goodone.phone.callLog": JSON.stringify(seed) },
+  });
+  const fake = makeFakeAdapter();
+  GWPhone.registerAdapter(fake);
+  await GWPhone.init();
+  const out = GWPhone.viewPhone();
+  assert.ok(out.includes("Composer le rappel"), "le bouton de rappel est absent");
+  assert.ok(out.includes("5141112222"), "le dernier manqué (le plus récent) doit être celui offert");
+  assert.ok(out.includes("×2"), "les deux manqués du même numéro doivent être comptés");
+
+  await GWPhone.handle("callback-call", { dataset: { num: "5141112222" } });
+  assert.deepEqual(fake.calls.filter((c) => c[0] === "call"), [["call", "5141112222"]],
+    "le toucher sur « Composer le rappel » doit composer le numéro via l'adaptateur, rien avant");
+});
