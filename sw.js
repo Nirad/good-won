@@ -1,7 +1,7 @@
 /* Good won — service worker
    Coquille précachée; données toujours réseau d'abord (le cache ne sert
    que de repli hors-ligne). */
-const CACHE = 'good-won-v5';
+const CACHE = 'good-won-v6';
 const SHELL = [
   '/',
   '/index.html',
