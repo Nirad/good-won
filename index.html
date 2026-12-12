@@ -400,8 +400,7 @@ const res=await publicCalls({period:f.period,direction:{inbound:"in",outbound:"o
 state.cL=false;
 if(res&&Array.isArray(res.items)){state.cD=res;state.cP=res.page||state.cP;render();return}
 state.cD=null;state.cE="Le serveur n'a pas répondu. Vérifie ta connexion, puis réessaie.";render()}
-/* Phase 3 : voie publique générique (patron publicCalls). Échec : null — l'UI affiche
-   alors son repli honnête, jamais de données inventées. */
+/* Phase 3 : voie publique générique. Échec : null — repli honnête. */
 async function publicAction(action,params){
 try{
 const r=await fetch("./api/admin",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:action,params:params||{}})});
@@ -410,21 +409,22 @@ if(!r.ok||!payload||!payload.ok)return null;
 return payload.result;
 }catch(e){return null}
 }
-/* --- Phase 3 (A) : fil d'activité unifié ---
-   « public_activity » fusionne appels + SMS des 7 derniers jours.
-   Contrat : {periodDays,from,to,total,count,truncated,events}
-   (+ stale/staleReason/cacheAgeSeconds en repli). Événement appel :
-   {kind:"call",date,direction,status:"answered"|"missed"|"failed",
-   cause,callerid,destination,description,durationSeconds,total}.
-   Événement SMS : {kind:"sms",date,direction,status,did} — AUCUN
-   corps, AUCUN correspondant : c'est tout ce qui est rendu.
-   Le filtre Appels/SMS se fait ici, sur le fil déjà chargé. */
+/* --- Phase 3 (A) : fil d'activité unifié (« public_activity ») ---
+   Appels + SMS des 7 derniers jours. Contrat : {periodDays,from,
+   to,total,count,truncated,events} (+ stale en repli). Appel :
+   {kind,date,direction,status,cause,callerid,destination,
+   description,durationSeconds,total}. SMS : {kind,date,direction,
+   status,did} — métadonnées seulement, AUCUN corps ni
+   correspondant : c'est tout ce qui est rendu. */
 let activityLoadInFlight=false;
 function reloadActivity(){if(activityLoadInFlight)return;activityLoadInFlight=true;loadActivity().catch(()=>{}).then(()=>{activityLoadInFlight=false})}
 async function loadActivity(){
-state.actL=true;state.actE="";render();
-const res=await publicAction("public_activity",{});
-state.actL=false;
+state.actL=true;state.actE="";state.actSlow=false;render();
+const slowT=setTimeout(()=>{if(state.actL){state.actSlow=true;render()}},6000);
+let capT=null;
+const res=await Promise.race([publicAction("public_activity",{}),new Promise(r=>{capT=setTimeout(()=>r(null),90000)})]);
+clearTimeout(slowT);clearTimeout(capT);
+state.actL=false;state.actSlow=false;
 if(res&&Array.isArray(res.events)){state.actD=res;render();return}
 state.actD=null;state.actE="Le fil d'activité n'est pas encore disponible côté serveur. Les appels restent consultables dans la vue Appels ci-dessus.";render()}
 function actNumber(ev){if(!ev)return"";if(ev.kind==="sms")return String(ev.did||"");return String(ev.direction==="inbound"?ev.callerid||"":ev.destination||"")}
@@ -438,13 +438,10 @@ if(ev.status==="failed")return '<span class="pill rose">Échoué</span>';
 return '<span class="pill gray">'+esc(ev.status||"—")+"</span>"}
 /* --- Phase 4 (produit) : Appeler / Texter sur chaque ligne ---
    « Appeler » ouvre le panneau d'appel pré-composé via la
-   méthode prefill du module, quand il est présent : sans lui,
-   le bouton n'existe tout simplement pas (ligne taguée, comme
-   tout l'accrochage du module). « Texter » ouvre le composeur
-   SMS de l'Admin (méthode prefillSmsDst) avec le numéro
-   pré-rempli. Ni l'un ni l'autre ne déclenche d'appel ni
-   d'envoi : raccourcis de composition, le geste final reste
-   à Jean-Martin. */
+   méthode prefill du module, quand il est présent (sans lui,
+   pas de bouton). « Texter » ouvre le composeur SMS de l'Admin
+   (prefillSmsDst), numéro pré-rempli. Raccourcis de
+   composition : ni appel ni envoi n'est déclenché d'ici. */
 function callTextBtnsHTML(dg){
 if(!dg||dg.length<7)return"";
 let h='<div style="margin-top:.25rem">';
@@ -480,7 +477,7 @@ let h=''+SC+'Activité — appels et SMS</h2><p class="sub" style="margin-bottom
 h+='<div style="margin-bottom:.7rem"><span class="seg" role="group" aria-label="Filtrer le fil">'+[["all","Tous"],["call","Appels seulement"],["sms","SMS seulement"]].map(([v,l])=>'<button data-act-kind="'+v+'" class="'+(f.kind===v?"active":"")+'" aria-pressed='+(f.kind===v)+">"+l+"</button>").join("")+"</span></div>";
 h+=savedViewsHTML("activity");
 if(!ad){
-h+=state.actE?'<p '+M14+';margin:.6rem 0">'+esc(state.actE)+'</p><button class="btn" data-act-retry>Réessayer</button>':'<p '+M14+';margin:.6rem 0" aria-live="polite">Chargement…</p>';
+h+=state.actE?'<p '+M14+';margin:.6rem 0">'+esc(state.actE)+'</p><button class="btn" data-act-retry>Réessayer</button>':'<p '+M14+';margin:.6rem 0" aria-live="polite">Chargement…'+(state.actSlow?' Le premier chargement peut prendre un moment : le serveur prépare 7 jours d’appels et de SMS.':'')+'</p>';
 return h+ES;
 }
 h+='<p class="muted" style="font-size:12.5px;line-height:1.5;margin:.2rem 0 0">Fil serveur · '+esc(ad.total!=null?ad.total:(ad.events||[]).length)+" événements · du "+esc(ad.from||"")+" au "+esc(ad.to||"")+(ad.truncated?" · plafonné : seuls les événements récents sont affichés":"")+(ad.stale?" · serveur injoignable : dernière copie connue affichée":"")+"</p>";
