@@ -370,26 +370,24 @@ function balanceForecast(){const d=state.data;if(!d)return null;const bal=Number
 function forecastText(){const f=balanceForecast();if(!f)return"Prévision : pas calculable (coût du jour à 0 $ ou solde épuisé).";const days=f.days<1?nf.format(Math.round(f.days*24))+" h":new Intl.NumberFormat("fr-CA",{maximumFractionDigits:1}).format(f.days)+" jours";return"≈ "+days+" de solde au rythme d'aujourd'hui (base : coût du jour, "+money4(f.cost)+"), hors frais mensuels. Estimation."}
 function downloadCallsCsv(list){const rows=[["date","direction","de","vers","statut","duree_secondes","cout","description"]].concat(list.map(call=>{const inbound=callIsInbound(call);return[call.date,inbound?"entrant":"sortant",state.mask?maskNum(String(call.callerid||"").replace(/\D/g,"")):String(call.callerid||""),state.mask?maskNum(call.destination):String(call.destination||""),call.disposition,Number(call.durationSeconds)||0,Number(call.total)||0,call.description||""]}));const stamp=String((state.data&&state.data.measuredAt)||"").slice(0,10)||"export";downloadFile("appels-"+stamp+".csv","\ufeff"+rows.map(r=>r.map(csvCell).join(",")).join("\n"),"text/csv;charset=utf-8");audit("Export","appels affichés CSV ("+list.length+")")}
 function exportShownCalls(){const cd=state.cD;if(cd&&cd.items.length)downloadCallsCsv(cd.items)}
-/* Export CDR complet : la voie publique applique les mêmes filtres
-   que la liste et renvoie TOUS les appels correspondants en CSV
-   (plafonné à 31 jours et 5 000 lignes, signalé si tronqué). */
+/* Export CDR complet via la voie publique (mêmes filtres, CSV). */
 async function exportAllCalls(){const f=state.cF;
 const res=await publicCalls({period:f.period,direction:{inbound:"in",outbound:"out"}[f.direction]||"all",disposition:f.status,query:f.q,format:"csv"});
 if(res&&typeof res.csv==="string"){downloadFile("appels-filtres.csv","\ufeff"+res.csv,"text/csv;charset=utf-8");audit("Export","CDR complet CSV ("+res.count+" appels"+(res.truncated?", tronqué à 5 000":"")+")");state.cE=res.truncated?"Export tronqué à 5 000 appels (plafond serveur).":""}
 else{state.cE="Export impossible : le serveur n'a pas répondu."}
 render()}
-/* Appels paginés : TOUJOURS le CDR serveur, via la voie publique
-   « public_calls » (aucun mot de passe, aucune session admin). Le
-   serveur filtre, pagine et totalise sur tout le jeu filtré. */
+/* Appels paginés : toujours le CDR serveur, via « public_calls ». */
 const CALLS_PAGE_SIZE=20;
 function callIsInbound(call){if(call.direction)return call.direction==="inbound";if(String(call.description||"").toUpperCase().startsWith("IN"))return true;const dest=String(call.destination||"");return((state.data&&state.data.dids)||[]).some(x=>x.number===dest)}
 async function publicCalls(params){
-try{
+const attempt=async()=>{
 const r=await fetch("./api/admin",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"public_calls",params:params||{}})});
 const payload=await r.json().catch(()=>null);
-if(!r.ok||!payload||!payload.ok)return null;
-return payload.result;
-}catch(e){return null}
+return (!r.ok||!payload||!payload.ok)?null:payload.result};
+/* Lecture seule : un accrochage = un réessai auto après 900 ms. */
+try{const f=await attempt();if(f)return f}catch(e){}
+await new Promise(res=>setTimeout(res,900));
+try{return await attempt()}catch(e){return null}
 }
 let callsLoadInFlight=false;
 function reloadCalls(){if(callsLoadInFlight)return;callsLoadInFlight=true;loadCalls().catch(()=>{}).then(()=>{callsLoadInFlight=false})}
