@@ -1426,7 +1426,9 @@ function phoneTestSync() {
 }
 function phoneTestHTML() {
   const adapter = phoneAdapter();
-  if (!adapter || adapter.id !== "siperb-native") return "";
+  /* Mode natif seulement : l'adaptateur délégué ne peut pas
+     composer dans la page, la carte y serait un faux bouton. */
+  if (!adapter || adapter.mode !== "native") return "";
   phoneTestSync();
   const t = phoneCallTest;
   const target = phoneTestTarget();

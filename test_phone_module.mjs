@@ -1151,3 +1151,45 @@ test("phase5 lot2 bilan 7 jours : journal vide → limite dite, aucun chiffre in
   assert.ok(GWPhone.viewPhone().includes("Aucun rappel en attente"),
     "l'état vide de la section À rappeler n'est pas dit");
 });
+
+/* --- Test 2 appels assisté (2026-12-12) : SDK couplé au script de
+   test. Le script arme les étapes et le délai, mais chaque appel
+   part d'un handle explicite — jamais d'un minuteur. --- */
+test("test 2 appels : étapes pilotées par les touchers, délai armé après l'appel 1, aucun appel pendant le délai", async () => {
+  const fields = { "phone-number": { value: "" } };
+  const { GWPhone } = makePhone({ fields, store: { "goodone.phone.adapter": "fake" } });
+  const fake = makeFakeAdapter();
+  GWPhone.registerAdapter(fake);
+  await GWPhone.init();
+
+  const out = GWPhone.viewPhone();
+  assert.ok(out.includes("Test 2 appels — SDK + script"), "la carte de test est absente en mode natif");
+  assert.ok(out.includes('data-phone="test-start"'), "le bouton Démarrer est absent");
+  assert.equal(GWPhone.testTarget(), "8734730882", "la cible doit être le propre DID (réglage de rappel par défaut)");
+
+  await GWPhone.handle("test-start");
+  assert.equal(GWPhone.testState().step, "ready1");
+
+  await GWPhone.handle("test-call");
+  assert.deepEqual(fake.calls.filter((c) => c[0] === "call"), [["call", "8734730882"]],
+    "l'appel 1 doit composer la cible via l'adaptateur");
+  assert.equal(GWPhone.testState().step, "dialed1");
+  assert.ok(GWPhone.testState().t1 > 0, "l'heure de départ de l'appel 1 n'est pas journalisée");
+
+  fake.emit("ended", { sessionId: "sess1", durationSeconds: 5, reason: "raccroché" });
+  GWPhone.viewPhone(); /* le rendu avance la machine : fin d'appel 1 → délai */
+  assert.equal(GWPhone.testState().step, "wait", "après la fin de l'appel 1, le délai doit être armé");
+
+  await GWPhone.handle("test-call"); /* pendant le délai : refusé */
+  assert.equal(fake.calls.filter((c) => c[0] === "call").length, 1,
+    "aucun appel ne doit partir pendant le délai de 5 s");
+
+  await GWPhone.handle("test-reset");
+  assert.equal(GWPhone.testState().step, "idle");
+});
+
+test("test 2 appels : carte absente en mode délégué (le délégué ne compose pas dans la page)", () => {
+  const { GWPhone } = makePhone({ store: { "goodone.phone.adapter": "siperb" } });
+  assert.ok(!GWPhone.viewPhone().includes("Test 2 appels — SDK + script"),
+    "la carte de test ne doit pas apparaître en mode délégué");
+});
