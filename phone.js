@@ -55,6 +55,37 @@
    serveur : le panneau délégué reste, avec une mention
    discrète — jamais de données inventées.
 
+   PHASE 5 (2026-12-11, brainstorm téléphone) — quatre ajouts,
+   tous dans ce fichier, aucun serveur, aucun secret :
+   - Test d'écho pré-appel : boucle locale micro → casque de
+     3 secondes (getUserMedia + WebAudio), zéro réseau, zéro
+     appel SIP, rien n'est conservé. Verdict en langage clair
+     (entendu / silencieux / permission refusée) + le geste.
+   - Qualité mesurée en direct : le SDK Siperb épinglé
+     (1.0.208) calcule LUI-MÊME les stats RTP de chaque session
+     et les émet (événement OnSessionStats, CallQuality =
+     {RttMs, JitterMs, PacketLoss, Mos}); de plus, la session
+     porte RTPSession.sessionDescriptionHandler.peerConnection
+     — le vrai RTCPeerConnection, getter public — que le module
+     interroge (getStats) pour le codec négocié. Accès vérifié
+     dans le SDK chargé le 2026-12-11. Si un futur SDK ferme
+     l'un ou l'autre, le module ne force rien : le bilan de fin
+     d'appel dit « mesures non reçues » au lieu d'inventer.
+     Chaque appel laisse un bilan local (goodone.phone.callLog,
+     20 max) : date, numéro, durée, mesures si reçues.
+   - Mode réception honnête : fenêtre de 30 minutes, Wake Lock
+     si le navigateur le permet (sinon c'est dit), compte à
+     rebours, et au retour d'une absence ≥ 5 minutes, ce que le
+     module a VU (appels manqués de son journal) — jamais plus :
+     la sonnerie exige cette page vivante, c'est écrit dans le
+     panneau, pas caché.
+   - Carnet de noms local (goodone.phone.contacts) : numéro →
+     nom, jamais envoyé au serveur; l'écran d'appel affiche le
+     nom quand il est connu. Le carnet « Mes gens » du tableau
+     (P5-3, index.html), s'il existe, est lu EN PRIORITÉ et ce
+     carnet-ci sert de repli propre au module — le module reste
+     autonome si le cœur ne fournit rien.
+
    Configuration future (passerelle auto-hébergée, spec §4) —
    aucun changement serveur n'est construit pour elle. Quand
    elle viendra, sa configuration publique passera par des
@@ -96,6 +127,98 @@ function phoneClearSettings() {
     for (let i = 0; i < s.length; i++) { const k = s.key(i); if (k && k.indexOf(PHONE_LS_PREFIX) === 0) keys.push(k); }
     keys.forEach(k => s.removeItem(k));
   } catch (e) {}
+}
+
+/* ---------- Stockage JSON du module (préfixe du module seulement) ---------- */
+function phoneLsJson(key, fallback) {
+  const s = phoneLs(); if (!s) return fallback;
+  try {
+    const raw = s.getItem(PHONE_LS_PREFIX + key);
+    if (raw == null) return fallback;
+    const v = JSON.parse(raw);
+    return v == null ? fallback : v;
+  } catch (e) { return fallback; }
+}
+function phoneLsSetJson(key, value) {
+  const s = phoneLs(); if (!s) return;
+  try { s.setItem(PHONE_LS_PREFIX + key, JSON.stringify(value)); } catch (e) {}
+}
+
+/* ---------- Carnet de noms local (Phase 5, idée nº 6) ----------
+   goodone.phone.contacts : { chiffresNormalisés: "Nom" }.
+   Strictement local : saisi dans les réglages du module ou via
+   « Nommer ce numéro », jamais envoyé au serveur, jamais
+   synchronisé. Le carnet « Mes gens » du cœur (P5-3), s'il
+   existe, a priorité : le module le lit (objet global exposé
+   par index.html, fonction globale, ou clé de stockage du
+   cœur) et ne s'en sert qu'en lecture. */
+function phoneNormNum(num) {
+  let d = String(num == null ? "" : num).replace(/\D/g, "");
+  if (d.length === 11 && d.charAt(0) === "1") d = d.slice(1);
+  return d;
+}
+function phoneContacts() {
+  const c = phoneLsJson("contacts", {});
+  return c && typeof c === "object" && !Array.isArray(c) ? c : {};
+}
+function phoneSetContact(num, name) {
+  const key = phoneNormNum(num);
+  if (!key) return;
+  const c = phoneContacts();
+  const clean = String(name == null ? "" : name).trim();
+  if (clean) c[key] = clean; else delete c[key];
+  phoneLsSetJson("contacts", c);
+}
+/* Clé du carnet du cœur, dérivée (jamais écrite par le module :
+   lecture seule, et seulement si le cœur l'a créée). */
+const PHONE_PEOPLE_KEY = PHONE_LS_PREFIX.replace("phone.", "people");
+function phoneGlobalPeopleName(num) {
+  const key = phoneNormNum(num);
+  if (!key) return "";
+  try {
+    if (typeof window !== "undefined" && window.GWMesGens && typeof window.GWMesGens === "object") {
+      const g = window.GWMesGens;
+      for (const m of ["nameFor", "lookup", "get", "name"]) {
+        if (typeof g[m] === "function") { const n = g[m](num); if (n) return String(n); }
+      }
+    }
+  } catch (e) {}
+  try {
+    if (typeof mesGensName === "function") { const n = mesGensName(num); if (n) return String(n); }
+  } catch (e) {}
+  try {
+    const s = phoneLs(); if (!s) return "";
+    const raw = s.getItem(PHONE_PEOPLE_KEY);
+    if (raw == null) return "";
+    const v = JSON.parse(raw);
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      if (v[key]) return String(v[key]);
+      for (const k of Object.keys(v)) if (phoneNormNum(k) === key && v[k]) return String(v[k]);
+    } else if (Array.isArray(v)) {
+      for (const row of v) {
+        if (row && typeof row === "object" && phoneNormNum(row.number || row.num || row.phone) === key) {
+          const n = row.name || row.nom || row.label;
+          if (n) return String(n);
+        }
+      }
+    }
+  } catch (e) {}
+  return "";
+}
+function phoneContactName(num) {
+  const g = phoneGlobalPeopleName(num);
+  if (g) return g;
+  const key = phoneNormNum(num);
+  if (!key) return "";
+  const c = phoneContacts();
+  if (c[key]) return String(c[key]);
+  for (const k of Object.keys(c)) if (phoneNormNum(k) === key && c[k]) return String(c[k]);
+  return "";
+}
+function phoneSessionLabel(s) {
+  if (!s) return "";
+  const num = s.number || "numéro inconnu";
+  return num + (s.name ? " (" + s.name + ")" : "");
 }
 
 /* ---------- Événements (vocabulaire unique des adaptateurs) ---------- */
@@ -367,6 +490,8 @@ function createSiperbNativeAdapter() {
   let currentId = null;
   let pendingSeq = 0;
   let timerTickLogged = false; /* premier relevé du compteur déjà journalisé pour cette session */
+  let statsPc = null;      /* RTCPeerConnection de la session courante, si joignable */
+  let statsPolledAt = 0;   /* dernier getStats() maison (cadence 2 s max) */
 
   function sub(ev, fn) {
     try { const off = sdk.On(ev, fn); if (typeof off === "function") offs.push(off); } catch (e) {}
@@ -417,6 +542,7 @@ function createSiperbNativeAdapter() {
       em.emit("ended", { sessionId: p && p.SessionId, durationSeconds: dur, reason: phoneEndReason(p) });
       if (p && p.SessionId === currentId) currentId = null;
       phoneNativeTimer = null;
+      statsPc = null;
     });
     sub("OnMediaError", (p) => {
       /* Toutes les erreurs média sont journalisées (avant, seul
@@ -429,6 +555,62 @@ function createSiperbNativeAdapter() {
     sub("OnNetworkChanged", (p) => {
       if (p && p.isOnline === false) em.emit("networkDown", {});
       else if (p && p.isOnline) em.emit("networkUp", {});
+    });
+    /* Qualité mesurée (Phase 5) : le SDK échantillonne lui-même
+       les stats RTP de la session établie et émet OnSessionStats
+       avec la session complète et son CallQuality calculé
+       ({RttMs, JitterMs, PacketLoss, Mos}). La session porte
+       aussi RTPSession.sessionDescriptionHandler.peerConnection
+       (getter public SIP.js) : on y lit le codec négocié par
+       getStats(), au plus aux 2 secondes. Si le SDK ne fournit
+       ni l'un ni l'autre, rien n'est émis — le cœur affichera
+       « mesures non reçues », jamais un chiffre inventé. */
+    function pcFromPayload(p) {
+      try {
+        const s = p && p.Session;
+        const pc = s && s.RTPSession && s.RTPSession.sessionDescriptionHandler
+          && s.RTPSession.sessionDescriptionHandler.peerConnection;
+        if (pc && typeof pc.getStats === "function") return pc;
+      } catch (e) {}
+      try {
+        if (sdk && typeof sdk.GetSession === "function" && currentId) {
+          const s2 = sdk.GetSession(currentId);
+          const pc2 = s2 && s2.RTPSession && s2.RTPSession.sessionDescriptionHandler
+            && s2.RTPSession.sessionDescriptionHandler.peerConnection;
+          if (pc2 && typeof pc2.getStats === "function") return pc2;
+        }
+      } catch (e) {}
+      return null;
+    }
+    sub("OnSessionStats", (p) => {
+      if (!p || (currentId && p.SessionId && p.SessionId !== currentId)) return;
+      const cq = p.CallQuality || null;
+      let q = cq ? phoneNormalizeQuality(
+        { rttMs: cq.RttMs, jitterMs: cq.JitterMs, lossPct: cq.PacketLoss, mos: cq.Mos }, "sdk") : null;
+      const pc = pcFromPayload(p);
+      if (pc) statsPc = pc;
+      if (q) em.emit("quality", { sessionId: p.SessionId || currentId, quality: q });
+      if (statsPc && Date.now() - statsPolledAt >= 2000) {
+        statsPolledAt = Date.now();
+        const pcToPoll = statsPc;
+        const base = q;
+        Promise.resolve().then(() => pcToPoll.getStats()).then((rep) => {
+          const parsed = phoneParseStatsReport(rep);
+          const merged = phoneNormalizeQuality({
+            codec: parsed.codec || (base && base.codec),
+            rttMs: base && base.rttMs != null ? base.rttMs : parsed.rttMs,
+            jitterMs: base && base.jitterMs != null ? base.jitterMs : parsed.jitterMs,
+            lossPct: base && base.lossPct != null ? base.lossPct : parsed.lossPct,
+            mos: base && base.mos,
+          }, parsed.codec ? "webrtc" : "sdk");
+          if (merged) em.emit("quality", { sessionId: p.SessionId || currentId, quality: merged });
+        }).catch(() => {});
+      }
+    });
+    sub("OnNetworkQuality", (p) => {
+      if (!p || (currentId && p.SessionId && p.SessionId !== currentId)) return;
+      const q = phoneNormalizeQuality({ mos: p.Mos }, "sdk");
+      if (q) em.emit("quality", { sessionId: p.SessionId || currentId, quality: q });
     });
   }
 
@@ -531,6 +713,7 @@ function createSiperbNativeAdapter() {
          événement du SDK (voir phoneWire, préfixe gw-pending-). */
       const pendingId = "gw-pending-" + (++pendingSeq);
       timerTickLogged = false;
+      statsPc = null; statsPolledAt = 0;
       phoneLogTiming("Composition envoyée au moteur : " + num);
       let dialResult = null;
       try { dialResult = sdk.Dial(num); } catch (e) { dialResult = null; }
@@ -554,11 +737,457 @@ function createSiperbNativeAdapter() {
         try { sdk.SipProvider.Disconnect(); } catch (e) {}
       }
       bundle = null; inited = false; currentId = null;
+      statsPc = null; statsPolledAt = 0;
       phoneSetNativePhase("idle");
       phoneNativeTimer = null;
       config = null;
     }
   };
+}
+
+/* ---------- Phase 5 : journal d'appels local (bilans) ----------
+   Chaque appel terminé laisse une ligne dans
+   goodone.phone.callLog (20 max, la plus récente d'abord) :
+   date, numéro, nom connu, sens, résultat, durée, et les
+   mesures de qualité SI elles ont été reçues. Aucune donnée ne
+   quitte l'appareil; Santé pourra agréger ces bilans plus tard
+   (idée nº 7 du brainstorm), le module se contente de les
+   écrire et d'afficher le dernier. */
+const PHONE_CALLLOG_MAX = 20;
+function phoneCallLog() {
+  const l = phoneLsJson("callLog", []);
+  return Array.isArray(l) ? l : [];
+}
+function phoneLogCall(entry) {
+  const l = phoneCallLog();
+  l.unshift(entry);
+  phoneLsSetJson("callLog", l.slice(0, PHONE_CALLLOG_MAX));
+}
+function phoneMissedSince(ts) {
+  return phoneCallLog().filter(e => e && e.result === "missed" && Date.parse(e.at) >= ts);
+}
+function phoneLogSessionEnd(kind) {
+  const s = phoneSession;
+  if (!s || s.logged) return;
+  s.logged = true;
+  let result;
+  if (kind === "failed") result = "failed";
+  else if (s.answered) result = "answered";
+  else if (s.direction === "in") result = s.declined ? "rejected" : "missed";
+  else result = "ended";
+  const q = s.quality || phoneCallQuality;
+  const entry = {
+    at: new Date().toISOString(),
+    number: s.number || "",
+    name: phoneContactName(s.number || "") || s.name || "",
+    dir: s.direction || "out",
+    result: result,
+    durationSeconds: s.durationSeconds != null ? s.durationSeconds : null,
+    reason: s.reason || "",
+    quality: q ? {
+      codec: q.codec || null,
+      rttMs: q.rttMs != null ? q.rttMs : null,
+      jitterMs: q.jitterMs != null ? q.jitterMs : null,
+      lossPct: q.lossPct != null ? q.lossPct : null,
+      mos: q.mos != null ? q.mos : null,
+    } : null,
+    qualitySource: q ? (q.source || null) : null,
+  };
+  s.bilan = entry;
+  phoneLogCall(entry);
+}
+
+/* ---------- Phase 5 : qualité mesurée (idée nº 1) ----------
+   Deux sources, dans l'ordre où le SDK les offre :
+   (a) son événement OnSessionStats — CallQuality calculé par
+       le SDK lui-même depuis les stats RTP de la session;
+   (b) notre propre getStats() sur le RTCPeerConnection de la
+       session (getter public sessionDescriptionHandler.
+       peerConnection, atteint via la session portée par les
+       événements du SDK) — pour le codec négocié, que
+       CallQuality ne donne pas.
+   Si ni l'une ni l'autre n'arrive, phoneCallQuality reste null
+   et le bilan le dit : aucune mesure n'est inventée. */
+let phoneCallQuality = null; /* dernières mesures de l'appel courant */
+let phoneQualityRenderAt = 0;
+function phoneNumOrNull(v) { return typeof v === "number" && isFinite(v) ? v : null; }
+function phoneNormalizeQuality(raw, source) {
+  if (!raw) return null;
+  const q = {
+    codec: raw.codec ? String(raw.codec) : null,
+    rttMs: phoneNumOrNull(raw.rttMs),
+    jitterMs: phoneNumOrNull(raw.jitterMs),
+    lossPct: phoneNumOrNull(raw.lossPct),
+    mos: phoneNumOrNull(raw.mos),
+    source: source || raw.source || null,
+  };
+  if (q.codec == null && q.rttMs == null && q.jitterMs == null && q.lossPct == null && q.mos == null) return null;
+  return q;
+}
+function phoneParseStatsReport(report) {
+  const out = { codec: null, rttMs: null, jitterMs: null, lossPct: null };
+  if (!report || typeof report.forEach !== "function") return out;
+  const codecs = {};
+  let inbound = null, remoteInbound = null, pair = null;
+  try {
+    report.forEach((e) => {
+      if (!e || !e.type) return;
+      if (e.type === "codec" && e.id && e.mimeType) codecs[e.id] = String(e.mimeType);
+      else if (e.type === "inbound-rtp" && (e.kind === "audio" || e.mediaType === "audio")) inbound = e;
+      else if (e.type === "remote-inbound-rtp" && (e.kind === "audio" || e.mediaType === "audio" || e.kind == null)) remoteInbound = e;
+      else if (e.type === "candidate-pair" && (e.state === "succeeded" || e.nominated)) pair = e;
+    });
+  } catch (e) { return out; }
+  if (inbound) {
+    if (inbound.codecId && codecs[inbound.codecId]) out.codec = codecs[inbound.codecId].replace(/^audio\//i, "");
+    if (typeof inbound.jitter === "number") out.jitterMs = inbound.jitter * 1000;
+    if (typeof inbound.packetsLost === "number" && typeof inbound.packetsReceived === "number") {
+      const tot = inbound.packetsLost + inbound.packetsReceived;
+      if (tot > 0) out.lossPct = inbound.packetsLost / tot;
+    }
+  }
+  if (remoteInbound && typeof remoteInbound.roundTripTime === "number") out.rttMs = remoteInbound.roundTripTime * 1000;
+  else if (pair && typeof pair.currentRoundTripTime === "number") out.rttMs = pair.currentRoundTripTime * 1000;
+  if (out.jitterMs == null && remoteInbound && typeof remoteInbound.jitter === "number") out.jitterMs = remoteInbound.jitter * 1000;
+  if (out.lossPct == null && remoteInbound && typeof remoteInbound.packetsLost === "number"
+      && inbound && typeof inbound.packetsReceived === "number") {
+    const tot = remoteInbound.packetsLost + inbound.packetsReceived;
+    if (tot > 0) out.lossPct = remoteInbound.packetsLost / tot;
+  }
+  return out;
+}
+function phoneQualityWord(q) {
+  if (!q) return "";
+  if (typeof q.mos === "number" && q.mos > 0) return q.mos >= 4 ? "bonne" : q.mos >= 3.4 ? "moyenne" : "mauvaise";
+  if (typeof q.lossPct === "number") {
+    if (q.lossPct > 0.05) return "mauvaise";
+    if (q.lossPct > 0.02 || (q.jitterMs || 0) > 60) return "moyenne";
+    return "bonne";
+  }
+  if (typeof q.rttMs === "number") return q.rttMs > 400 ? "mauvaise" : q.rttMs > 200 ? "moyenne" : "bonne";
+  return "";
+}
+function phoneQualitySummary(q) {
+  if (!q) return "";
+  const parts = [];
+  if (q.codec) parts.push(q.codec);
+  if (q.rttMs != null) parts.push("RTT " + Math.round(q.rttMs) + " ms");
+  if (q.jitterMs != null) parts.push("jitter " + Math.round(q.jitterMs) + " ms");
+  if (q.lossPct != null) parts.push("perte " + (Math.round(q.lossPct * 1000) / 10) + " %");
+  if (q.mos != null) parts.push("MOS " + (Math.round(q.mos * 10) / 10));
+  return parts.join(" · ");
+}
+function phoneQualityHTML(s) {
+  const q = (s && s.quality) || phoneCallQuality;
+  if (!q) return "";
+  if (phoneSimple()) {
+    const w = phoneQualityWord(q);
+    return w ? '<p class="muted" style="font-size:13px;margin:.5rem 0 0">Qualité : ' + esc(w) + "</p>" : "";
+  }
+  const sum = phoneQualitySummary(q);
+  return sum ? '<p class="muted" style="font-size:13px;margin:.5rem 0 0">Qualité mesurée : ' + esc(sum) + "</p>" : "";
+}
+function phoneBilanHTML(s) {
+  const b = s && s.bilan;
+  if (!b) return "";
+  let t = '<p class="muted" style="font-size:13px;margin:.5rem 0 0">Bilan de l\'appel : '
+    + esc(phoneFmtDuration(b.durationSeconds) || "0:00");
+  if (b.quality) {
+    const qs = phoneQualitySummary(b.quality);
+    if (qs) t += " — " + esc(qs);
+  } else {
+    t += " — mesures de qualité non reçues pour cet appel (bilan limité aux événements du moteur)";
+  }
+  return t + "</p>";
+}
+
+/* ---------- Phase 5 : test d'écho pré-appel (idée nº 2) ----------
+   Boucle 100 % locale : le micro est écouté 3 secondes, le
+   niveau est mesuré (WebAudio), puis la prise est rejouée dans
+   le casque/haut-parleur quand le navigateur sait enregistrer
+   (MediaRecorder). Zéro réseau, zéro appel SIP, rien n'est
+   conservé : la prise vit en mémoire et meurt avec le test. */
+let phoneEcho = { phase: "idle", text: "", peak: 0 };
+let phoneEchoRun = 0;
+function phoneEchoVerdict(res) {
+  if (res && res.error) {
+    const name = (res.error && res.error.name) || "";
+    if (name === "NotAllowedError" || name === "SecurityError")
+      return { ok: false, text: "Permission micro refusée : le test n'a rien pu entendre. Autorise le microphone pour ce site (dans Chrome : le cadenas dans la barre d'adresse, puis Microphone → Autoriser), puis relance le test." };
+    if (name === "NotFoundError" || name === "OverconstrainedError")
+      return { ok: false, text: "Aucun microphone trouvé par le navigateur sur cet appareil. Branche un casque ou vérifie les réglages audio, puis relance le test." };
+    return { ok: false, text: "Le test n'a pas pu démarrer (" + (name || "erreur inconnue") + "). Réessaie; si ça persiste, ouvre Good won dans Chrome." };
+  }
+  const peak = res && typeof res.peak === "number" ? res.peak : 0;
+  if (peak < 0.02)
+    return { ok: false, text: "Micro silencieux : le test a écouté 3 secondes et n'a rien entendu. Vérifie que le micro n'est pas coupé (bouton du casque, réglage de l'appareil) et que c'est le bon micro, puis relance le test." };
+  return { ok: true, text: "Micro entendu — niveau " + Math.round(Math.min(1, peak) * 100) + " %. "
+    + (res && res.played
+      ? "Tu viens de réentendre ta voix : si elle était claire, ta chaîne audio est bonne dans les deux sens."
+      : "Ta chaîne micro fonctionne; la réécoute n'est pas disponible dans ce navigateur.") };
+}
+function phoneAudioContextCtor() {
+  try { if (typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext)) return window.AudioContext || window.webkitAudioContext; } catch (e) {}
+  try { if (typeof AudioContext !== "undefined") return AudioContext; } catch (e) {}
+  try { if (typeof webkitAudioContext !== "undefined") return webkitAudioContext; } catch (e) {}
+  return null;
+}
+function phoneMediaRecorderCtor() {
+  try { if (typeof window !== "undefined" && window.MediaRecorder) return window.MediaRecorder; } catch (e) {}
+  try { if (typeof MediaRecorder !== "undefined") return MediaRecorder; } catch (e) {}
+  return null;
+}
+async function phoneRunEchoTest() {
+  const run = ++phoneEchoRun;
+  const md = typeof navigator !== "undefined" ? navigator.mediaDevices : null;
+  if (!md || typeof md.getUserMedia !== "function") {
+    phoneEcho = { phase: "done", peak: 0, text: "Ce navigateur n'offre pas d'accès au microphone utilisable pour le test (getUserMedia absent) — le navigateur intégré de certaines applications fait ça; ouvre Good won dans Chrome pour tester ton audio." };
+    phoneRerender();
+    return;
+  }
+  phoneEcho = { phase: "recording", peak: 0, text: "Parle maintenant — le test écoute 3 secondes…" };
+  phoneRerender();
+  let stream = null, ctx = null, rec = null, sampler = null;
+  const chunks = [];
+  let peak = 0;
+  const cleanup = () => {
+    if (sampler) { try { clearInterval(sampler); } catch (e) {} sampler = null; }
+    if (stream) { try { stream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} }); } catch (e) {} stream = null; }
+    if (ctx) { try { ctx.close(); } catch (e) {} ctx = null; }
+  };
+  try {
+    stream = await md.getUserMedia({ audio: true });
+    if (run !== phoneEchoRun) { cleanup(); return; }
+    const AC = phoneAudioContextCtor();
+    if (AC) {
+      try {
+        ctx = new AC();
+        const srcNode = ctx.createMediaStreamSource(stream);
+        const an = ctx.createAnalyser();
+        an.fftSize = 2048;
+        srcNode.connect(an);
+        const buf = new Float32Array(an.fftSize);
+        sampler = setInterval(() => {
+          try {
+            if (typeof an.getFloatTimeDomainData === "function") {
+              an.getFloatTimeDomainData(buf);
+              for (let i = 0; i < buf.length; i++) { const a = Math.abs(buf[i]); if (a > peak) peak = a; }
+            }
+          } catch (e) {}
+        }, 100);
+        if (sampler && typeof sampler.unref === "function") sampler.unref();
+      } catch (e) { ctx = null; }
+    }
+    const MR = phoneMediaRecorderCtor();
+    if (MR) {
+      try {
+        rec = new MR(stream);
+        rec.ondataavailable = (e) => { if (e && e.data && e.data.size) chunks.push(e.data); };
+        rec.start();
+      } catch (e) { rec = null; }
+    }
+    await new Promise(r => { const t = setTimeout(r, 3000); if (t && typeof t.unref === "function") t.unref(); });
+    if (rec) { try { rec.stop(); } catch (e) {} }
+    const heardPeak = peak;
+    cleanup();
+    let played = false;
+    if (rec && chunks.length) {
+      try {
+        const A = (typeof window !== "undefined" && window.Audio) || (typeof Audio !== "undefined" ? Audio : null);
+        if (A && typeof URL !== "undefined" && typeof URL.createObjectURL === "function" && typeof Blob !== "undefined") {
+          const url = URL.createObjectURL(new Blob(chunks, { type: rec.mimeType || "audio/webm" }));
+          const au = new A();
+          au.src = url;
+          au.onended = () => { try { URL.revokeObjectURL(url); } catch (e) {} };
+          const pr = au.play();
+          if (pr && typeof pr.catch === "function") pr.catch(() => {});
+          played = true;
+        }
+      } catch (e) { played = false; }
+    }
+    const v = phoneEchoVerdict({ peak: heardPeak, played: played });
+    phoneEcho = { phase: "done", peak: heardPeak, text: v.text };
+  } catch (e) {
+    cleanup();
+    const v = phoneEchoVerdict({ error: e });
+    phoneEcho = { phase: "done", peak: 0, text: v.text };
+  }
+  phoneRerender();
+}
+
+/* ---------- Phase 5 : mode réception honnête (idée nº 5) ----------
+   Fenêtre de 30 minutes où Jean-Martin veut être joignable au
+   navigateur : Wake Lock demandé si le navigateur le permet
+   (sinon c'est écrit), compte à rebours visible, état daté. À
+   l'échéance ou au retour d'une absence, le panneau dit ce que
+   le module a VU (ses bilans « missed ») — jamais une sonnerie
+   rétroactive, jamais une couverture inventée : la sonnerie
+   exige cette page vivante, et c'est écrit dans le panneau. */
+const PHONE_RECEPTION_MS = 30 * 60 * 1000;
+const PHONE_ABSENCE_MIN_MS = 5 * 60 * 1000;
+let phoneReception = { active: false, startedAt: 0, until: 0, wakeLock: false, endNote: "" };
+let phoneWakeSentinel = null;
+let phoneReceptionTimer = null;
+let phoneHiddenAt = 0;
+let phoneAbsenceNote = "";
+let phoneVisibilityWired = false;
+let phoneNaming = null; /* numéro en cours de nommage (formulaire inline) */
+function phoneClock(ts) {
+  const d = new Date(ts);
+  if (isNaN(d.getTime())) return "";
+  const p = (n) => String(n).padStart(2, "0");
+  return p(d.getHours()) + ":" + p(d.getMinutes());
+}
+function phoneReceptionRemainingMs() {
+  return phoneReception.active ? Math.max(0, phoneReception.until - Date.now()) : 0;
+}
+function phoneWakeLockSupported() {
+  try { return typeof navigator !== "undefined" && !!navigator.wakeLock && typeof navigator.wakeLock.request === "function"; } catch (e) { return false; }
+}
+function phoneDocHidden() {
+  try { return typeof document !== "undefined" && !!document.hidden; } catch (e) { return false; }
+}
+async function phoneWakeLockAcquire() {
+  if (!phoneWakeLockSupported()) { phoneReception.wakeLock = false; return; }
+  try {
+    phoneWakeSentinel = await navigator.wakeLock.request("screen");
+    phoneReception.wakeLock = true;
+    if (phoneWakeSentinel && typeof phoneWakeSentinel.addEventListener === "function") {
+      phoneWakeSentinel.addEventListener("release", () => {
+        phoneReception.wakeLock = false;
+        phoneWakeSentinel = null;
+        /* Le navigateur relâche le verrou quand la page passe en
+           arrière-plan : on le redemande au retour au premier
+           plan seulement (voir visibilitychange), jamais en
+           boucle. */
+      });
+    }
+  } catch (e) { phoneReception.wakeLock = false; phoneWakeSentinel = null; }
+}
+function phoneWakeLockRelease() {
+  if (phoneWakeSentinel) { try { phoneWakeSentinel.release(); } catch (e) {} phoneWakeSentinel = null; }
+  phoneReception.wakeLock = false;
+}
+function phoneUpdateReceptionDom() {
+  try {
+    const el = typeof document !== "undefined" ? document.getElementById("phone-reception-count") : null;
+    if (el && phoneReception.active) el.textContent = phoneFmtDuration(Math.ceil(phoneReceptionRemainingMs() / 1000));
+  } catch (e) {}
+}
+async function phoneReceptionStart() {
+  phoneReception = { active: true, startedAt: Date.now(), until: Date.now() + PHONE_RECEPTION_MS, wakeLock: false, endNote: "" };
+  phoneAbsenceNote = "";
+  await phoneWakeLockAcquire();
+  if (phoneReceptionTimer) { try { clearInterval(phoneReceptionTimer); } catch (e) {} }
+  phoneReceptionTimer = setInterval(() => {
+    phoneUpdateReceptionDom();
+    if (phoneReception.active && Date.now() >= phoneReception.until) phoneReceptionStop("expired");
+  }, 1000);
+  if (phoneReceptionTimer && typeof phoneReceptionTimer.unref === "function") phoneReceptionTimer.unref();
+  phoneRerender();
+}
+function phoneReceptionStop(how) {
+  if (!phoneReception.active) return;
+  const missed = phoneMissedSince(phoneReception.startedAt);
+  phoneReception.active = false;
+  if (phoneReceptionTimer) { try { clearInterval(phoneReceptionTimer); } catch (e) {} phoneReceptionTimer = null; }
+  phoneWakeLockRelease();
+  phoneReception.endNote = "Mode réception terminé à " + phoneClock(Date.now())
+    + (how === "expired" ? " (fenêtre de 30 minutes écoulée)" : "")
+    + " — " + (missed.length
+      ? missed.length + " appel(s) manqué(s) vu(s) par le module pendant la fenêtre."
+      : "aucun appel manqué vu par le module pendant la fenêtre.");
+  phoneRerender();
+}
+function phoneNoteAbsence(hiddenAt, now) {
+  const missed = phoneMissedSince(hiddenAt);
+  let t = "Pendant ton absence (depuis " + phoneClock(hiddenAt) + ") : ";
+  t += missed.length
+    ? missed.length + " appel(s) manqué(s) vu(s) par le module, le dernier à " + phoneClock(Date.parse(missed[0].at)) + "."
+    : "aucun appel manqué vu par le module.";
+  t += " Le module ne voit que les appels arrivés pendant que cette page était ouverte — l'historique complet est dans l'onglet Appels.";
+  return t;
+}
+function phoneMaybeReregister() {
+  try {
+    const adapter = phoneAdapter();
+    if (adapter && adapter.mode === "native" && phoneLine.state !== "ready" && phoneAdminPassword()) {
+      phoneInit().then(() => phoneAdapter().register()).catch(() => {});
+    }
+  } catch (e) {}
+}
+function phoneWireVisibility() {
+  if (phoneVisibilityWired) return;
+  try {
+    const doc = typeof document !== "undefined" ? document : null;
+    if (!doc || typeof doc.addEventListener !== "function") return;
+    phoneVisibilityWired = true;
+    doc.addEventListener("visibilitychange", () => {
+      if (doc.hidden) { phoneHiddenAt = Date.now(); return; }
+      const hiddenAt = phoneHiddenAt;
+      phoneHiddenAt = 0;
+      if (phoneReception.active) phoneWakeLockAcquire();
+      if (hiddenAt && Date.now() - hiddenAt >= PHONE_ABSENCE_MIN_MS) {
+        phoneAbsenceNote = phoneNoteAbsence(hiddenAt, Date.now());
+        phoneMaybeReregister();
+      }
+      phoneRerender();
+    });
+  } catch (e) {}
+}
+function phoneNamingHTML(s) {
+  if (!s || !s.number) return "";
+  if (phoneNaming && phoneNormNum(phoneNaming) === phoneNormNum(s.number)) {
+    return '<div class="frow" style="margin-top:.6rem"><input class="field" id="phone-naming-name" type="text" placeholder="Nom pour ' + esc(s.number) + '" aria-label="Nom pour ce numéro"><button class="btn" data-phone="contact-name-save" data-num="' + esc(s.number) + '">Enregistrer le nom</button> <button class="btn secondary" data-phone="contact-name-cancel">Annuler</button></div>';
+  }
+  if (!phoneContactName(s.number))
+    return '<p style="margin:.6rem 0 0"><button class="btn secondary" data-phone="contact-name" data-num="' + esc(s.number) + '">Nommer ce numéro</button></p>';
+  return "";
+}
+function phoneAudioReceptionHTML() {
+  let h = '<section class="card admin-section"><h2>Audio et réception</h2>';
+  h += '<p style="margin:0 0 .6rem"><button class="btn secondary" data-phone="echo-test"'
+    + (phoneEcho.phase === "recording" ? " disabled" : "") + ">Tester mon audio</button></p>";
+  if (phoneEcho.phase === "recording")
+    h += '<p class="muted" style="font-size:14px;margin:0">Parle maintenant — écoute de 3 secondes en cours…</p>';
+  else if (phoneEcho.text)
+    h += '<p class="muted" style="font-size:14px;line-height:1.55;margin:0">' + esc(phoneEcho.text) + "</p>";
+  else
+    h += '<p class="muted" style="font-size:13px;line-height:1.55;margin:0">Boucle locale de 3 secondes, du micro vers tes écouteurs : aucun réseau, aucun appel, rien n\'est gardé.</p>';
+  const r = phoneReception;
+  if (r.active) {
+    h += '<p style="margin:.9rem 0 0">Mode réception : <b>actif</b> — joignable tant que cet écran reste allumé, jusqu\'à '
+      + phoneClock(r.until) + ' (<span id="phone-reception-count">'
+      + phoneFmtDuration(Math.ceil(phoneReceptionRemainingMs() / 1000)) + "</span> restantes).</p>";
+    h += '<p class="muted" style="font-size:13px;margin:.4rem 0 0">Écran gardé allumé : '
+      + (r.wakeLock ? "oui (Wake Lock)." : (phoneWakeLockSupported()
+        ? "non — le navigateur a refusé ou relâché le verrou; garde l'écran allumé toi-même."
+        : "non — ce navigateur ne sait pas garder l'écran allumé; le mode tient tant que l'écran reste allumé."))
+      + "</p>";
+    h += '<p style="margin:.6rem 0 0"><button class="btn secondary" data-phone="reception-off">Arrêter le mode réception</button></p>';
+  } else {
+    h += '<p style="margin:.9rem 0 0"><button class="btn secondary" data-phone="reception-on">Mode réception — 30 min</button></p>';
+    if (r.endNote) h += '<p class="muted" style="font-size:13px;margin:.4rem 0 0">' + esc(r.endNote) + "</p>";
+  }
+  if (phoneAbsenceNote)
+    h += '<p class="muted" style="font-size:13px;line-height:1.55;margin:.6rem 0 0">' + esc(phoneAbsenceNote) + "</p>";
+  h += '<p class="muted" style="font-size:13px;line-height:1.55;margin:.7rem 0 0">La sonnerie entrante exige cette page ouverte et la ligne connectée. Page fermée ou téléphone en veille profonde : pas de sonnerie — Acrobits reste le chemin fiable pour être joint en tout temps.</p>';
+  return h + "</section>";
+}
+function phoneContactsHTML() {
+  const c = phoneContacts();
+  const nums = Object.keys(c).sort();
+  let h = '<h3 style="margin:1rem 0 .4rem">Carnet de noms (local)</h3>';
+  if (!nums.length)
+    h += '<p class="muted" style="font-size:13px;margin:0">Aucun nom pour le moment. Nomme un numéro et l\'écran d\'appel affichera son nom au lieu du seul numéro.</p>';
+  else
+    for (const n of nums)
+      h += '<p class="muted" style="font-size:14px;margin:.3rem 0">' + esc(n) + " — " + esc(c[n])
+        + ' <button class="btn secondary" data-phone="contact-del" data-num="' + esc(n) + '">Retirer</button></p>';
+  h += '<div class="frow" style="margin-top:.6rem"><input class="field" id="phone-contact-num" type="tel" placeholder="Numéro" aria-label="Numéro du contact"><input class="field" id="phone-contact-name" type="text" placeholder="Nom" aria-label="Nom du contact"></div>'
+    + '<p style="margin:.6rem 0 0"><button class="btn secondary" data-phone="contact-add">Ajouter au carnet</button></p>'
+    + '<p class="muted" style="font-size:13px;line-height:1.55;margin:.6rem 0 0">Carnet gardé dans ce navigateur seulement, jamais envoyé au serveur. Si le carnet « Mes gens » du tableau existe, il a priorité sur celui-ci.</p>';
+  return h;
 }
 
 /* ---------- Registre d'adaptateurs + cœur du module ---------- */
@@ -603,17 +1232,30 @@ function phoneWire(adapter) {
   });
   adapter.on("unregistered", () => { phoneLine = { state: "idle", did: "", reason: "" }; phoneSession = null; phoneRerender(); });
   adapter.on("registrationFailed", p => { phoneLine = { state: "failed", did: "", reason: (p && p.reason) || "Échec de connexion" }; phoneRerender(); });
-  adapter.on("incoming", p => { phoneSession = { id: p && p.sessionId, state: "ringing-in", number: (p && p.fromNumber) || "", name: (p && p.fromName) || "" }; phoneRerender(); });
+  adapter.on("incoming", p => {
+    const num = (p && p.fromNumber) || "";
+    phoneCallQuality = null;
+    phoneSession = { id: p && p.sessionId, state: "ringing-in", number: num, direction: "in", name: phoneContactName(num) || (p && p.fromName) || "" };
+    phoneRerender();
+  });
+  adapter.on("quality", p => {
+    adopt(p);
+    if (!p || !p.quality) return;
+    phoneCallQuality = p.quality;
+    if (phoneSession) phoneSession.quality = p.quality;
+    const now = Date.now();
+    if (now - phoneQualityRenderAt >= 2000) { phoneQualityRenderAt = now; phoneRerender(); }
+  });
   adapter.on("progress", p => { adopt(p); if (phoneSession && (!p || p.sessionId === phoneSession.id)) { phoneSession.state = "ringing"; phoneLogTiming("Ça sonne — la passerelle signale la progression"); phoneRerender(); } });
   adapter.on("connected", p => {
     adopt(p);
     if (!phoneSession) phoneSession = { id: p && p.sessionId, state: "connected", number: "" };
-    phoneSession.state = "connected"; phoneSession.startedAt = (p && p.startedAt) || Date.now();
+    phoneSession.state = "connected"; phoneSession.answered = true; phoneSession.startedAt = (p && p.startedAt) || Date.now();
     phoneLogTiming("Appel répondu — le son devrait suivre immédiatement");
     phoneRerender();
   });
-  adapter.on("ended", p => { adopt(p); if (phoneSession) { phoneSession.state = "ended"; phoneSession.durationSeconds = p && p.durationSeconds; phoneSession.reason = (p && p.reason) || "raccroché"; phoneLogTiming("Appel terminé (" + phoneSession.reason + ")"); } phoneRerender(); });
-  adapter.on("failed", p => { adopt(p); if (phoneSession) { phoneSession.state = "failed"; phoneSession.reason = (p && p.reason) || "Échec de l'appel"; } phoneRerender(); });
+  adapter.on("ended", p => { adopt(p); if (phoneSession) { phoneSession.state = "ended"; phoneSession.durationSeconds = p && p.durationSeconds; phoneSession.reason = (p && p.reason) || "raccroché"; phoneLogTiming("Appel terminé (" + phoneSession.reason + ")"); phoneLogSessionEnd("ended"); } phoneRerender(); });
+  adapter.on("failed", p => { adopt(p); if (phoneSession) { phoneSession.state = "failed"; phoneSession.reason = (p && p.reason) || "Échec de l'appel"; phoneLogSessionEnd("failed"); } phoneRerender(); });
 }
 function phoneAdapter() {
   if (phoneCurrent) return phoneCurrent.adapter;
@@ -627,6 +1269,7 @@ function phoneAdapter() {
 function phoneResetAdapter() {
   if (phoneCurrent && phoneCurrent.adapter && phoneCurrent.adapter.destroy) { try { phoneCurrent.adapter.destroy(); } catch (e) {} }
   phoneCurrent = null; phoneLine = { state: "idle", did: "", reason: "" }; phoneSession = null;
+  phoneCallQuality = null; phoneNaming = null;
   phoneSetNativePhase("idle"); phoneNativeTimer = null; phoneMicWarmed = false;
 }
 function phoneRegisterAdapter(adapter) {
@@ -804,11 +1447,11 @@ function phoneSiperbNativeHTML(adapter, st) {
   else h += kv("État de la ligne", "Non connecté");
   const s = phoneSession;
   if (s) {
-    if (s.state === "ringing-in") h += '<p class="muted" style="font-size:14px;margin:.7rem 0 0">Appel entrant — ' + esc(s.number || "numéro inconnu") + (s.name ? " (" + esc(s.name) + ")" : "") + '</p><p style="margin:.6rem 0 0"><button class="btn" data-phone="answer">Répondre</button> <button class="btn secondary" data-phone="reject">Refuser</button></p>';
-    else if (s.state === "ringing") h += '<p class="muted" style="font-size:14px;margin:.7rem 0 0">Ça sonne… ' + esc(s.number || "") + '</p><p style="margin:.6rem 0 0"><button class="btn secondary" data-phone="hangup">Annuler</button></p>';
-    else if (s.state === "connected") h += '<p class="muted" style="font-size:14px;margin:.7rem 0 0">En communication — ' + esc(s.number || "") + ' · <span id="phone-timer">' + phoneFmtDuration(phoneNativeTimer) + '</span></p><p style="margin:.6rem 0 0"><button class="btn secondary" data-phone="mute">' + (s.muted ? "Micro actif" : "Muet") + '</button> <button class="btn" data-phone="hangup">Raccrocher</button></p><p class="muted" style="font-size:13px;margin:.5rem 0 0">En appel, le clavier envoie les tons (DTMF).</p>';
-    else if (s.state === "ended") h += '<p class="muted" style="font-size:14px;margin:.7rem 0 0">Terminé — ' + esc(s.reason || "raccroché") + (s.durationSeconds != null ? " · " + phoneFmtDuration(s.durationSeconds) : "") + "</p>";
-    else if (s.state === "failed") h += '<p class="muted" style="font-size:14px;margin:.7rem 0 0">Échec de l\'appel — ' + esc(s.reason || "") + "</p>";
+    if (s.state === "ringing-in") h += '<p class="muted" style="font-size:14px;margin:.7rem 0 0">Appel entrant — ' + esc(phoneSessionLabel(s)) + '</p><p style="margin:.6rem 0 0"><button class="btn" data-phone="answer">Répondre</button> <button class="btn secondary" data-phone="reject">Refuser</button></p>' + phoneNamingHTML(s);
+    else if (s.state === "ringing") h += '<p class="muted" style="font-size:14px;margin:.7rem 0 0">Ça sonne… ' + esc(phoneSessionLabel(s)) + '</p><p style="margin:.6rem 0 0"><button class="btn secondary" data-phone="hangup">Annuler</button></p>';
+    else if (s.state === "connected") h += '<p class="muted" style="font-size:14px;margin:.7rem 0 0">En communication — ' + esc(phoneSessionLabel(s)) + ' · <span id="phone-timer">' + phoneFmtDuration(phoneNativeTimer) + '</span></p><p style="margin:.6rem 0 0"><button class="btn secondary" data-phone="mute">' + (s.muted ? "Micro actif" : "Muet") + '</button> <button class="btn" data-phone="hangup">Raccrocher</button></p>' + phoneQualityHTML(s) + '<p class="muted" style="font-size:13px;margin:.5rem 0 0">En appel, le clavier envoie les tons (DTMF).</p>';
+    else if (s.state === "ended") h += '<p class="muted" style="font-size:14px;margin:.7rem 0 0">Terminé — ' + esc(s.reason || "raccroché") + (s.durationSeconds != null ? " · " + phoneFmtDuration(s.durationSeconds) : "") + "</p>" + phoneBilanHTML(s) + phoneNamingHTML(s);
+    else if (s.state === "failed") h += '<p class="muted" style="font-size:14px;margin:.7rem 0 0">Échec de l\'appel — ' + esc(s.reason || "") + "</p>" + phoneBilanHTML(s);
   }
   h += '<div class="frow" style="margin-top:.9rem"><input class="field" id="phone-number" type="tel" placeholder="Numéro à appeler" aria-label="Numéro à appeler" value="' + (s && s.state !== "connected" ? esc(s.number || "") : esc(phonePrefill)) + '"><button class="btn" data-phone="call">Appeler</button><button class="btn secondary" data-phone="bksp" aria-label="Effacer un chiffre">⌫</button></div>';
   h += phoneDialpadHTML();
@@ -831,9 +1474,11 @@ function phoneSettingsHTML(adapter, st) {
     + '<label class="flabel" for="phone-recall">Numéro affiché aux correspondants</label>'
     + '<input class="field" id="phone-recall" type="tel" value="' + esc(st.recallNumber) + '">'
     + '<p style="margin:.8rem 0 0"><button class="btn" data-phone="save-settings">Enregistrer les réglages</button> <button class="btn secondary" data-phone="reset-settings">Réinitialiser le module</button></p>'
+    + phoneContactsHTML()
     + '<p class="muted" style="font-size:13px;line-height:1.55;margin:.8rem 0 0">Réglages gardés dans ce navigateur seulement (clés goodone.phone.*). Aucun mot de passe ici : il reste chez la passerelle et chez toi.</p></section>';
 }
 function viewPhoneImpl() {
+  phoneWireVisibility();
   const st = phoneSettings();
   const adapter = phoneAdapter();
   let h = '<h1>Téléphone</h1><p class="muted" style="font-size:13px;margin:.2rem 0 .9rem">via ' + esc(adapter.via || "la passerelle") + "</p>";
@@ -864,6 +1509,7 @@ function viewPhoneImpl() {
   } else {
     h += '<section class="card admin-section"><h2>Ligne</h2>' + phoneNativeHTML(adapter, st) + "</section>";
   }
+  h += phoneAudioReceptionHTML();
   if (!phoneSimple()) h += phoneSettingsHTML(adapter, st);
   return h;
 }
@@ -880,9 +1526,10 @@ async function handlePhoneAction(act, el) {
        l'audio (politique autoplay) AVANT que l'appel parte. */
     phoneResumeAudioContexts();
     phoneLogTiming("Appel composé : " + num);
+    phoneCallQuality = null;
     await phoneInit();
     const id = adapter.call(num);
-    if (id != null) { phoneSession = { id: id, state: "ringing", number: num }; }
+    if (id != null) { phoneSession = { id: id, state: "ringing", number: num, direction: "out", name: phoneContactName(num) }; }
     phoneRerender(); return;
   }
   if (act === "native-unlock") {
@@ -924,7 +1571,7 @@ async function handlePhoneAction(act, el) {
     phoneRerender(); return;
   }
   if (act === "answer") { phoneResumeAudioContexts(); if (phoneSession) await adapter.answer(phoneSession.id).catch(() => {}); return; }
-  if (act === "reject") { if (phoneSession) await adapter.reject(phoneSession.id).catch(() => {}); return; }
+  if (act === "reject") { if (phoneSession) { phoneSession.declined = true; await adapter.reject(phoneSession.id).catch(() => {}); } return; }
   if (act === "hangup") { if (phoneSession) await adapter.hangup(phoneSession.id).catch(() => {}); return; }
   if (act === "save-settings") {
     const before = phoneSettings().adapter;
@@ -934,6 +1581,33 @@ async function handlePhoneAction(act, el) {
     phoneRerender(); return;
   }
   if (act === "reset-settings") { phoneClearSettings(); phoneResetAdapter(); phoneRerender(); return; }
+  if (act === "echo-test") { phoneRunEchoTest(); return; }
+  if (act === "reception-on") { await phoneReceptionStart(); return; }
+  if (act === "reception-off") { phoneReceptionStop("manual"); return; }
+  if (act === "contact-add") {
+    phoneSetContact(phoneFieldVal("phone-contact-num"), phoneFieldVal("phone-contact-name"));
+    phoneRerender(); return;
+  }
+  if (act === "contact-del") {
+    phoneSetContact(el && el.dataset ? el.dataset.num || "" : "", "");
+    phoneRerender(); return;
+  }
+  if (act === "contact-name") {
+    phoneNaming = el && el.dataset ? String(el.dataset.num || "") : "";
+    if (!phoneNaming) phoneNaming = null;
+    phoneRerender(); return;
+  }
+  if (act === "contact-name-save") {
+    const num = el && el.dataset ? String(el.dataset.num || "") : (phoneNaming || "");
+    const name = phoneFieldVal("phone-naming-name");
+    if (num && name.trim()) {
+      phoneSetContact(num, name);
+      if (phoneSession && phoneNormNum(phoneSession.number) === phoneNormNum(num)) phoneSession.name = name.trim();
+    }
+    phoneNaming = null;
+    phoneRerender(); return;
+  }
+  if (act === "contact-name-cancel") { phoneNaming = null; phoneRerender(); return; }
 }
 
-window.GWPhone={viewPhone:viewPhoneImpl,handle:handlePhoneAction,prefill:phonePrefillNumber,init:phoneInit,registerAdapter:phoneRegisterAdapter,adapter:phoneAdapter,settings:phoneSettings,clearSettings:phoneClearSettings,lineState:()=>phoneLine,sessionState:()=>phoneSession,liveState:()=>phoneLiveState,refreshLiveState:phoneFetchLiveState,nativePhase:()=>phoneNativePhase,timingLog:()=>phoneTiming.slice(),SIPERB_PHONE_URL:SIPERB_PHONE_URL};
+window.GWPhone={viewPhone:viewPhoneImpl,handle:handlePhoneAction,prefill:phonePrefillNumber,init:phoneInit,registerAdapter:phoneRegisterAdapter,adapter:phoneAdapter,settings:phoneSettings,clearSettings:phoneClearSettings,lineState:()=>phoneLine,sessionState:()=>phoneSession,liveState:()=>phoneLiveState,refreshLiveState:phoneFetchLiveState,nativePhase:()=>phoneNativePhase,timingLog:()=>phoneTiming.slice(),callLog:phoneCallLog,contacts:phoneContacts,contactName:phoneContactName,setContact:phoneSetContact,parseStats:phoneParseStatsReport,qualityWord:phoneQualityWord,qualityNow:()=>phoneCallQuality,echoState:()=>phoneEcho,echoVerdict:phoneEchoVerdict,receptionState:()=>phoneReception,noteAbsence:phoneNoteAbsence,SIPERB_PHONE_URL:SIPERB_PHONE_URL};

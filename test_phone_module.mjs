@@ -758,3 +758,234 @@ test("préchauffage : dès la ligne prête, le micro est demandé une fois puis 
     else delete globalThis.navigator;
   }
 });
+
+/* --- Phase 5 : test d'écho, qualité mesurée, mode réception,
+   carnet de noms (brainstorm téléphone, idées nº 1, 2, 5, 6) --- */
+
+test("phase5 écho : les verdicts sont clairs et disent le geste", () => {
+  const { GWPhone } = makePhone({ store: { ...NATIVE_STORE } });
+  const denied = GWPhone.echoVerdict({ error: { name: "NotAllowedError" } });
+  assert.equal(denied.ok, false);
+  assert.ok(denied.text.includes("Permission micro refusée"), "le refus de permission n'est pas nommé");
+  assert.ok(denied.text.includes("Autoriser"), "le geste de correction n'est pas dit");
+  const silent = GWPhone.echoVerdict({ peak: 0 });
+  assert.equal(silent.ok, false);
+  assert.ok(silent.text.includes("Micro silencieux"), "le micro muet n'est pas détecté");
+  const heard = GWPhone.echoVerdict({ peak: 0.5, played: true });
+  assert.equal(heard.ok, true);
+  assert.ok(heard.text.includes("Micro entendu"), "le cas normal n'est pas confirmé");
+  assert.ok(heard.text.includes("50 %"), "le niveau mesuré n'est pas rapporté");
+  const noMic = GWPhone.echoVerdict({ error: { name: "NotFoundError" } });
+  assert.ok(noMic.text.includes("Aucun microphone"), "l'absence de micro n'est pas dite");
+});
+
+test("phase5 écho : sans accès média local, le panneau le dit honnêtement", async () => {
+  const { GWPhone } = makePhone({ store: { ...NATIVE_STORE } });
+  await GWPhone.handle("echo-test");
+  assert.equal(GWPhone.echoState().phase, "done");
+  const out = GWPhone.viewPhone();
+  assert.ok(out.includes("Tester mon audio"), "le bouton de test d'écho est absent");
+  assert.ok(out.includes("Chrome"), "le repli honnête (Chrome) n'est pas proposé");
+});
+
+test("phase5 qualité : parseStats lit codec, jitter, perte et RTT d'un rapport WebRTC", () => {
+  const { GWPhone } = makePhone({ store: { ...NATIVE_STORE } });
+  const report = [
+    { type: "codec", id: "c1", mimeType: "audio/G722" },
+    { type: "codec", id: "c2", mimeType: "audio/opus" },
+    { type: "inbound-rtp", kind: "audio", codecId: "c1", jitter: 0.006, packetsLost: 4, packetsReceived: 996 },
+    { type: "remote-inbound-rtp", kind: "audio", roundTripTime: 0.048, jitter: 0.005, packetsLost: 3 },
+    { type: "candidate-pair", state: "succeeded", currentRoundTripTime: 0.05 },
+  ];
+  const q = GWPhone.parseStats(report);
+  assert.equal(q.codec, "G722", "le codec négocié n'est pas lu");
+  assert.equal(Math.round(q.jitterMs), 6, "le jitter inbound n'est pas converti en ms");
+  assert.ok(Math.abs(q.lossPct - 0.004) < 1e-9, "la perte n'est pas calculée (perdus / total)");
+  assert.equal(Math.round(q.rttMs), 48, "le RTT remote-inbound n'est pas préféré");
+  const empty = GWPhone.parseStats(null);
+  assert.deepEqual(empty, { codec: null, rttMs: null, jitterMs: null, lossPct: null },
+    "un rapport absent doit donner des mesures nulles, pas inventées");
+  assert.equal(GWPhone.qualityWord({ mos: 4.3 }), "bonne");
+  assert.equal(GWPhone.qualityWord({ mos: 2.5 }), "mauvaise");
+  assert.equal(GWPhone.qualityWord({ lossPct: 0.001, jitterMs: 5 }), "bonne");
+  assert.equal(GWPhone.qualityWord(null), "", "sans mesure, aucun mot de qualité");
+});
+
+test("phase5 qualité : OnSessionStats alimente l'affichage en appel et le bilan persisté", async () => {
+  const ss = makeSessionStorage({ "goodone.adminPassword": "pw-admin" });
+  const sdk = makeFakeSdk();
+  await withNativeEnv({ ss, fetchImpl: bootFetch(BOOT_OK) }, async () => {
+    const fields = { "phone-number": { value: "5143828498" } };
+    const { GWPhone, store } = makePhone({ store: { ...NATIVE_STORE }, fields, winExtra: { phone: sdk } });
+    await GWPhone.init();
+    await GWPhone.handle("register");
+    sdk.emit("SipProviderStatus", "Registered");
+    await GWPhone.handle("call");
+    await flush();
+    sdk.emit("OnCallAnswered", { SessionId: "sdk-sess-1" });
+    sdk.emit("OnSessionStats", {
+      SessionId: "sdk-sess-1",
+      CallQuality: { RttMs: 48, JitterMs: 6, PacketLoss: 0.004, Mos: 4.2 },
+    });
+    assert.ok(GWPhone.qualityNow(), "les mesures du SDK ne sont pas gardées");
+    assert.equal(GWPhone.qualityNow().rttMs, 48);
+    const live = GWPhone.viewPhone();
+    assert.ok(live.includes("Qualité mesurée"), "la ligne qualité en appel est absente");
+    assert.ok(live.includes("RTT 48 ms"), "le RTT mesuré n'est pas affiché");
+    assert.ok(live.includes("MOS 4.2"), "le MOS mesuré n'est pas affiché");
+    sdk.emit("OnCallEnded", { SessionId: "sdk-sess-1", TalkTime: 75, ReasonCode: 487, TerminatedBy: "Us" });
+    const log = GWPhone.callLog();
+    assert.equal(log.length, 1, "le bilan n'est pas persisté");
+    assert.equal(log[0].result, "answered");
+    assert.equal(log[0].number, "5143828498");
+    assert.equal(log[0].durationSeconds, 75);
+    assert.equal(log[0].quality.rttMs, 48, "les mesures ne sont pas versées au bilan");
+    assert.equal(log[0].qualitySource, "sdk");
+    assert.ok(store.has("goodone.phone.callLog"), "le journal n'est pas sous le préfixe du module");
+    const after = GWPhone.viewPhone();
+    assert.ok(after.includes("Bilan de l'appel"), "le bilan de fin d'appel n'est pas affiché");
+    assert.ok(after.includes("1:15"), "la durée du bilan n'est pas affichée");
+  });
+});
+
+test("phase5 qualité : le codec se lit sur le RTCPeerConnection porté par la session du SDK", async () => {
+  const ss = makeSessionStorage({ "goodone.adminPassword": "pw-admin" });
+  const sdk = makeFakeSdk();
+  const fakePc = {
+    getStats: async () => ([
+      { type: "codec", id: "c1", mimeType: "audio/G722" },
+      { type: "inbound-rtp", kind: "audio", codecId: "c1", jitter: 0.004, packetsLost: 0, packetsReceived: 500 },
+      { type: "remote-inbound-rtp", kind: "audio", roundTripTime: 0.03 },
+    ]),
+  };
+  await withNativeEnv({ ss, fetchImpl: bootFetch(BOOT_OK) }, async () => {
+    const fields = { "phone-number": { value: "5143828498" } };
+    const { GWPhone } = makePhone({ store: { ...NATIVE_STORE }, fields, winExtra: { phone: sdk } });
+    await GWPhone.init();
+    await GWPhone.handle("register");
+    sdk.emit("SipProviderStatus", "Registered");
+    await GWPhone.handle("call");
+    await flush();
+    sdk.emit("OnCallAnswered", { SessionId: "sdk-sess-1" });
+    sdk.emit("OnSessionStats", {
+      SessionId: "sdk-sess-1", CallQuality: null,
+      Session: { RTPSession: { sessionDescriptionHandler: { peerConnection: fakePc } } },
+    });
+    await flush(); await flush();
+    const q = GWPhone.qualityNow();
+    assert.ok(q, "aucune mesure alors que le PC est joignable");
+    assert.equal(q.codec, "G722", "le codec négocié n'est pas lu par getStats");
+    assert.equal(q.qualitySource, undefined, "la forme normalisée ne doit pas porter qualitySource");
+    assert.equal(q.source, "webrtc", "la source doit dire que ça vient de getStats");
+  });
+});
+
+test("phase5 qualité : sans aucune mesure, le bilan le dit au lieu d'inventer", async () => {
+  const ss = makeSessionStorage({ "goodone.adminPassword": "pw-admin" });
+  const sdk = makeFakeSdk();
+  await withNativeEnv({ ss, fetchImpl: bootFetch(BOOT_OK) }, async () => {
+    const fields = { "phone-number": { value: "5143828498" } };
+    const { GWPhone } = makePhone({ store: { ...NATIVE_STORE }, fields, winExtra: { phone: sdk } });
+    await GWPhone.init();
+    await GWPhone.handle("register");
+    sdk.emit("SipProviderStatus", "Registered");
+    await GWPhone.handle("call");
+    await flush();
+    sdk.emit("OnCallAnswered", { SessionId: "sdk-sess-1" });
+    sdk.emit("OnCallEnded", { SessionId: "sdk-sess-1", TalkTime: 10, ReasonCode: 487, TerminatedBy: "Us" });
+    const log = GWPhone.callLog();
+    assert.equal(log.length, 1);
+    assert.equal(log[0].quality, null, "une qualité a été inventée sans mesure");
+    assert.ok(GWPhone.viewPhone().includes("mesures de qualité non reçues"),
+      "la limite n'est pas dite dans le bilan affiché");
+  });
+});
+
+test("phase5 carnet : nom saisi aux réglages, affiché sur l'écran entrant, retrait propre", async () => {
+  const ss = makeSessionStorage({ "goodone.adminPassword": "pw-admin" });
+  const sdk = makeFakeSdk();
+  await withNativeEnv({ ss, fetchImpl: bootFetch(BOOT_OK) }, async () => {
+    const fields = { "phone-contact-num": { value: "514-111-2222" }, "phone-contact-name": { value: "Bob Test" } };
+    const { GWPhone, store } = makePhone({ store: { ...NATIVE_STORE }, fields, winExtra: { phone: sdk } });
+    await GWPhone.handle("contact-add");
+    assert.equal(GWPhone.contactName("5141112222"), "Bob Test", "le nom n'est pas résolu après ajout");
+    assert.equal(GWPhone.contactName("+1 (514) 111-2222"), "Bob Test", "la normalisation du numéro ne suit pas");
+    assert.ok(store.has("goodone.phone.contacts"), "le carnet n'est pas sous le préfixe du module");
+    await GWPhone.init();
+    await GWPhone.handle("register");
+    sdk.emit("SipProviderStatus", "Registered");
+    sdk.emit("OnIncomingCall", { SessionId: "sdk-in-9", DID: "5141112222", CallerId: "" });
+    const out = GWPhone.viewPhone();
+    assert.ok(out.includes("Bob Test"), "le nom du carnet n'est pas affiché sur l'écran entrant");
+    await GWPhone.handle("contact-del", { dataset: { num: "5141112222" } });
+    assert.equal(GWPhone.contactName("5141112222"), "", "le nom retiré est encore résolu");
+  });
+});
+
+test("phase5 carnet : le carnet « Mes gens » du cœur a priorité, le module reste autonome sans lui", () => {
+  const withGlobal = makePhone({
+    store: {
+      ...NATIVE_STORE,
+      "goodone.phone.contacts": JSON.stringify({ "5141112222": "Nom Du Module" }),
+      "goodone.people": JSON.stringify({ "5141112222": "Nom Global" }),
+    },
+  });
+  assert.equal(withGlobal.GWPhone.contactName("5141112222"), "Nom Global",
+    "le carnet du cœur doit gagner sur celui du module");
+  const moduleOnly = makePhone({
+    store: { ...NATIVE_STORE, "goodone.phone.contacts": JSON.stringify({ "5141112222": "Nom Du Module" }) },
+  });
+  assert.equal(moduleOnly.GWPhone.contactName("5141112222"), "Nom Du Module",
+    "sans carnet du cœur, le carnet du module doit suffire");
+  const corrupt = makePhone({
+    store: { ...NATIVE_STORE, "goodone.phone.contacts": "{pas du json", "goodone.people": "42" },
+  });
+  assert.equal(corrupt.GWPhone.contactName("5141112222"), "",
+    "un stockage corrompu ne doit ni planter ni inventer un nom");
+});
+
+test("phase5 réception : activation honnête sans Wake Lock, arrêt avec bilan de fenêtre", async () => {
+  const { GWPhone } = makePhone({ store: { ...NATIVE_STORE } });
+  await GWPhone.handle("reception-on");
+  const r = GWPhone.receptionState();
+  assert.equal(r.active, true, "le mode réception ne s'active pas");
+  assert.ok(r.until > r.startedAt, "l'échéance de la fenêtre n'est pas posée");
+  assert.equal(r.wakeLock, false, "sans API Wake Lock, le verrou ne doit pas être prétendu");
+  const out = GWPhone.viewPhone();
+  assert.ok(out.includes("Mode réception"), "la carte réception est absente");
+  assert.ok(out.includes("ne sait pas garder l'écran allumé"),
+    "l'absence de Wake Lock n'est pas dite honnêtement");
+  assert.ok(out.includes("Acrobits reste le chemin fiable"),
+    "la limite structurelle de la sonnerie n'est pas écrite dans le panneau");
+  await GWPhone.handle("reception-off");
+  assert.equal(GWPhone.receptionState().active, false);
+  assert.ok(GWPhone.receptionState().endNote.includes("Mode réception terminé"),
+    "le bilan de fin de fenêtre n'est pas produit");
+});
+
+test("phase5 réception : manqué tracé comme manqué, refusé comme refusé, note d'absence juste", async () => {
+  const ss = makeSessionStorage({ "goodone.adminPassword": "pw-admin" });
+  const sdk = makeFakeSdk();
+  await withNativeEnv({ ss, fetchImpl: bootFetch(BOOT_OK) }, async () => {
+    const { GWPhone } = makePhone({ store: { ...NATIVE_STORE }, winExtra: { phone: sdk } });
+    await GWPhone.init();
+    await GWPhone.handle("register");
+    sdk.emit("SipProviderStatus", "Registered");
+    const before = Date.now() - 60 * 1000;
+    sdk.emit("OnIncomingCall", { SessionId: "sdk-in-1", DID: "5141112222", CallerId: "" });
+    sdk.emit("OnCallEnded", { SessionId: "sdk-in-1", ReasonCode: 408, TerminatedBy: "Them" });
+    let log = GWPhone.callLog();
+    assert.equal(log.length, 1);
+    assert.equal(log[0].result, "missed", "un entrant jamais répondu doit être tracé manqué");
+    assert.equal(log[0].dir, "in");
+    sdk.emit("OnIncomingCall", { SessionId: "sdk-in-2", DID: "5141112222", CallerId: "" });
+    await GWPhone.handle("reject");
+    sdk.emit("OnCallEnded", { SessionId: "sdk-in-2", ReasonCode: 603, TerminatedBy: "Us" });
+    log = GWPhone.callLog();
+    assert.equal(log[0].result, "rejected", "un entrant refusé ne doit pas compter comme manqué");
+    const note = GWPhone.noteAbsence(before, Date.now());
+    assert.ok(note.includes("1 appel(s) manqué(s)"), "la note d'absence ne compte pas que les vrais manqués");
+    assert.ok(note.includes("ne voit que les appels arrivés pendant que cette page était ouverte"),
+      "la note d'absence ne dit pas sa limite");
+  });
+});
