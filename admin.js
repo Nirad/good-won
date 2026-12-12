@@ -244,7 +244,34 @@ function maybeAutoSnapHist(){
    présent vs photo choisie. Strictement en lecture : choisir une
    photo ne remplace jamais les données affichées ailleurs, et le
    bouton « Retour au présent » referme la comparaison. */
-let rewindList=null,rewindBusy=false,rewindSel=null,rewindSelAt=null,rewindMsg="";
+let rewindList=null,rewindBusy=false,rewindSel=null,rewindSelAt=null,rewindSelKey=null,rewindMsg="";
+function rewindPoints(){
+  // Points de la frise Rewind : photos serveur (rewindList, plus
+  // récentes d'abord) fusionnées avec les photos locales de ce
+  // navigateur (state.localPhotos, clé goodone.photos). Une photo
+  // locale à ±30 s d'une photo serveur est écartée — le serveur
+  // gagne. Format commun, plus récentes d'abord :
+  // {id,atMs,measuredAt,source,balance,calls}.
+  const pts=[];
+  (Array.isArray(rewindList)?rewindList:[]).forEach(e=>{
+    const d=e&&parseDate(e.measuredAt);if(!d)return;
+    pts.push({id:"srv:"+e.at,atMs:d.getTime(),measuredAt:e.measuredAt,source:"server",serverAt:e.at,balance:e.balanceCad,calls:e.cdrCallsToday});
+  });
+  (Array.isArray(state.localPhotos)?state.localPhotos:[]).forEach(x=>{
+    if(!x)return;const d=parseDate(x.measuredAt);if(!d)return;
+    const t=d.getTime();
+    if(pts.some(p=>Math.abs(p.atMs-t)<=30000))return;
+    pts.push({id:"loc:"+x.measuredAt,atMs:t,measuredAt:x.measuredAt,source:"local",balance:x.balance,calls:x.calls});
+  });
+  pts.sort((a,b)=>b.atMs-a.atMs);
+  return pts;
+}
+function rewindLocalSel(x){
+  // Photo locale → même forme que le payload serveur du Rewind.
+  // Les champs absents (minutes/coût quand la mesure ne les avait
+  // pas) restent undefined : la comparaison omet ces rangées.
+  return {measuredAt:x.measuredAt,balanceCad:x.balance,cdrCallsToday:x.calls,cdrAnswered:x.answered,cdrMinutes:x.minutes,cdrCostCad:x.cost,_local:true};
+}
 function rewindLoad(){
   if(rewindBusy)return;
   rewindBusy=true;render();
@@ -263,46 +290,49 @@ function maybeAutoRewind(){
   if(!pwd)return;
   rewindAutoTried=true;rewindLoad();
 }
-function rewindTimeline(entries){
-  // Frise des photos, de gauche (plus ancienne) à droite (plus
-  // récente) : entries arrive plus récentes d'abord, on inverse.
-  // Chaque point est un bouton — même action rewind-pick que la
-  // liste; le point sélectionné passe en turquoise, plus gros.
-  const chrono=entries.slice().reverse();
-  const t0=Number(chrono[0]&&chrono[0].at)||0,t1=Number(chrono[chrono.length-1]&&chrono[chrono.length-1].at)||0,span=Math.max(0,t1-t0);
-  const pos=at=>span>0?((Number(at)-t0)/span*100):50;
+function rewindTimeline(points){
+  // Frise des photos fusionnées (serveur + locales), de gauche
+  // (plus ancienne) à droite (plus récente) : points arrive plus
+  // récentes d'abord, on inverse. Chaque point est un bouton —
+  // même action rewind-pick que la liste; le point sélectionné
+  // passe en turquoise, plus gros. Serveur = plein, locale = creux.
+  const chrono=points.slice().reverse();
+  const t0=chrono[0].atMs,t1=chrono[chrono.length-1].atMs,span=Math.max(0,t1-t0);
+  const pos=at=>span>0?((at-t0)/span*100):50;
   let h='<div style="position:relative;height:40px;margin:.9rem 6px 0" role="group" aria-label="Frise des photos">'
   +'<div style="position:absolute;left:0;right:0;top:50%;height:2px;background:var(--border);transform:translateY(-50%)"></div>'
-  +chrono.map(e=>{
-    const sel=rewindSelAt!=null&&Number(e.at)===Number(rewindSelAt),sz=sel?20:13;
-    return '<button data-admin="rewind-pick" data-rewind-at="'+esc(e.at)+'" title="'+esc(hmsOf(e.measuredAt))+" · "+esc(dayLabel(parseDate(e.measuredAt)))+'" aria-label="Photo du '+esc(hmsOf(e.measuredAt))+'" style="position:absolute;left:'+pos(e.at).toFixed(1)+'%;top:50%;transform:translate(-50%,-50%);width:'+sz+'px;height:'+sz+'px;border-radius:50%;border:2px solid #0b1730;background:'+(sel?"#2dd4bf":"#3b82f6")+';padding:0;margin:0;cursor:pointer"></button>';
+  +chrono.map(p=>{
+    const sel=rewindSelKey!=null&&p.id===rewindSelKey,sz=sel?20:13;
+    const src=p.source==="server"?"serveur":"locale";
+    return '<button data-admin="rewind-pick" data-rewind-id="'+esc(p.id)+'" title="'+esc(hmsOf(p.measuredAt))+" · "+esc(dayLabel(parseDate(p.measuredAt)))+" · photo "+src+'" aria-label="Photo '+src+" du "+esc(hmsOf(p.measuredAt))+'" style="position:absolute;left:'+pos(p.atMs).toFixed(1)+'%;top:50%;transform:translate(-50%,-50%);width:'+sz+'px;height:'+sz+'px;border-radius:50%;border:2px solid '+(sel?"#2dd4bf":"#3b82f6")+';background:'+(sel?"#2dd4bf":p.source==="server"?"#3b82f6":"#0b1730")+';padding:0;margin:0;cursor:pointer"></button>';
   }).join("")
   +'</div>'
   +'<div class="spread" style="margin-top:.1rem"><span '+MF+'11px">'+esc(hmsOf(chrono[0].measuredAt))+" · "+esc(dayLabel(parseDate(chrono[0].measuredAt)))+'</span><span '+MF+'11px">'+esc(hmsOf(chrono[chrono.length-1].measuredAt))+" · "+esc(dayLabel(parseDate(chrono[chrono.length-1].measuredAt)))+'</span></div>';
   return h;
 }
-function rewindCharts(entries){
+function rewindCharts(points){
   // Deux mini-graphiques SVG (aucune librairie) : courbe du solde
-  // et barres des appels du jour, un point par photo gardée.
-  const chrono=entries.slice().reverse(),W=320,H=84,pad=6;
-  const isSel=e=>rewindSelAt!=null&&Number(e.at)===Number(rewindSelAt);
-  const bals=chrono.map(e=>Number(e.balanceCad)).filter(v=>isFinite(v));
+  // et barres des appels du jour, un point par photo de la frise
+  // fusionnée (serveur + locales).
+  const chrono=points.slice().reverse(),W=320,H=84,pad=6;
+  const isSel=p=>rewindSelKey!=null&&p.id===rewindSelKey;
+  const bals=chrono.map(p=>Number(p.balance)).filter(v=>isFinite(v));
   let curve="";
   if(bals.length){
     let mn=Math.min.apply(null,bals),mx=Math.max.apply(null,bals);
     if(mx-mn<0.01){mx+=0.005;mn-=0.005}
     const xs=i=>chrono.length===1?W/2:pad+i*(W-2*pad)/(chrono.length-1);
     const ys=v=>H-10-((v-mn)/(mx-mn))*(H-24);
-    const pts=chrono.map((e,i)=>{const v=Number(e.balanceCad);return isFinite(v)?xs(i).toFixed(1)+","+ys(v).toFixed(1):null}).filter(Boolean).join(" ");
+    const pts=chrono.map((p,i)=>{const v=Number(p.balance);return isFinite(v)?xs(i).toFixed(1)+","+ys(v).toFixed(1):null}).filter(Boolean).join(" ");
     curve='<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;height:auto;display:block" role="img" aria-label="Courbe du solde">'
     +'<polyline points="'+pts+'" fill="none" stroke="#3b82f6" stroke-width="2"/>'
-    +chrono.map((e,i)=>{const v=Number(e.balanceCad);if(!isFinite(v))return "";return '<circle cx="'+xs(i).toFixed(1)+'" cy="'+ys(v).toFixed(1)+'" r="'+(isSel(e)?4.5:3)+'" fill="'+(isSel(e)?"#2dd4bf":"#3b82f6")+'"/>'}).join("")
+    +chrono.map((p,i)=>{const v=Number(p.balance);if(!isFinite(v))return "";return '<circle cx="'+xs(i).toFixed(1)+'" cy="'+ys(v).toFixed(1)+'" r="'+(isSel(p)?4.5:3)+'" fill="'+(isSel(p)?"#2dd4bf":"#3b82f6")+'"/>'}).join("")
     +'</svg>'
     +'<div class="spread"><span '+MF+'11px">min '+esc(money(Math.min.apply(null,bals)))+'</span><span '+MF+'11px">max '+esc(money(Math.max.apply(null,bals)))+'</span></div>';
   }
-  const calls=chrono.map(e=>Number(e.cdrCallsToday)||0),cmax=Math.max.apply(null,calls.concat([1])),bw=chrono.length?W/chrono.length:W;
+  const calls=chrono.map(p=>Number(p.calls)||0),cmax=Math.max.apply(null,calls.concat([1])),bw=chrono.length?W/chrono.length:W;
   const bars='<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;height:auto;display:block" role="img" aria-label="Appels par photo">'
-  +chrono.map((e,i)=>{const bh=Math.max(2,(calls[i]/cmax)*(H-16));return '<rect x="'+(i*bw+bw*0.2).toFixed(1)+'" y="'+(H-8-bh).toFixed(1)+'" width="'+(bw*0.6).toFixed(1)+'" height="'+bh.toFixed(1)+'" rx="2" fill="'+(isSel(e)?"#2dd4bf":"#3b82f6")+'" opacity="'+(isSel(e)?1:0.75)+'"/>'}).join("")
+  +chrono.map((p,i)=>{const bh=Math.max(2,(calls[i]/cmax)*(H-16));return '<rect x="'+(i*bw+bw*0.2).toFixed(1)+'" y="'+(H-8-bh).toFixed(1)+'" width="'+(bw*0.6).toFixed(1)+'" height="'+bh.toFixed(1)+'" rx="2" fill="'+(isSel(p)?"#2dd4bf":"#3b82f6")+'" opacity="'+(isSel(p)?1:0.75)+'"/>'}).join("")
   +'</svg>'
   +'<div class="spread"><span '+MF+'11px">max '+esc(cmax)+' appels</span><span '+MF+'11px">'+chrono.length+' photo(s)</span></div>';
   return '<div style="margin-top:.9rem"><div class="label">Solde dans le temps</div>'+(curve||'<p '+M13+'>Pas de solde à tracer.</p>')
@@ -315,10 +345,14 @@ function rewindCompare(cur){
   const card=(titre,gros,rows)=>'<div class="inner" style="flex:1 1 150px;margin:0"><div class="label">'+titre+'</div><div style="font-size:21px;font-weight:800;margin:.15rem 0 .35rem">'+gros+'</div>'+rows+'</div>';
   const row=(l,v)=>'<div class="spread" style="padding:.18rem 0"><span '+M13+'>'+l+'</span><b>'+v+'</b></div>';
   const chip=(l,a,b,fmt)=>{
-    if(a==null||b==null)return "";
-    const dv=b-a,col=dv>0?"var(--ok)":dv<0?"var(--rose)":"var(--muted)";
+    if(a==null||b==null||!isFinite(Number(a))||!isFinite(Number(b)))return "";
+    const dv=Number(b)-Number(a),col=dv>0?"var(--ok)":dv<0?"var(--rose)":"var(--muted)";
     return '<span '+MF+'12px">'+l+' <b style="color:'+col+'">'+(dv>0?"+":"")+esc(fmt(dv))+'</b></span>';
   };
+  // Rangée omise quand la mesure manque (photo locale sans
+  // minutes/coût, p. ex.) — jamais de NaN ni d'« undefined ».
+  const has=v=>v!=null&&isFinite(Number(v));
+  const srow=(l,v,fmt)=>has(v)?row(l,esc(fmt(Number(v)))):"";
   const prop=(l,a,b)=>{
     const mx=Math.max(Math.abs(Number(a)||0),Math.abs(Number(b)||0),0.0001);
     const w=v=>Math.max(2,Math.abs(Number(v)||0)/mx*100).toFixed(0);
@@ -327,8 +361,8 @@ function rewindCompare(cur){
     +'<div style="display:flex;align-items:center;gap:.5rem;margin-top:.25rem"><span '+MF+'11px">photo&nbsp;&nbsp;&nbsp;</span><div style="height:7px;border-radius:4px;background:#2dd4bf;width:'+w(b)+'%"></div></div></div>';
   };
   let h='<div class="frow" style="margin-top:.9rem;gap:.7rem">'
-  +card("Présent",esc(money(cur.balance)),row("Appels du jour",esc(nf.format(cur.calls)))+row("Répondus",esc(nf.format(cur.answered)))+row("Minutes",esc(nf.format(cur.minutes)))+row("Coût du jour",esc(money4(cur.cost))))
-  +card("Photo · "+esc(hmsOf(s.measuredAt)),esc(money(s.balanceCad)),row("Appels du jour",esc(nf.format(s.cdrCallsToday)))+row("Répondus",esc(nf.format(s.cdrAnswered)))+row("Minutes",esc(nf.format(s.cdrMinutes)))+row("Coût du jour",esc(money4(s.cdrCostCad))))
+  +card("Présent",esc(money(cur.balance)),srow("Appels du jour",cur.calls,v=>nf.format(v))+srow("Répondus",cur.answered,v=>nf.format(v))+srow("Minutes",cur.minutes,v=>nf.format(v))+srow("Coût du jour",cur.cost,v=>money4(v)))
+  +card("Photo "+(s._local?"locale":"serveur")+" · "+esc(hmsOf(s.measuredAt)),esc(money(s.balanceCad)),srow("Appels du jour",s.cdrCallsToday,v=>nf.format(v))+srow("Répondus",s.cdrAnswered,v=>nf.format(v))+srow("Minutes",s.cdrMinutes,v=>nf.format(v))+srow("Coût du jour",s.cdrCostCad,v=>money4(v)))
   +'</div>'
   +'<div style="display:flex;flex-wrap:wrap;gap:.4rem 1.1rem;margin-top:.7rem">'
   +chip("Solde",cur.balance,s.balanceCad,v=>money(v))
@@ -343,28 +377,29 @@ function rewindCompare(cur){
   return h;
 }
 function rewindBlock(cur){
-  let h='<h2 style="font-size:15px;margin-top:1.2rem">Rewind — photos du serveur</h2>'
-  +'<p '+M13+';line-height:1.5;margin:0">Photos gardées côté serveur par le worker (rétention réglable dans Système). Choisir une photo la compare au présent, en lecture seule — la photo live n\'est jamais remplacée.</p>';
+  let h='<h2 style="font-size:15px;margin-top:1.2rem">Rewind — photos serveur et locales</h2>'
+  +'<p '+M13+';line-height:1.5;margin:0">Photos gardées côté serveur par le worker (rétention réglable dans Système) et photos locales de ce navigateur, réunies sur une même frise. Choisir une photo la compare au présent, en lecture seule — la photo live n\'est jamais remplacée.</p>';
   let hasPwd=false;try{hasPwd=!!ssGet(SS_PWD)}catch(e){}
-  if(!hasPwd){
-    h+='<p '+M13+';line-height:1.5;margin:.6rem 0 0">Connecte-toi d\'abord dans <b>Compte VoIP.ms</b> (mot de passe admin) pour charger l\'historique.</p>';
-    return h;
-  }
   if(rewindMsg)h+='<div class="adminmsg" aria-live="polite">'+esc(rewindMsg)+'</div>';
-  if(Array.isArray(rewindList)&&rewindList.length){
-    h+=rewindTimeline(rewindList);
-    h+=rewindCharts(rewindList);
+  const points=rewindPoints();
+  if(points.length){
+    h+=rewindTimeline(points);
+    h+=rewindCharts(points);
+  }else if(Array.isArray(rewindList)){
+    h+='<p '+M14+';margin:.6rem 0 0">Aucune photo pour l\'instant — l\'historique serveur s\'alimente à chaque cycle du worker et les photos locales à chaque mesure reçue.</p>';
   }
   if(rewindSel){
     h+=rewindCompare(cur);
   }
-  if(Array.isArray(rewindList)){
-    if(rewindList.length){
-      h+=rewindList.slice(0,10).map(e=>'<div class="spread" style="padding:.45rem 0;border-bottom:1px solid var(--border)"><span '+MF+'12px">'+esc(hmsOf(e.measuredAt))+" · "+esc(dayLabel(parseDate(e.measuredAt)))+" · solde "+esc(money(e.balanceCad))+" · "+esc(e.cdrCallsToday)+' appels</span><button class="btn secondary" style="width:auto;margin:0;padding:.4rem .7rem" data-admin="rewind-pick" data-rewind-at="'+esc(e.at)+'">Rewind</button></div>').join("")
-      +(rewindList.length>10?'<p '+M13+'">'+rewindList.length+' photos gardées — 10 plus récentes affichées.</p>':"");
-    }else{
-      h+='<p '+M14+';margin:.6rem 0 0">Aucune photo serveur pour l\'instant — l\'historique s\'alimente à chaque cycle du worker.</p>';
-    }
+  if(points.length){
+    const nSrv=points.filter(p=>p.source==="server").length,nLoc=points.length-nSrv;
+    const srcChip=p=>'<span '+MF+'10px" style="border:1px solid var(--border);border-radius:99px;padding:.08rem .5rem;white-space:nowrap">'+(p.source==="server"?"Serveur":"Locale")+'</span>';
+    h+=points.slice(0,10).map(p=>'<div class="spread" style="padding:.45rem 0;border-bottom:1px solid var(--border)"><span '+MF+'12px">'+esc(hmsOf(p.measuredAt))+" · "+esc(dayLabel(parseDate(p.measuredAt)))+" · solde "+esc(money(p.balance))+" · "+esc(p.calls==null?"—":p.calls)+' appels</span><span style="display:flex;gap:.5rem;align-items:center">'+srcChip(p)+'<button class="btn secondary" style="width:auto;margin:0;padding:.4rem .7rem" data-admin="rewind-pick" data-rewind-id="'+esc(p.id)+'">Rewind</button></span></div>').join("")
+    +(points.length>10?'<p '+M13+'">'+points.length+' photos ('+nSrv+' serveur, '+nLoc+' locales) — 10 plus récentes affichées.</p>':"");
+  }
+  if(!hasPwd){
+    h+='<p '+M13+';line-height:1.5;margin:.6rem 0 0">Connecte-toi dans <b>Compte VoIP.ms</b> (mot de passe admin) pour charger aussi l\'historique serveur — les photos locales ci-dessus fonctionnent déjà.</p>';
+    return h;
   }
   h+=''+BB2+'rewind-load"'+(rewindBusy?" disabled":"")+'>'+(rewindBusy?"Chargement…":rewindList?"Recharger l'historique":"Charger l'historique")+'</button>';
   return h;
@@ -907,8 +942,10 @@ else if(act==="voipms-cache-purge-cdr"||act==="voipms-cache-purge-all"){const sc
 else if(act==="voipms-cache-settings-save"){const gv=id=>{const el=document.getElementById(id);return el?Number(el.value):NaN};voipmsCall("cache_settings_set",{cdrrange_days:gv("sys-cdrrange"),calls_ttl_s:gv("sys-calls"),stale_ttl_s:gv("sys-stale"),snap_history_days:gv("sys-snaphist")}).then(r=>{if(r&&r.settings){if(cacheInfo)cacheInfo.settings=r.settings;cacheMsg=r.available===false?"Redis injoignable : réglages non enregistrés.":"Réglages enregistrés — déjà en vigueur."}else cacheMsg="Échec de l'enregistrement des réglages.";render()})}
 else if(act==="snaphist-refresh"){snapHistBusy=true;render();voipmsCall("snapshot_history_list",{limit:1}).then(r=>{snapHistBusy=false;if(r)snapHistInfo=r;render()})}
 else if(act==="rewind-load"){rewindLoad()}
-else if(act==="rewind-pick"){const at=Number(adm.dataset.rewindAt);rewindBusy=true;rewindMsg="";render();voipmsCall("snapshot_history_get",{at:at}).then(r=>{rewindBusy=false;if(r&&r.found&&r.data){rewindSel=r.data;rewindSelAt=r.at;rewindMsg=""}else rewindMsg="Photo introuvable dans l'historique (peut-être purgée par la rétention).";render()})}
-else if(act==="rewind-clear"){rewindSel=null;rewindSelAt=null;rewindMsg="";render()}
+else if(act==="rewind-pick"){const p=rewindPoints().find(q=>q.id===adm.dataset.rewindId);if(!p){render()}
+else if(p.source==="local"){const x=(Array.isArray(state.localPhotos)?state.localPhotos:[]).find(y=>y&&y.measuredAt===p.measuredAt);if(x){rewindSel=rewindLocalSel(x);rewindSelKey=p.id;rewindSelAt=null;rewindMsg=""}else rewindMsg="Photo locale introuvable (peut-être supprimée).";render()}
+else{rewindBusy=true;rewindMsg="";render();voipmsCall("snapshot_history_get",{at:p.serverAt}).then(r=>{rewindBusy=false;if(r&&r.found&&r.data){rewindSel=r.data;rewindSelKey=p.id;rewindSelAt=r.at;rewindMsg=""}else rewindMsg="Photo introuvable dans l'historique (peut-être purgée par la rétention).";render()})}}
+else if(act==="rewind-clear"){rewindSel=null;rewindSelAt=null;rewindSelKey=null;rewindMsg="";render()}
 else if(act==="voipms-archive-warm"){archiveBusy=true;archiveMsg="";render();voipmsCall("archive_warm",{}).then(r=>{archiveBusy=false;if(r&&Array.isArray(r.chunks)){const ch=r.chunks;const total=r.totalRows!=null?Number(r.totalRows):ch.reduce((a,c)=>a+(Number(c.rows)||0),0);archiveMsg="Archivage terminé : "+ch.length+" tranche"+(ch.length>1?"s":"")+" de mois · "+total+" appel"+(total>1?"s":"")+" archivé"+(total>1?"s":"")+(ch.length?" · période "+ch[0].from+" → "+ch[ch.length-1].to:"")+(r.days!=null?" · gardées "+r.days+" jours":"")+".";cacheInfo=null;voipmsCall("cache_info",{}).then(i=>{if(i)cacheInfo=i;render()})}else{archiveMsg="Échec de l'archivage : le serveur n'a pas renvoyé le résumé attendu.";render()}})}
 else if(act==="voipms-sms-archive-warm"){archiveSmsBusy=true;archiveSmsMsg="";render();voipmsCall("sms_archive_warm",{}).then(r=>{archiveSmsBusy=false;if(r&&Array.isArray(r.chunks)){const ch=r.chunks;const total=r.totalRows!=null?Number(r.totalRows):ch.reduce((a,c)=>a+(Number(c.rows)||0),0);archiveSmsMsg="Archivage terminé : "+total+" SMS archivé"+(total>1?"s":"")+" en "+ch.length+" tranche"+(ch.length>1?"s":"")+" de mois"+(ch.length?" · période "+ch[0].from+" → "+ch[ch.length-1].to:"")+(r.days!=null?" · gardés "+r.days+" jours":"")+".";cacheInfo=null;voipmsCall("cache_info",{}).then(i=>{if(i)cacheInfo=i;render()})}else{archiveSmsMsg=state.voipms.error||"Échec de l'archivage des SMS : le serveur n'a pas renvoyé le résumé attendu.";render()}})}
 else if(act==="voipms-tx-archive-warm"){archiveTxBusy=true;archiveTxMsg="";render();voipmsCall("transactions_archive_warm",{}).then(r=>{archiveTxBusy=false;if(r&&Array.isArray(r.chunks)){const ch=r.chunks;const total=r.totalRows!=null?Number(r.totalRows):ch.reduce((a,c)=>a+(Number(c.rows)||0),0);archiveTxMsg="Archivage terminé : "+total+" transaction"+(total>1?"s":"")+" archivée"+(total>1?"s":"")+" en "+ch.length+" tranche"+(ch.length>1?"s":"")+" de mois"+(ch.length?" · période "+ch[0].from+" → "+ch[ch.length-1].to:"")+(r.days!=null?" · gardées "+r.days+" jours":"")+".";cacheInfo=null;voipmsCall("cache_info",{}).then(i=>{if(i)cacheInfo=i;render()})}else{archiveTxMsg=state.voipms.error||"Échec de l'archivage des transactions : le serveur n'a pas renvoyé le résumé attendu.";render()}})}
