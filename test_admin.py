@@ -2701,3 +2701,20 @@ class TestPhoneBootstrap(AdminTestCase):
         self.assertFalse(result["ready"])
         self.assertEqual(result["problem"], "provisioning_missing")
         self.assertIsNone(result["provisioning"])
+
+
+class TestStatusSpeed(AdminTestCase):
+    """Connexion Compte VoIP.ms : les DID passent par le cache
+    partagé (600 s), le reste reste lu en direct à chaque fois."""
+
+    def test_second_status_reuses_dids_cache(self):
+        code, payload = self.post("status")
+        self.assertEqual(code, 200, payload)
+        self.assertTrue(payload["result"]["dids"]["ok"])
+        code, payload = self.post("status")
+        self.assertEqual(code, 200, payload)
+        methods = self.methods_called()
+        self.assertEqual(methods.count("getDIDsInfo"), 1)
+        self.assertEqual(methods.count("getBalance"), 2)
+        self.assertEqual(methods.count("getRegistrationStatus"), 2)
+        self.assertEqual(methods.count("getSubAccounts"), 2)

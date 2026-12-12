@@ -243,17 +243,47 @@ def call_cdr(date_from, date_to, tz):
         raise
 
 
+def _status_dids():
+    """getDIDsInfo via le cache partagé (TTL 600 s, L1 + L2).
+
+    La liste des numéros change rarement et l'appel coûte ~5 s chez
+    VoIP.ms; le snapshot et les autres vues gardent le cache chaud.
+    Même forme de réponse que call_tolerant; les replis du cache
+    (dernière liste connue) s'appliquent avant toute erreur.
+    """
+    try:
+        return {"ok": True, "result": get_dids_info()}
+    except VoipmsError as exc:
+        return {"ok": False, "error": exc.code, "message": str(exc)}
+    except Exception as exc:  # même contrat que call_tolerant
+        return {"ok": False,
+                "error": type(exc).__name__ + ": " + str(exc)[:200]}
+
+
 def do_status(params):
     sip = env("VOIPMS_SIP_ACCOUNT")
+    # Les 4 lectures sont indépendantes : en séquence, la connexion
+    # coûtait ~18 s mesurés (4 à 5,5 s par appel VoIP.ms le
+    # 2026-12-12); en parallèle, elle coûte l'appel le plus lent.
+    jobs = {
+        "balance": lambda: call_tolerant("getBalance"),
+        "dids": _status_dids,
+        "subaccounts": call_subaccounts,
+    }
+    if sip:
+        jobs["registration"] = (
+            lambda: call_tolerant("getRegistrationStatus", account=sip))
+    parts = {}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = {key: pool.submit(fn) for key, fn in jobs.items()}
+        for key, future in futures.items():
+            parts[key] = future.result()
     result = {
-        "balance": call_tolerant("getBalance"),
-        "dids": call_tolerant("getDIDsInfo"),
-        "registration": (
-            call_tolerant("getRegistrationStatus", account=sip)
-            if sip
-            else {"ok": False, "error": "VOIPMS_SIP_ACCOUNT manquant"}
-        ),
-        "subaccounts": call_subaccounts(),
+        "balance": parts["balance"],
+        "dids": parts["dids"],
+        "registration": parts.get("registration", {
+            "ok": False, "error": "VOIPMS_SIP_ACCOUNT manquant"}),
+        "subaccounts": parts["subaccounts"],
     }
     if any(
         isinstance(part, dict) and part.get("error") == "ip_not_enabled"
