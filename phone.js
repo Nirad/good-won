@@ -1543,6 +1543,8 @@ function phoneScriptBuiltins() {
     manques: phoneCallbackList().length,
     cible: phoneTestTarget(),
     solde: phoneScriptSolde(),
+    debug: 5143828498,
+    admin: 8734730882,
   };
 }
 function phoneScriptFmt(v) {
@@ -1849,7 +1851,7 @@ function phoneScriptLoad() {
   return phoneScriptText;
 }
 function phoneScriptCalcHTML() {
-  let body = '<p class="muted" style="font-size:13.5px;line-height:1.55;margin:0 0 .6rem">Un mini-script en <b>syntaxe Lua simple</b> qui marche pour vrai : <b>variables</b> (<code>x = 5</code>), <b>maths</b> (<code>+ - * / % ^</code>, parenthèses), <code>print(...)</code> pour afficher, <code>..</code> pour coller du texte, <code>--</code> pour commenter. Variables fournies : <code>journal</code>, <code>manques</code>, <code>cible</code>, <code>solde</code>. Boucle : <code>for i = 1, 5 do … end</code> (actions interdites dedans). <b>Actions</b> : <code>call numéro</code>, <code>wait secondes</code>, <code>sms numéro, "message"</code> — au toucher sur <b>Exécuter</b>, le calcul roule, puis les actions partent <b>toutes seules, dans l\'ordre</b>, sans étape intermédiaire; chaque résultat s\'écrit dans la sortie. Le SMS part via l\'Admin (déverrouille-le d\'abord). Ton texte est gardé sur cet appareil.</p>'
+  let body = '<p class="muted" style="font-size:13.5px;line-height:1.55;margin:0 0 .6rem">Un mini-script en <b>syntaxe Lua simple</b> qui marche pour vrai : <b>variables</b> (<code>x = 5</code>), <b>maths</b> (<code>+ - * / % ^</code>, parenthèses), <code>print(...)</code> pour afficher, <code>..</code> pour coller du texte, <code>--</code> pour commenter. Variables fournies : <code>journal</code>, <code>manques</code>, <code>cible</code>, <code>solde</code>, <code>debug</code> (5143828498), <code>admin</code> (8734730882). Boucle : <code>for i = 1, 5 do … end</code> (actions interdites dedans). <b>Actions</b> : <code>call numéro</code>, <code>wait secondes</code>, <code>sms numéro, "message"</code> — au toucher sur <b>Exécuter</b>, le calcul roule, puis les actions partent <b>toutes seules, dans l\'ordre</b>, sans étape intermédiaire; chaque résultat s\'écrit dans la sortie. Le SMS part via l\'Admin (déverrouille-le d\'abord). Ton texte est gardé sur cet appareil.</p>'
     + '<p style="margin:0 0 .6rem">' + PHONE_SCRIPT_EXAMPLES.map((ex, i) => '<button class="btn secondary" data-phone="script-example" data-idx="' + i + '" style="margin:0 .35rem .35rem 0">' + (i + 1) + ". " + esc(ex.title) + "</button>").join("") + "</p>"
     + '<textarea id="phone-script-src" rows="7" style="width:100%;box-sizing:border-box;font-family:ui-monospace,monospace;font-size:13.5px;line-height:1.5;padding:.6rem;border-radius:10px;border:1px solid #1d2c4d;background:transparent;color:inherit">' + esc(phoneScriptLoad()) + "</textarea>"
     + '<p style="margin:.6rem 0 0"><button class="btn" data-phone="script-run">Exécuter</button></p>';
