@@ -1275,6 +1275,31 @@ test("mini-script lua : variables fournies par le module (manques, journal, cibl
   assert.deepEqual(GWPhone.runScript("print(cible)").out, ["8734730882"]);
 });
 
+test("mini-script lua : 5 exemples prêts — chacun roule sans erreur, même journal vide", () => {
+  const { GWPhone } = makePhone({ store: { ...NATIVE_STORE } });
+  const exs = GWPhone.scriptExamples;
+  assert.ok(exs.length >= 3 && exs.length <= 5, "entre 3 et 5 exemples, pas " + exs.length);
+  for (const ex of exs) {
+    const r = GWPhone.runScript(ex.code);
+    assert.equal(r.error, 0, "l'exemple « " + ex.title + " » doit rouler sans erreur : " + r.out.join(" | "));
+    assert.ok(r.out.length >= 1, "l'exemple « " + ex.title + " » doit afficher quelque chose");
+  }
+  assert.deepEqual(GWPhone.runScript(exs[0].code).out, ["Coût pour 120 minutes : 1.08 $"], "exemple 1, chiffres exacts");
+  assert.deepEqual(GWPhone.runScript(exs[2].code).out, ["3661 s = 61 min 1 s"], "exemple 3, décomposition exacte");
+});
+
+test("mini-script lua : un bouton d'exemple charge l'exemple dans l'éditeur, sans l'exécuter", async () => {
+  const { GWPhone } = makePhone({ store: { ...NATIVE_STORE } });
+  const out = GWPhone.viewPhone();
+  const boutons = out.split('data-phone="script-example"').length - 1;
+  assert.equal(boutons, GWPhone.scriptExamples.length, "un bouton par exemple, pas " + boutons);
+  assert.ok(out.includes("Mon solde en minutes"), "bouton d'exemple absent : Mon solde en minutes");
+  assert.ok(out.includes("Budget mensuel"), "bouton d'exemple absent : Budget mensuel");
+  await GWPhone.handle("script-example", { dataset: { idx: "1" } });
+  assert.ok(GWPhone.viewPhone().includes("combien de minutes mon solde peut payer"),
+    "l'exemple 2 doit apparaître dans l'éditeur après le toucher");
+});
+
 test("mini-script lua : le panneau montre l'éditeur et le bouton Exécuter exécute", async () => {
   const fields = { "phone-script-src": { value: "print(6 * 7 + 1000)" } };
   const { GWPhone } = makePhone({ fields, store: { ...NATIVE_STORE } });

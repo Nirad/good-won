@@ -1515,14 +1515,23 @@ function phoneRecallScriptHTML() {
    moins unaire. « + » est strictement numérique, comme en
    Lua : pour du texte, c'est « .. ». Variables fournies :
    journal (bilans du journal du module), manques (rappels
-   en attente), cible (numéro cible du test). Une erreur
+   en attente), cible (numéro cible du test), solde (le
+   solde de la photo du compte, 0 si illisible). Une erreur
    arrête le script et nomme sa ligne — rien n'est deviné.
    Calcul seulement : ce script ne compose aucun appel. */
+function phoneScriptSolde() {
+  try {
+    if (typeof state !== "undefined" && state && state.data && typeof state.data.balance === "number")
+      return state.data.balance;
+  } catch (e) {}
+  return 0;
+}
 function phoneScriptBuiltins() {
   return {
     journal: phoneCallLog().length,
     manques: phoneCallbackList().length,
     cible: phoneTestTarget(),
+    solde: phoneScriptSolde(),
   };
 }
 function phoneScriptFmt(v) {
@@ -1665,16 +1674,26 @@ function phoneScriptRun(src) {
 }
 let phoneScriptText = null; /* null = pas encore lu du stockage */
 let phoneScriptOut = null;  /* dernières lignes de résultat */
-const PHONE_SCRIPT_EXAMPLE = "-- Exemple : maths et variables\nprix = 1.10\nnb = 12\ntotal = prix * nb\nprint(\"Coût pour \" .. nb .. \" appels : \" .. total)\nprint(\"Manqués en attente : \" .. manques)\nprint(\"Bilans au journal : \" .. journal)";
+/* Exemples prêts à charger (boutons au-dessus de l'éditeur) :
+   chacun roule tel quel, sans erreur, même journal vide —
+   ils ne lisent que des variables et les fournis du module. */
+const PHONE_SCRIPT_EXAMPLES = [
+  { title: "Coût d'appels", code: "-- Exemple 1 : coût d'appels\nprix = 0.009\nnb = 120\ntotal = prix * nb\nprint(\"Coût pour \" .. nb .. \" minutes : \" .. total .. \" $\")" },
+  { title: "Mon solde en minutes", code: "-- Exemple 2 : combien de minutes mon solde peut payer?\n-- « solde » est fourni par le module (photo du compte).\ntarif = 0.009\nminutes = solde / tarif\nprint(\"Solde : \" .. solde .. \" $\")\nprint(\"Minutes possibles : \" .. minutes)" },
+  { title: "Durée décomposée", code: "-- Exemple 3 : décomposer une durée en secondes\nduree = 3661\nmin = (duree - duree % 60) / 60\nsec = duree % 60\nprint(duree .. \" s = \" .. min .. \" min \" .. sec .. \" s\")" },
+  { title: "Budget mensuel", code: "-- Exemple 4 : budget mensuel estimé\npar_numero = 1.10\nnumeros = 3\nminutes = 200\ncout_minutes = minutes * 0.009\ntotal = numeros * par_numero + cout_minutes\nprint(\"Numéros : \" .. numeros * par_numero .. \" $\")\nprint(\"Minutes : \" .. cout_minutes .. \" $\")\nprint(\"Total estimé : \" .. total .. \" $ / mois\")" },
+  { title: "Mon journal", code: "-- Exemple 5 : les chiffres du module, fournis tout seuls\nprint(\"Bilans au journal : \" .. journal)\nprint(\"Manqués en attente : \" .. manques)\nprint(\"Numéro cible du test : \" .. cible)" },
+];
 function phoneScriptLoad() {
   if (phoneScriptText == null) {
     const saved = phoneLsJson("script", null);
-    phoneScriptText = typeof saved === "string" && saved ? saved : PHONE_SCRIPT_EXAMPLE;
+    phoneScriptText = typeof saved === "string" && saved ? saved : PHONE_SCRIPT_EXAMPLES[0].code;
   }
   return phoneScriptText;
 }
 function phoneScriptCalcHTML() {
-  let body = '<p class="muted" style="font-size:13.5px;line-height:1.55;margin:0 0 .6rem">Un mini-script en <b>syntaxe Lua simple</b> qui marche pour vrai : <b>variables</b> (<code>x = 5</code>), <b>maths</b> (<code>+ - * / % ^</code>, parenthèses), <code>print(...)</code> pour afficher, <code>..</code> pour coller du texte, <code>--</code> pour commenter. Variables fournies : <code>journal</code>, <code>manques</code>, <code>cible</code>. Calcul seulement — ce script ne compose aucun appel. Ton texte est gardé sur cet appareil.</p>'
+  let body = '<p class="muted" style="font-size:13.5px;line-height:1.55;margin:0 0 .6rem">Un mini-script en <b>syntaxe Lua simple</b> qui marche pour vrai : <b>variables</b> (<code>x = 5</code>), <b>maths</b> (<code>+ - * / % ^</code>, parenthèses), <code>print(...)</code> pour afficher, <code>..</code> pour coller du texte, <code>--</code> pour commenter. Variables fournies : <code>journal</code>, <code>manques</code>, <code>cible</code>, <code>solde</code>. Calcul seulement — ce script ne compose aucun appel. Ton texte est gardé sur cet appareil.</p>'
+    + '<p style="margin:0 0 .6rem">' + PHONE_SCRIPT_EXAMPLES.map((ex, i) => '<button class="btn secondary" data-phone="script-example" data-idx="' + i + '" style="margin:0 .35rem .35rem 0">' + (i + 1) + ". " + esc(ex.title) + "</button>").join("") + "</p>"
     + '<textarea id="phone-script-src" rows="7" style="width:100%;box-sizing:border-box;font-family:ui-monospace,monospace;font-size:13.5px;line-height:1.5;padding:.6rem;border-radius:10px;border:1px solid #1d2c4d;background:transparent;color:inherit">' + esc(phoneScriptLoad()) + "</textarea>"
     + '<p style="margin:.6rem 0 0"><button class="btn" data-phone="script-run">Exécuter</button></p>';
   if (phoneScriptOut) {
@@ -2064,6 +2083,19 @@ async function handlePhoneAction(act, el) {
     }
     phoneRerender(); return;
   }
+  if (act === "script-example") {
+    /* Charge un exemple prêt dans l'éditeur (et le garde) :
+       l'exécution reste au bouton Exécuter, rien ne roule
+       tout seul au chargement. */
+    const idx = el && el.dataset ? parseInt(el.dataset.idx || "", 10) : NaN;
+    const ex = PHONE_SCRIPT_EXAMPLES[idx];
+    if (ex) {
+      phoneScriptText = ex.code;
+      phoneLsSetJson("script", ex.code);
+      phoneScriptOut = null;
+    }
+    phoneRerender(); return;
+  }
   if (act === "script-run") {
     /* Mini-script Lua simple : le texte vient du champ du
        panneau, il est gardé tel quel (stockage du module) et
@@ -2167,4 +2199,4 @@ async function handlePhoneAction(act, el) {
   }
 }
 
-window.GWPhone={viewPhone:viewPhoneImpl,handle:handlePhoneAction,prefill:phonePrefillNumber,init:phoneInit,registerAdapter:phoneRegisterAdapter,adapter:phoneAdapter,settings:phoneSettings,clearSettings:phoneClearSettings,lineState:()=>phoneLine,sessionState:()=>phoneSession,liveState:()=>phoneLiveState,refreshLiveState:phoneFetchLiveState,nativePhase:()=>phoneNativePhase,timingLog:()=>phoneTiming.slice(),callLog:phoneCallLog,contacts:phoneContacts,contactName:phoneContactName,setContact:phoneSetContact,parseStats:phoneParseStatsReport,qualityWord:phoneQualityWord,qualityNow:()=>phoneCallQuality,echoState:()=>phoneEcho,echoVerdict:phoneEchoVerdict,receptionState:()=>phoneReception,noteAbsence:phoneNoteAbsence,callbacks:phoneCallbackList,dismissCallback:phoneDismissCallback,qualityWeek:phoneQualityWeek,testState:()=>phoneCallTest,testTarget:phoneTestTarget,runScript:phoneScriptRun,SIPERB_PHONE_URL:SIPERB_PHONE_URL};
+window.GWPhone={viewPhone:viewPhoneImpl,handle:handlePhoneAction,prefill:phonePrefillNumber,init:phoneInit,registerAdapter:phoneRegisterAdapter,adapter:phoneAdapter,settings:phoneSettings,clearSettings:phoneClearSettings,lineState:()=>phoneLine,sessionState:()=>phoneSession,liveState:()=>phoneLiveState,refreshLiveState:phoneFetchLiveState,nativePhase:()=>phoneNativePhase,timingLog:()=>phoneTiming.slice(),callLog:phoneCallLog,contacts:phoneContacts,contactName:phoneContactName,setContact:phoneSetContact,parseStats:phoneParseStatsReport,qualityWord:phoneQualityWord,qualityNow:()=>phoneCallQuality,echoState:()=>phoneEcho,echoVerdict:phoneEchoVerdict,receptionState:()=>phoneReception,noteAbsence:phoneNoteAbsence,callbacks:phoneCallbackList,dismissCallback:phoneDismissCallback,qualityWeek:phoneQualityWeek,testState:()=>phoneCallTest,testTarget:phoneTestTarget,runScript:phoneScriptRun,scriptExamples:PHONE_SCRIPT_EXAMPLES,SIPERB_PHONE_URL:SIPERB_PHONE_URL};
