@@ -203,6 +203,208 @@ function serverLogBlock(){
   return h+'</section>';
 }
 
+/* Historique des photos serveur (actions snapshot_history_list /
+   snapshot_history_get, mot de passe admin) : alimenté par le cycle
+   du worker, consulté en lecture seule dans Comparaison (Rewind).
+   La carte Système montre sa taille; le réglage de rétention est
+   dans la carte des réglages ci-dessus. Chargé tout seul à
+   l'ouverture de la section Système ou Comparaison quand une
+   session admin existe (même patron que maybeAutoServerLog). */
+let snapHistInfo=null,snapHistBusy=false;
+function snapHistBlock(){
+  let h=''+SEC+'Historique des snapshots (serveur)</h2>'
+  +'<p '+M13+';line-height:1.55;margin:.4rem 0 0">Photos du compte gardées côté serveur à chaque cycle du worker (au plus une par 10 minutes), pour le Rewind de la section Comparaison. Durée de garde : le réglage « Rétention de l\'historique des snapshots » ci-dessus (défaut 7 jours, plafond 500 photos). Lecture seule : rien ici ne touche la photo live.</p>';
+  if(snapHistInfo&&snapHistInfo.available){
+    h+='<div style="margin-top:.6rem">'
+    +kv("Photos gardées",String(snapHistInfo.count))
+    +kv("Plus ancienne",snapHistInfo.oldestAt?esc(hmsOf(snapHistInfo.oldestAt))+" · "+esc(dayLabel(parseDate(snapHistInfo.oldestAt))):"—")
+    +kv("Plus récente",snapHistInfo.newestAt?esc(hmsOf(snapHistInfo.newestAt))+" · "+esc(dayLabel(parseDate(snapHistInfo.newestAt))):"—")
+    +'</div>';
+  }else if(snapHistInfo){
+    h+='<p '+M13+';line-height:1.55;margin:.6rem 0 0">Redis injoignable : taille de l\'historique inconnue pour l\'instant.</p>';
+  }else{
+    let hasPwd=false;try{hasPwd=!!ssGet(SS_PWD)}catch(e){}
+    h+='<p '+M13+';line-height:1.55;margin:.6rem 0 0">'+(hasPwd?"La taille se charge automatiquement à l'ouverture de la section.":"Connecte-toi d'abord dans <b>Compte VoIP.ms</b> (mot de passe admin) : la taille se chargera ici automatiquement.")+'</p>';
+  }
+  h+=''+BB2+'snaphist-refresh"'+(snapHistBusy?" disabled":"")+'>'+(snapHistBusy?"Chargement…":"Actualiser")+'</button>';
+  return h+'</section>';
+}
+let snapHistAutoTried=false;
+function maybeAutoSnapHist(){
+  const sec=state.adminSection;
+  if(state.view!=="admin"||(sec!=="systeme"&&sec!=="comparaison"))return;
+  if(snapHistAutoTried||snapHistBusy||snapHistInfo)return;
+  let pwd="";try{pwd=ssGet(SS_PWD)||""}catch(e){}
+  if(!pwd)return;
+  snapHistAutoTried=true;snapHistBusy=true;
+  voipmsCall("snapshot_history_list",{limit:1}).then(r=>{snapHistBusy=false;if(r)snapHistInfo=r;render()});
+}
+
+/* Rewind (Comparaison) : liste des photos serveur et comparaison
+   présent vs photo choisie. Strictement en lecture : choisir une
+   photo ne remplace jamais les données affichées ailleurs, et le
+   bouton « Retour au présent » referme la comparaison. */
+let rewindList=null,rewindBusy=false,rewindSel=null,rewindSelAt=null,rewindSelKey=null,rewindMsg="";
+function rewindPoints(){
+  // Points de la frise Rewind : photos serveur (rewindList, plus
+  // récentes d'abord) fusionnées avec les photos locales de ce
+  // navigateur (state.localPhotos, clé goodone.photos). Une photo
+  // locale à ±30 s d'une photo serveur est écartée — le serveur
+  // gagne. Format commun, plus récentes d'abord :
+  // {id,atMs,measuredAt,source,balance,calls}.
+  const pts=[];
+  (Array.isArray(rewindList)?rewindList:[]).forEach(e=>{
+    const d=e&&parseDate(e.measuredAt);if(!d)return;
+    pts.push({id:"srv:"+e.at,atMs:d.getTime(),measuredAt:e.measuredAt,source:"server",serverAt:e.at,balance:e.balanceCad,calls:e.cdrCallsToday});
+  });
+  (Array.isArray(state.localPhotos)?state.localPhotos:[]).forEach(x=>{
+    if(!x)return;const d=parseDate(x.measuredAt);if(!d)return;
+    const t=d.getTime();
+    if(pts.some(p=>Math.abs(p.atMs-t)<=30000))return;
+    pts.push({id:"loc:"+x.measuredAt,atMs:t,measuredAt:x.measuredAt,source:"local",balance:x.balance,calls:x.calls});
+  });
+  pts.sort((a,b)=>b.atMs-a.atMs);
+  return pts;
+}
+function rewindLocalSel(x){
+  // Photo locale → même forme que le payload serveur du Rewind.
+  // Les champs absents (minutes/coût quand la mesure ne les avait
+  // pas) restent undefined : la comparaison omet ces rangées.
+  return {measuredAt:x.measuredAt,balanceCad:x.balance,cdrCallsToday:x.calls,cdrAnswered:x.answered,cdrMinutes:x.minutes,cdrCostCad:x.cost,_local:true};
+}
+function rewindLoad(){
+  if(rewindBusy)return;
+  rewindBusy=true;render();
+  voipmsCall("snapshot_history_list",{limit:50}).then(r=>{
+    rewindBusy=false;
+    if(r&&r.available){rewindList=r.entries||[];snapHistInfo=r;rewindMsg=""}
+    else rewindMsg="Historique injoignable pour l'instant (Redis ou session admin).";
+    render();
+  });
+}
+let rewindAutoTried=false;
+function maybeAutoRewind(){
+  if(state.view!=="admin"||state.adminSection!=="comparaison")return;
+  if(rewindAutoTried||rewindBusy||rewindList)return;
+  let pwd="";try{pwd=ssGet(SS_PWD)||""}catch(e){}
+  if(!pwd)return;
+  rewindAutoTried=true;rewindLoad();
+}
+function rewindTimeline(points){
+  // Frise des photos fusionnées (serveur + locales), de gauche
+  // (plus ancienne) à droite (plus récente) : points arrive plus
+  // récentes d'abord, on inverse. Chaque point est un bouton —
+  // même action rewind-pick que la liste; le point sélectionné
+  // passe en turquoise, plus gros. Serveur = plein, locale = creux.
+  const chrono=points.slice().reverse();
+  const t0=chrono[0].atMs,t1=chrono[chrono.length-1].atMs,span=Math.max(0,t1-t0);
+  const pos=at=>span>0?((at-t0)/span*100):50;
+  let h='<div style="position:relative;height:40px;margin:.9rem 6px 0" role="group" aria-label="Frise des photos">'
+  +'<div style="position:absolute;left:0;right:0;top:50%;height:2px;background:var(--border);transform:translateY(-50%)"></div>'
+  +chrono.map(p=>{
+    const sel=rewindSelKey!=null&&p.id===rewindSelKey,sz=sel?20:13;
+    const src=p.source==="server"?"serveur":"locale";
+    return '<button data-admin="rewind-pick" data-rewind-id="'+esc(p.id)+'" title="'+esc(hmsOf(p.measuredAt))+" · "+esc(dayLabel(parseDate(p.measuredAt)))+" · photo "+src+'" aria-label="Photo '+src+" du "+esc(hmsOf(p.measuredAt))+'" style="position:absolute;left:'+pos(p.atMs).toFixed(1)+'%;top:50%;transform:translate(-50%,-50%);width:'+sz+'px;height:'+sz+'px;border-radius:50%;border:2px solid '+(sel?"#2dd4bf":"#3b82f6")+';background:'+(sel?"#2dd4bf":p.source==="server"?"#3b82f6":"#0b1730")+';padding:0;margin:0;cursor:pointer"></button>';
+  }).join("")
+  +'</div>'
+  +'<div class="spread" style="margin-top:.1rem"><span '+MF+'11px">'+esc(hmsOf(chrono[0].measuredAt))+" · "+esc(dayLabel(parseDate(chrono[0].measuredAt)))+'</span><span '+MF+'11px">'+esc(hmsOf(chrono[chrono.length-1].measuredAt))+" · "+esc(dayLabel(parseDate(chrono[chrono.length-1].measuredAt)))+'</span></div>';
+  return h;
+}
+function rewindCharts(points){
+  // Deux mini-graphiques SVG (aucune librairie) : courbe du solde
+  // et barres des appels du jour, un point par photo de la frise
+  // fusionnée (serveur + locales).
+  const chrono=points.slice().reverse(),W=320,H=84,pad=6;
+  const isSel=p=>rewindSelKey!=null&&p.id===rewindSelKey;
+  const bals=chrono.map(p=>Number(p.balance)).filter(v=>isFinite(v));
+  let curve="";
+  if(bals.length){
+    let mn=Math.min.apply(null,bals),mx=Math.max.apply(null,bals);
+    if(mx-mn<0.01){mx+=0.005;mn-=0.005}
+    const xs=i=>chrono.length===1?W/2:pad+i*(W-2*pad)/(chrono.length-1);
+    const ys=v=>H-10-((v-mn)/(mx-mn))*(H-24);
+    const pts=chrono.map((p,i)=>{const v=Number(p.balance);return isFinite(v)?xs(i).toFixed(1)+","+ys(v).toFixed(1):null}).filter(Boolean).join(" ");
+    curve='<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;height:auto;display:block" role="img" aria-label="Courbe du solde">'
+    +'<polyline points="'+pts+'" fill="none" stroke="#3b82f6" stroke-width="2"/>'
+    +chrono.map((p,i)=>{const v=Number(p.balance);if(!isFinite(v))return "";return '<circle cx="'+xs(i).toFixed(1)+'" cy="'+ys(v).toFixed(1)+'" r="'+(isSel(p)?4.5:3)+'" fill="'+(isSel(p)?"#2dd4bf":"#3b82f6")+'"/>'}).join("")
+    +'</svg>'
+    +'<div class="spread"><span '+MF+'11px">min '+esc(money(Math.min.apply(null,bals)))+'</span><span '+MF+'11px">max '+esc(money(Math.max.apply(null,bals)))+'</span></div>';
+  }
+  const calls=chrono.map(p=>Number(p.calls)||0),cmax=Math.max.apply(null,calls.concat([1])),bw=chrono.length?W/chrono.length:W;
+  const bars='<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;height:auto;display:block" role="img" aria-label="Appels par photo">'
+  +chrono.map((p,i)=>{const bh=Math.max(2,(calls[i]/cmax)*(H-16));return '<rect x="'+(i*bw+bw*0.2).toFixed(1)+'" y="'+(H-8-bh).toFixed(1)+'" width="'+(bw*0.6).toFixed(1)+'" height="'+bh.toFixed(1)+'" rx="2" fill="'+(isSel(p)?"#2dd4bf":"#3b82f6")+'" opacity="'+(isSel(p)?1:0.75)+'"/>'}).join("")
+  +'</svg>'
+  +'<div class="spread"><span '+MF+'11px">max '+esc(cmax)+' appels</span><span '+MF+'11px">'+chrono.length+' photo(s)</span></div>';
+  return '<div style="margin-top:.9rem"><div class="label">Solde dans le temps</div>'+(curve||'<p '+M13+'>Pas de solde à tracer.</p>')
+  +'<div class="label" style="margin-top:.9rem">Appels du jour par photo</div>'+bars+'</div>';
+}
+function rewindCompare(cur){
+  // Présent vs photo choisie : deux cartes côte à côte, deltas
+  // colorés (photo − présent) et barres de proportion.
+  const s=rewindSel;
+  const card=(titre,gros,rows)=>'<div class="inner" style="flex:1 1 150px;margin:0"><div class="label">'+titre+'</div><div style="font-size:21px;font-weight:800;margin:.15rem 0 .35rem">'+gros+'</div>'+rows+'</div>';
+  const row=(l,v)=>'<div class="spread" style="padding:.18rem 0"><span '+M13+'>'+l+'</span><b>'+v+'</b></div>';
+  const chip=(l,a,b,fmt)=>{
+    if(a==null||b==null||!isFinite(Number(a))||!isFinite(Number(b)))return "";
+    const dv=Number(b)-Number(a),col=dv>0?"var(--ok)":dv<0?"var(--rose)":"var(--muted)";
+    return '<span '+MF+'12px">'+l+' <b style="color:'+col+'">'+(dv>0?"+":"")+esc(fmt(dv))+'</b></span>';
+  };
+  // Rangée omise quand la mesure manque (photo locale sans
+  // minutes/coût, p. ex.) — jamais de NaN ni d'« undefined ».
+  const has=v=>v!=null&&isFinite(Number(v));
+  const srow=(l,v,fmt)=>has(v)?row(l,esc(fmt(Number(v)))):"";
+  const prop=(l,a,b)=>{
+    const mx=Math.max(Math.abs(Number(a)||0),Math.abs(Number(b)||0),0.0001);
+    const w=v=>Math.max(2,Math.abs(Number(v)||0)/mx*100).toFixed(0);
+    return '<div style="margin-top:.55rem"><div class="label">'+l+'</div>'
+    +'<div style="display:flex;align-items:center;gap:.5rem;margin-top:.25rem"><span '+MF+'11px">présent</span><div style="height:7px;border-radius:4px;background:#3b82f6;width:'+w(a)+'%"></div></div>'
+    +'<div style="display:flex;align-items:center;gap:.5rem;margin-top:.25rem"><span '+MF+'11px">photo&nbsp;&nbsp;&nbsp;</span><div style="height:7px;border-radius:4px;background:#2dd4bf;width:'+w(b)+'%"></div></div></div>';
+  };
+  let h='<div class="frow" style="margin-top:.9rem;gap:.7rem">'
+  +card("Présent",esc(money(cur.balance)),srow("Appels du jour",cur.calls,v=>nf.format(v))+srow("Répondus",cur.answered,v=>nf.format(v))+srow("Minutes",cur.minutes,v=>nf.format(v))+srow("Coût du jour",cur.cost,v=>money4(v)))
+  +card("Photo "+(s._local?"locale":"serveur")+" · "+esc(hmsOf(s.measuredAt)),esc(money(s.balanceCad)),srow("Appels du jour",s.cdrCallsToday,v=>nf.format(v))+srow("Répondus",s.cdrAnswered,v=>nf.format(v))+srow("Minutes",s.cdrMinutes,v=>nf.format(v))+srow("Coût du jour",s.cdrCostCad,v=>money4(v)))
+  +'</div>'
+  +'<div style="display:flex;flex-wrap:wrap;gap:.4rem 1.1rem;margin-top:.7rem">'
+  +chip("Solde",cur.balance,s.balanceCad,v=>money(v))
+  +chip("Appels",cur.calls,s.cdrCallsToday,v=>nf.format(v))
+  +chip("Répondus",cur.answered,s.cdrAnswered,v=>nf.format(v))
+  +chip("Minutes",cur.minutes,s.cdrMinutes,v=>nf.format(v))
+  +chip("Coût",cur.cost,s.cdrCostCad,v=>money4(v))
+  +'</div>'
+  +prop("Solde — proportion",cur.balance,s.balanceCad)
+  +prop("Appels — proportion",cur.calls,s.cdrCallsToday)
+  +''+BB+'rewind-clear">Retour au présent</button>';
+  return h;
+}
+function rewindBlock(cur){
+  let h='<h2 style="font-size:15px;margin-top:1.2rem">Rewind — photos serveur et locales</h2>'
+  +'<p '+M13+';line-height:1.5;margin:0">Photos gardées côté serveur par le worker (rétention réglable dans Système) et photos locales de ce navigateur, réunies sur une même frise. Choisir une photo la compare au présent, en lecture seule — la photo live n\'est jamais remplacée.</p>';
+  let hasPwd=false;try{hasPwd=!!ssGet(SS_PWD)}catch(e){}
+  if(rewindMsg)h+='<div class="adminmsg" aria-live="polite">'+esc(rewindMsg)+'</div>';
+  const points=rewindPoints();
+  if(points.length){
+    h+=rewindTimeline(points);
+    h+=rewindCharts(points);
+  }else if(Array.isArray(rewindList)){
+    h+='<p '+M14+';margin:.6rem 0 0">Aucune photo pour l\'instant — l\'historique serveur s\'alimente à chaque cycle du worker et les photos locales à chaque mesure reçue.</p>';
+  }
+  if(rewindSel){
+    h+=rewindCompare(cur);
+  }
+  if(points.length){
+    const nSrv=points.filter(p=>p.source==="server").length,nLoc=points.length-nSrv;
+    const srcChip=p=>'<span '+MF+'10px" style="border:1px solid var(--border);border-radius:99px;padding:.08rem .5rem;white-space:nowrap">'+(p.source==="server"?"Serveur":"Locale")+'</span>';
+    h+=points.slice(0,10).map(p=>'<div class="spread" style="padding:.45rem 0;border-bottom:1px solid var(--border)"><span '+MF+'12px">'+esc(hmsOf(p.measuredAt))+" · "+esc(dayLabel(parseDate(p.measuredAt)))+" · solde "+esc(money(p.balance))+" · "+esc(p.calls==null?"—":p.calls)+' appels</span><span style="display:flex;gap:.5rem;align-items:center">'+srcChip(p)+'<button class="btn secondary" style="width:auto;margin:0;padding:.4rem .7rem" data-admin="rewind-pick" data-rewind-id="'+esc(p.id)+'">Rewind</button></span></div>').join("")
+    +(points.length>10?'<p '+M13+'">'+points.length+' photos ('+nSrv+' serveur, '+nLoc+' locales) — 10 plus récentes affichées.</p>':"");
+  }
+  if(!hasPwd){
+    h+='<p '+M13+';line-height:1.5;margin:.6rem 0 0">Connecte-toi dans <b>Compte VoIP.ms</b> (mot de passe admin) pour charger aussi l\'historique serveur — les photos locales ci-dessus fonctionnent déjà.</p>';
+    return h;
+  }
+  h+=''+BB2+'rewind-load"'+(rewindBusy?" disabled":"")+'>'+(rewindBusy?"Chargement…":rewindList?"Recharger l'historique":"Charger l'historique")+'</button>';
+  return h;
+}
+
 function sysFld(id,label,val){
   return '<label '+LF+id+'">'+label+'</label>'
   +'<input '+FD+id+'" type="number" step="1" value="'+esc(val)+'">';
@@ -216,12 +418,14 @@ function systemSection(){
     +sysFld("sys-cdrrange","Plages CDR préchargées — durée de garde (jours, 1 à 365)",s.cdrrange_days)
     +sysFld("sys-calls","Réponses d\'appels — cache Redis (secondes, 60 à 86400)",s.calls_ttl_s)
     +sysFld("sys-stale","Photo et numéros — fenêtre de repli (secondes, 300 à 86400)",s.stale_ttl_s)
+    +sysFld("sys-snaphist","Rétention de l'historique des snapshots (jours, 1 à 90)",s.snap_history_days)
     +'</div>'
     +''+BB+'voipms-cache-settings-save">Enregistrer les réglages</button>';
   }else{
     h+='<p '+M13+';line-height:1.55;margin:.6rem 0 0">Charge l\'état du cache (carte ci-dessous) pour voir et modifier les réglages.</p>';
   }
   h+='</section>';
+  h+=snapHistBlock();
   h+=archiveBlock();
   h+=archiveSmsBlock();
   h+=archiveTxBlock();
@@ -548,6 +752,7 @@ if(pa&&pb)h+='<div class="tablewrap"><table class="minitable" style="margin-top:
 +deltaRow("Minutes",pa.minutes,pb.minutes,v=>nf.format(v))
 +deltaRow("Coût",pa.cost,pb.cost,v=>money4(v))
 +"</tbody></table></div>";
+h+=rewindBlock({balance:d.balance,calls:c.total,answered:c.answered,minutes:c.minutes,cost:c.cost});
 
 const localPs=(Array.isArray(state.localPhotos)?state.localPhotos:[]).slice().reverse();
 h+='<h2 style="font-size:15px;margin-top:1.2rem">Photos locales ('+localPs.length+')</h2><p '+M13+';line-height:1.5;margin:0">Chaque mesure vue par ce navigateur est gardée localement (200 max) pour comparer. Supprimer enlève seulement la copie locale — archive et serveur ne sont pas touchés.</p>'
@@ -634,7 +839,7 @@ h+=''+SEC+'Données / suppression</h2><div class="spread" style="flex-wrap:wrap"
 flush("vue-ensemble");const adminBanner='<div class="banner">Admin local au navigateur : ne change rien côté VoIP.ms ni Vercel et ne protège pas le lien public — quiconque a le lien voit les données non masquées sur son appareil.</div>';
 return head+adminSubnav()+(state.adminMsg?'<div class="adminmsg" aria-live="polite" style="margin:0 0 .9rem">'+esc(state.adminMsg)+"</div>":"")+(sections[state.adminSection]||sections["vue-ensemble"])+(state.adminSection==="vue-ensemble"?adminBanner:"")}
 
-function scrollAdminChip(){try{const bar=document.querySelector(".adminnav"),chip=bar&&bar.querySelector(".adminchip.active");if(bar&&chip)bar.scrollLeft=Math.max(0,chip.offsetLeft-(bar.clientWidth-chip.offsetWidth)/2)}catch(e){}maybeAutoCacheInfo();maybeAutoServerLog()}
+function scrollAdminChip(){try{const bar=document.querySelector(".adminnav"),chip=bar&&bar.querySelector(".adminchip.active");if(bar&&chip)bar.scrollLeft=Math.max(0,chip.offsetLeft-(bar.clientWidth-chip.offsetWidth)/2)}catch(e){}maybeAutoCacheInfo();maybeAutoServerLog();maybeAutoSnapHist();maybeAutoRewind()}
 /* État du cache chargé tout seul à l'ouverture de la section Système
    quand une session admin existe (même patron que maybeAutoIpStatus) :
    la taille s'affiche sans devoir peser sur le bouton. Une tentative
@@ -734,7 +939,13 @@ else if(act==="voipms-ip-status"){voipmsCall("ip_status",{}).then(r=>{if(r){stat
 else if(act==="voipms-aws"){awsBusy=true;render();voipmsCall("ip_status",{ranges:1}).then(r=>{awsBusy=false;if(r&&Array.isArray(r.awsRanges)&&r.awsRanges.length){awsRanges=r.awsRanges;awsSource=String(r.awsSource||"");awsErr=""}else awsErr="Le serveur ne renvoie pas encore la liste des plages.";render()})}
 else if(act==="voipms-cache-load"){cacheBusy=true;render();voipmsCall("cache_info",{}).then(r=>{cacheBusy=false;if(r){cacheInfo=r;cacheMsg=""}else cacheMsg=state.voipms.error||"Échec de la lecture du cache.";render()})}
 else if(act==="voipms-cache-purge-cdr"||act==="voipms-cache-purge-all"){const scope=act==="voipms-cache-purge-all"?"all":"cdrrange";if(typeof confirm!=="undefined"&&!confirm(scope==="all"?"Purger TOUT le cache serveur ? Il se remplira tout seul au besoin.":"Purger les plages CDR préchargées ? Elles se rechargeront à la prochaine demande."))return;voipmsCall("cache_purge",{scope:scope}).then(r=>{if(r){cacheMsg="Purge : "+r.deleted+" clé(s) supprimée(s).";cacheInfo=null;voipmsCall("cache_info",{}).then(i=>{if(i)cacheInfo=i;render()})}else cacheMsg="Échec de la purge.";render()})}
-else if(act==="voipms-cache-settings-save"){const gv=id=>{const el=document.getElementById(id);return el?Number(el.value):NaN};voipmsCall("cache_settings_set",{cdrrange_days:gv("sys-cdrrange"),calls_ttl_s:gv("sys-calls"),stale_ttl_s:gv("sys-stale")}).then(r=>{if(r&&r.settings){if(cacheInfo)cacheInfo.settings=r.settings;cacheMsg=r.available===false?"Redis injoignable : réglages non enregistrés.":"Réglages enregistrés — déjà en vigueur."}else cacheMsg="Échec de l'enregistrement des réglages.";render()})}
+else if(act==="voipms-cache-settings-save"){const gv=id=>{const el=document.getElementById(id);return el?Number(el.value):NaN};voipmsCall("cache_settings_set",{cdrrange_days:gv("sys-cdrrange"),calls_ttl_s:gv("sys-calls"),stale_ttl_s:gv("sys-stale"),snap_history_days:gv("sys-snaphist")}).then(r=>{if(r&&r.settings){if(cacheInfo)cacheInfo.settings=r.settings;cacheMsg=r.available===false?"Redis injoignable : réglages non enregistrés.":"Réglages enregistrés — déjà en vigueur."}else cacheMsg="Échec de l'enregistrement des réglages.";render()})}
+else if(act==="snaphist-refresh"){snapHistBusy=true;render();voipmsCall("snapshot_history_list",{limit:1}).then(r=>{snapHistBusy=false;if(r)snapHistInfo=r;render()})}
+else if(act==="rewind-load"){rewindLoad()}
+else if(act==="rewind-pick"){const p=rewindPoints().find(q=>q.id===adm.dataset.rewindId);if(!p){render()}
+else if(p.source==="local"){const x=(Array.isArray(state.localPhotos)?state.localPhotos:[]).find(y=>y&&y.measuredAt===p.measuredAt);if(x){rewindSel=rewindLocalSel(x);rewindSelKey=p.id;rewindSelAt=null;rewindMsg=""}else rewindMsg="Photo locale introuvable (peut-être supprimée).";render()}
+else{rewindBusy=true;rewindMsg="";render();voipmsCall("snapshot_history_get",{at:p.serverAt}).then(r=>{rewindBusy=false;if(r&&r.found&&r.data){rewindSel=r.data;rewindSelKey=p.id;rewindSelAt=r.at;rewindMsg=""}else rewindMsg="Photo introuvable dans l'historique (peut-être purgée par la rétention).";render()})}}
+else if(act==="rewind-clear"){rewindSel=null;rewindSelAt=null;rewindSelKey=null;rewindMsg="";render()}
 else if(act==="voipms-archive-warm"){archiveBusy=true;archiveMsg="";render();voipmsCall("archive_warm",{}).then(r=>{archiveBusy=false;if(r&&Array.isArray(r.chunks)){const ch=r.chunks;const total=r.totalRows!=null?Number(r.totalRows):ch.reduce((a,c)=>a+(Number(c.rows)||0),0);archiveMsg="Archivage terminé : "+ch.length+" tranche"+(ch.length>1?"s":"")+" de mois · "+total+" appel"+(total>1?"s":"")+" archivé"+(total>1?"s":"")+(ch.length?" · période "+ch[0].from+" → "+ch[ch.length-1].to:"")+(r.days!=null?" · gardées "+r.days+" jours":"")+".";cacheInfo=null;voipmsCall("cache_info",{}).then(i=>{if(i)cacheInfo=i;render()})}else{archiveMsg="Échec de l'archivage : le serveur n'a pas renvoyé le résumé attendu.";render()}})}
 else if(act==="voipms-sms-archive-warm"){archiveSmsBusy=true;archiveSmsMsg="";render();voipmsCall("sms_archive_warm",{}).then(r=>{archiveSmsBusy=false;if(r&&Array.isArray(r.chunks)){const ch=r.chunks;const total=r.totalRows!=null?Number(r.totalRows):ch.reduce((a,c)=>a+(Number(c.rows)||0),0);archiveSmsMsg="Archivage terminé : "+total+" SMS archivé"+(total>1?"s":"")+" en "+ch.length+" tranche"+(ch.length>1?"s":"")+" de mois"+(ch.length?" · période "+ch[0].from+" → "+ch[ch.length-1].to:"")+(r.days!=null?" · gardés "+r.days+" jours":"")+".";cacheInfo=null;voipmsCall("cache_info",{}).then(i=>{if(i)cacheInfo=i;render()})}else{archiveSmsMsg=state.voipms.error||"Échec de l'archivage des SMS : le serveur n'a pas renvoyé le résumé attendu.";render()}})}
 else if(act==="voipms-tx-archive-warm"){archiveTxBusy=true;archiveTxMsg="";render();voipmsCall("transactions_archive_warm",{}).then(r=>{archiveTxBusy=false;if(r&&Array.isArray(r.chunks)){const ch=r.chunks;const total=r.totalRows!=null?Number(r.totalRows):ch.reduce((a,c)=>a+(Number(c.rows)||0),0);archiveTxMsg="Archivage terminé : "+total+" transaction"+(total>1?"s":"")+" archivée"+(total>1?"s":"")+" en "+ch.length+" tranche"+(ch.length>1?"s":"")+" de mois"+(ch.length?" · période "+ch[0].from+" → "+ch[ch.length-1].to:"")+(r.days!=null?" · gardées "+r.days+" jours":"")+".";cacheInfo=null;voipmsCall("cache_info",{}).then(i=>{if(i)cacheInfo=i;render()})}else{archiveTxMsg=state.voipms.error||"Échec de l'archivage des transactions : le serveur n'a pas renvoyé le résumé attendu.";render()}})}
