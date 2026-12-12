@@ -58,7 +58,12 @@ def convert(s: dict) -> dict:
             "description": str(d.get("city", "")),
             "city": str(d.get("city", "")),
             "smsChannels": str(d.get("smsChannels", "")),
-            "routing": "account:" + str(s.get("account", "")),
+            # Routage RÉEL seulement : le snapshot source ne porte pas le
+            # routage par DID, et l'ancien code l'inventait en collant
+            # « account: » + le compte SIP à chaque numéro (faux dès qu'un
+            # DID pointe ailleurs, p. ex. un groupe). Si un jour la source
+            # fournit le vrai routage, on le passe tel quel; sinon « unknown ».
+            "routing": str(d.get("routing") or "unknown"),
             "pop": str(s.get("pop", "")),
             "smsEnabled": bool(d.get("smsEnabled")),
             "nextBilling": str(s.get("nextBilling", "")),
