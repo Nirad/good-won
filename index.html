@@ -414,19 +414,14 @@ return payload.result;
 }catch(e){return null}
 }
 /* --- Phase 3 (A) : fil d'activité unifié ---
-   L'action publique « public_activity » fusionne appels + SMS des
-   7 derniers jours côté serveur. Contrat réel : {periodDays,from,
-   to,total,count,truncated,events} (+ stale/staleReason/
-   cacheAgeSeconds en repli). Événement appel : {kind:"call",date,
-   direction:"inbound"|"outbound",status:"answered"|"missed"|
-   "failed",cause (langage clair ou null),callerid,destination,
-   description,durationSeconds,total}. Événement SMS : {kind:"sms",
-   date,direction,status:"sent"|"received",cause:null,did} —
-   AUCUN corps, AUCUN correspondant : seuls le DID, le sens, la
-   date et le statut existent, et c'est tout ce qui est rendu.
-   Le filtre Appels/SMS se fait ici, sur le fil déjà chargé (un
-   compte personnel : le volume est petit, le basculement est
-   instantané). */
+   « public_activity » fusionne appels + SMS des 7 derniers jours.
+   Contrat : {periodDays,from,to,total,count,truncated,events}
+   (+ stale/staleReason/cacheAgeSeconds en repli). Événement appel :
+   {kind:"call",date,direction,status:"answered"|"missed"|"failed",
+   cause,callerid,destination,description,durationSeconds,total}.
+   Événement SMS : {kind:"sms",date,direction,status,did} — AUCUN
+   corps, AUCUN correspondant : c'est tout ce qui est rendu.
+   Le filtre Appels/SMS se fait ici, sur le fil déjà chargé. */
 let activityLoadInFlight=false;
 function reloadActivity(){if(activityLoadInFlight)return;activityLoadInFlight=true;loadActivity().catch(()=>{}).then(()=>{activityLoadInFlight=false})}
 async function loadActivity(){
@@ -628,13 +623,11 @@ return '<div class="sheetwrap"><div class="sheetbg" data-customize-close></div><
 +'<p '+M13+';line-height:1.55;margin:.8rem 0 0">Appliqué tout de suite, gardé dans ce navigateur. En Mode Simple, seules les cartes client (état de la ligne, solde, messages, numéros) peuvent s\'afficher. Masquer l\'état de la ligne masque aussi le sélecteur Simple / Complet.</p>'
 +"</div></div>"}
 /* --- Phase 4 (produit) : fraîcheur à la demande ---
-   Le bouton « Actualiser maintenant » refait une vraie demande :
-   la photo du serveur (load) + les données en direct de la vue
-   ouverte (appels/activité, compteurs SMS, qualité×coût). Le
-   libellé dit ce qui a été demandé et l'étiquette après coup dit
-   la vérité : heure de la demande, temps de réponse, et si la
-   photo a avancé ou non — les photos partent du serveur aux
-   ~2 minutes, un rafraîchissement ne peut pas en inventer une. */
+   « Actualiser maintenant » refait une vraie demande : photo du
+   serveur (load) + données en direct de la vue ouverte. L'étiquette
+   après coup dit la vérité : heure, temps de réponse, et si la
+   photo a avancé ou non — les photos partent aux ~2 minutes, un
+   rafraîchissement ne peut pas en inventer une. */
 function syncText(){if(state.loading)return"Synchro en cours…";if(state.error)return"Synchro en échec — données du "+(state.data?hmsOf(state.data.measuredAt):"—");if(state.lastOk)return"Synchronisé à "+hms(state.lastOk);return""}
 function syncLineHTML(){const t=syncText();return t?'<div class="muted" style="font-size:12.5px;margin-top:.45rem"><span id="sync-text">'+esc(t)+"</span></div>":""}
 function refreshNowHTML(){
@@ -678,6 +671,12 @@ s.onerror=()=>{gwCheckupPromise=null;reject(new Error("checkup.js introuvable"))
 });
 return gwCheckupPromise;
 }
+/* Modules Phase 5 (attention.js, trial.js) : chargeur générique
+   paresseux. Chaque emplacement [data-mod="fichier|Global"] est
+   rempli par son module quand il arrive ; échec = emplacement
+   vide, le tableau reste intact. */
+const gwModP={};
+function mountMods(){document.querySelectorAll("[data-mod]").forEach(el=>{const p=el.dataset.mod.split("|"),f=p[0],g=p[1];const go=()=>{if(window[g]&&window[g].mount)window[g].mount(el)};if(window[g]){go();return}if(!gwModP[f])gwModP[f]=new Promise((y,n)=>{const s=document.createElement("script");s.src=f;s.async=true;s.onload=y;s.onerror=n;(document.head||document.documentElement).appendChild(s)});gwModP[f].then(go).catch(()=>{})})}
 /* --- 6. Views — Aperçu --- */
 function viewApercu(){const d=state.data,a=d.account,ps=periodPhotos(),all=photos(),s=stats(ps);const nextBilling=(d.dids[0]||{}).nextBilling;
 const flow=[["cloud","VoIP.ms","API"],["bot","Vercel","en direct"],["camera","Photo","snapshot"],["dashboard","Ici","ce tableau"]];
@@ -688,7 +687,7 @@ if(showCard("hero"))h+='<section class="card"><div class="statehead"><div><div c
 +'<div '+M14+'">Compte '+esc(maskAcct(a.sipAccount))+(rk.clientApp?" · "+esc(rk.clientApp):"")+'</div>'
 +(ds?'<div style="margin-top:.35rem;font-size:14px;color:var(--rose)"><b>Désenregistré depuis '+esc(hms(ds))+'</b></div><div style="margin-top:.4rem"><button class="linkbtn" data-missed-window data-from="'+ds.getTime()+'">Appels manqués pendant cette chute</button></div>':"")
 +'</div></div>'
-+'<div style="margin-top:.6rem"><div class="timerline">'+icon("timer")+'<span>'+(known?"Dernier renouvellement connu":"Prochain renouvellement")+'</span></div><div class="countdown" id="countdown">—</div></div><div class="progress"><i id="regbar" style="width:0%"></i></div><div class="muted" style="font-size:13px;margin-top:.55rem">Photo : '+esc(hmsOf(d.measuredAt))+'</div>'+segModeHTML()+refreshNowHTML()+syncLineHTML()+'<div id="checkup-slot"><button class="btn secondary" data-checkup>Tout vérifier</button></div>'+freshBadgeHTML()+ES+'';
++'<div style="margin-top:.6rem"><div class="timerline">'+icon("timer")+'<span>'+(known?"Dernier renouvellement connu":"Prochain renouvellement")+'</span></div><div class="countdown" id="countdown">—</div></div><div class="progress"><i id="regbar" style="width:0%"></i></div><div class="muted" style="font-size:13px;margin-top:.55rem">Photo : '+esc(hmsOf(d.measuredAt))+'</div>'+segModeHTML()+refreshNowHTML()+syncLineHTML()+'<div id="checkup-slot"><button class="btn secondary" data-checkup>Tout vérifier</button></div><div data-mod="attention.js|GWAttention"></div>'+freshBadgeHTML()+ES+'';
 if(showCard("stats"))h+='<section class="card">'+statsBlock(ps)+"</section>";
 if(showCard("solde"))h+='<div class="grid2"><section class="card"><div class="row muted">'+icon("wallet")+'<span class="label">Solde</span></div><div '+MF+'32px;font-weight:700;margin-top:.5rem">'+money(d.balance)+'</div><div '+M13+';margin-top:.3rem">Facturation '+esc(billingShort(nextBilling))+'</div><div class="muted" style="font-size:12.5px;line-height:1.5;margin-top:.45rem">'+esc(forecastText())+'</div>'+ES+''
 +'<button class="card" data-view="appels"><div class="label">Appels aujourd\'hui</div><div '+MF+'32px;font-weight:700;margin-top:.5rem">'+esc(d.cdr.total)+'</div><div '+M13+';margin-top:.3rem">'+esc(d.cdr.outbound)+(Number(d.cdr.outbound)===1?" sortant":" sortants")+'</div></button></div>';
@@ -809,15 +808,13 @@ return '<div class="center">Lecture…</div>';
 function uptime(){const E=parseDate(state.data.measuredAt);if(!E)return null;const ps=photos().filter(p=>p.registered!=null).map(p=>[parseDate(p.measuredAt),p.registered]).filter(r=>r[0]&&r[0]<=E);if(ps.length<2)return null;const W=h=>{const w=E-h*36e5;let u=0,c=0,d=0,f=0;ps.forEach((r,i)=>{const a=Math.max(r[0],w),b=Math.min(i+1<ps.length?ps[i+1][0]:E,E);if(i&&ps[i-1][1]&&!r[1]&&r[0]>w)f++;if(b>a){c+=b-a;r[1]?u+=b-a:d+=b-a}});return c<h*18e5?null:{p:u/c*100,d:d,f:f}};let l=null;ps.forEach((r,i)=>{if(i&&ps[i-1][1]&&!r[1]){let d=null;for(let j=i+1;j<ps.length;j++)if(ps[j][1]){d=ps[j][0]-r[0];break}l={t:r[0],d:d}}});return{w24:W(24),w7:W(168),l:l}}
 const fmtDur=ms=>{const m=Math.max(1,Math.round(ms/6e4));return m<60?m+" min":(m/60|0)+" h "+("0"+m%60).slice(-2)};
 /* --- Phase 3 (B) : Santé qualité × coût ---
-   L'action publique « public_health_qc » croise, par destination
-   sur 30 jours, taux d'échec ET coût. Contrat réel : {periodDays,
-   from,to,count,destinations:[{destination,calls,answered,failed,
-   failureRatePct,minutes,totalCost,avgCostPerCall,watch}]}
-   (+ stale/staleReason/cacheAgeSeconds en repli). La destination
-   est le libellé CDR (ratecenter) ou le numéro composé. Le drapeau
+   « public_health_qc » croise, par destination sur 30 jours, taux
+   d'échec ET coût. Contrat : {periodDays,from,to,count,
+   destinations:[{destination,calls,answered,failed,failureRatePct,
+   minutes,totalCost,avgCostPerCall,watch}]} (+ stale en repli).
    « watch » (serveur) = échec ≥ 30 % ET top 3 des coûts ET coût
-   > 0 ET ≥ 3 appels. Aucun score de qualité audio inventé :
-   VoIP.ms n'expose ni MOS ni jitter, on croise ce que le CDR dit. */
+   > 0 ET ≥ 3 appels. Aucun score audio inventé : VoIP.ms n'expose
+   ni MOS ni jitter, on croise ce que le CDR dit. */
 async function loadHealthQc(){
 if(state.hqcL)return;state.hqcL=true;state.hqcE="";render();
 const res=await publicAction("public_health_qc",{});
@@ -861,14 +858,12 @@ h+='<div class="stats3">'+ST("En ligne · 24 h",u.w24?pct(u.w24.p):D)+ST("En lig
 return h+ES}
 /* --- Phase 4 (produit) : carnet de chutes + guide de stabilité ---
    Les chutes sont reconstruites depuis la série locale des photos
-   (localSeries : ce navigateur, photo par photo) et fusionnées
-   dans un journal persisté (goodone.dropLog) pour survivre au
-   roulement des 200 photos locales. Honnêteté d'échantillonnage :
-   les photos partent aux ~2 minutes, une chute plus courte qu'un
-   intervalle peut passer inaperçue — l'UI le dit. Le guide
-   Acrobits n'apparaît que si le pattern « chutes répétées revenues
-   toutes seules » est là (≥ 3 chutes sur 7 jours) : une piste, une
-   fois, avec mémoire — pas une alerte de plus par chute. */
+   (localSeries) et fusionnées dans un journal persisté
+   (goodone.dropLog) pour survivre au roulement des 200 photos.
+   Honnêteté : les photos partent aux ~2 minutes, une chute plus
+   courte qu'un intervalle peut passer inaperçue — l'UI le dit.
+   Le guide Acrobits n'apparaît que sur le pattern « chutes
+   répétées revenues toutes seules » (≥ 3 chutes sur 7 jours). */
 function dropRuns(){const out=[];let cur=null;localSeries().forEach(r=>{const t=parseDate(r.measuredAt);if(!t)return;if(!r.registered){if(!cur)cur={from:t.toISOString(),to:null}}else if(cur){cur.to=t.toISOString();out.push(cur);cur=null}});if(cur)out.push(cur);return out}
 function knownDrops(){const seen={};lsArr(LS_DROPS,[]).forEach(d=>{if(d&&d.from)seen[d.from]={from:d.from,to:d.to||null}});dropRuns().forEach(d=>{const prev=seen[d.from];seen[d.from]={from:d.from,to:d.to||(prev?prev.to:null)}});const list=Object.keys(seen).sort().map(k=>seen[k]);lsSet(LS_DROPS,JSON.stringify(list.slice(-80)));return list}
 function drops7d(){const cut=Date.now()-7*864e5;return knownDrops().filter(d=>{const t=parseDate(d.from);return t&&t.getTime()>=cut})}
@@ -913,6 +908,7 @@ const u=uptime(),D="—";h+=''+SC+'Disponibilité</h2><div class="stats3">'+ST("
 const ct=costTrends();h+=''+SC+'Coûts et projection du solde</h2><div class="stats3">'+ST("Dépensé",ct?money4(ct.total):D)+ST("Par jour",ct?money4(ct.rate):D)+ST("Jours de solde",ct&&ct.daysLeft!=null?nf.format(Math.round(ct.daysLeft)):D,ct?"base : moyenne par jour relevé":null)+'</div><p '+M13+';margin:.7rem 0 0">'+(ct?ct.days.map(x=>esc(x.k.slice(5))+" : "+money4(x.cost)).join(" · ")+"<br>Sur "+ct.n+" jour(s) d'historique · base : moyenne par jour relevé"+(ct.daysLeft!=null?" · Épuisement estimé : "+esc(dayLabel(new Date(ct.exhaust)))+" (estimation, hors frais mensuels).":" · Aucune dépense mesurée : pas de projection."):"Historique insuffisant pour calculer les coûts.")+"</p></section>";
 h+=healthQcHTML();
 h+=localUptimeHTML();
+h+='<div data-mod="trial.js|GWTrial"></div>';
 const d7=drops7d();h+=dropLogHTML(d7);h+=acrobitsGuideHTML(d7);
 const expl=[["Enregistré = ta ligne est branchée","Quand le compte SIP est enregistré, ton application peut recevoir et passer des appels. Le renouvellement se refait tout seul, photo après photo."],["Répondus = les appels qui ont abouti","Le taux répondu compare les répondus au total du jour. Les échoués incluent souvent des numéros testés ou injoignables — pas forcément un problème de ligne."],["2FA rejeté ≠ ligne brisée","Un service comme Credit Karma peut refuser un numéro détecté comme VoIP : ça parle de sa vérification, pas de ta ligne — appels et SMS fonctionnent."]];
 h+=expl.map(e=>''+SC+''+e[0]+'</h2><p class="muted" style="line-height:1.55;font-size:14px;margin:0">'+e[1]+"</p></section>").join("");
@@ -1012,7 +1008,7 @@ if(state.error&&!d){app.innerHTML='<div class="center" role="alert">data.json in
 if(!d){app.innerHTML='<div class="center">Lecture…</div>';return}
 app.innerHTML=importBanner+{apercu:viewApercu,appels:viewAppels,numeros:viewNumeros,detail:viewDetail,historique:viewHistorique,sante:viewSante,admin:viewAdmin}[state.view]();
 tick();restoreFocus();if(state.view==="appels"&&!state.cD&&!state.cL&&!state.cE)reloadCalls();if(state.view==="appels"&&state.aTab==="activite"&&!state.actD&&!state.actL&&!state.actE)reloadActivity();if(state.view==="sante"&&!state.hqcD&&!state.hqcL&&!state.hqcE)loadHealthQc();if(state.view==="apercu"&&d&&showCard("sms")&&!state.smsMeta&&!state.smsMetaBusy&&!state.smsMetaErr)loadSmsMeta();
-if(state.view==="apercu"&&window.GWCheckup)window.GWCheckup.mount()}
+if(state.view==="apercu"&&window.GWCheckup)window.GWCheckup.mount();mountMods()}
 /* */
 function tick(){const age=byId("age");if(age)age.textContent=headerAgeText();const stx=byId("sync-text");if(stx)stx.textContent=syncText();const fb=byId("fresh-badge"),fbt=byId("fresh-badge-text");if(fb&&fbt){fbt.textContent=freshBadgeText();fb.className="freshbadge"+(photoStale()?" stale":"")}const ol=byId("online-label");if(ol)ol.textContent=headerStatus();const od=byId("online-dot");if(od)od.className="dot "+(headerStatus()==="En ligne"?"on":"off");const cd=byId("countdown");if(!cd||!state.data)return;const acct=state.data.account,next=parseDate(acct.registerNext);const bar=byId("regbar");const plain=()=>{cd.style.fontSize="18px";cd.style.whiteSpace="normal";cd.style.letterSpacing="0";cd.style.fontFamily="inherit"};const wait=()=>{cd.textContent="En attente de la prochaine photo";plain()};
 if(!acct.registered){const k=lastRegKnown(),kn=k?parseDate(k.registerNext):null;if(kn){cd.textContent=hms(kn);plain();if(bar)bar.style.width="0%"}else wait();return}
