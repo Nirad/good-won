@@ -8,6 +8,11 @@ Credentials come ONLY from Vercel environment variables set by the owner:
   SIPERB_DEVICE_TOKEN (optional) — Device Token of the Siperb Script
   device used by the ADMIN action phone_bootstrap (native web phone);
   absent means that action honestly reports deviceConfigured:false.
+  GW_ALERT_KEY (optional) — shared secret of the Termux phone lane
+  (actions phone_alert / phone_snapshot and the raw POST
+  /api/phone-alert, header X-GW-Alert-Key); absent means that lane
+  honestly answers 503 not_configured. Never the admin password:
+  the phone never holds it.
   UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN (optional) — L2
   shared cache (Upstash Redis via the Vercel Marketplace); the
   integration injects them as KV_REST_API_URL / KV_REST_API_TOKEN.
@@ -3088,6 +3093,95 @@ PUBLIC_ACTIONS = {
 }
 
 
+# --- Voie téléphone Termux (worker plateforme, spec téléphone §5/§8) --
+# Le téléphone du propriétaire roule le worker plateforme et pousse
+# deux choses, authentifiées par le secret partagé X-GW-Alert-Key
+# (variable GW_ALERT_KEY, comparée en temps constant) — jamais par le
+# mot de passe admin, que le téléphone ne détient pas :
+#   - l'alerte de changement d'IP résidentielle : POST brut vers
+#     /api/phone-alert (réécrit vers cette fonction, voir vercel.json)
+#     avec le corps même de l'alerte, ou l'action « phone_alert »;
+#     gardée sous gw:phonealert jusqu'à ce que le cron du tableau la
+#     relaie (même patron que les alertes d'enregistrement);
+#   - sa photo du compte : action « phone_snapshot », corps = le
+#     payload de worker/snapshot.py build_payload (déjà validé à la
+#     source); gardée en enveloppe {"at", "data"} sous
+#     gw:phonesnapshot, comme les autres copies L2, pour le pipeline
+#     du tableau. Ni l'une ni l'autre n'appelle VoIP.ms.
+# Fail-open Redis comme partout : un L2 absent ou en erreur donne
+# stored:false dans le résultat, jamais un 500.
+PHONE_ALERT_KEY = "gw:phonealert"
+PHONE_SNAPSHOT_KEY = "gw:phonesnapshot"
+PHONE_ALERT_TTL = 30 * 24 * 3600
+PHONE_SNAPSHOT_TTL = 24 * 3600
+# Une photo du worker (50 appels récents + DID) dépasse le plafond
+# des actions admin; la voie téléphone a son propre plafond, borné.
+PHONE_MAX_BODY = 262144
+
+
+def _short_str(value, limit=128):
+    if value is None:
+        return ""
+    return str(value)[:limit]
+
+
+def do_phone_alert(params):
+    # Corps posté par worker/phone_guard.py : {"event": "ip_changed",
+    # "old": ..., "new": ..., "ssid": ..., "at": ...}. On ne garde que
+    # ces champs, en texte borné, plus l'heure de réception serveur.
+    if params.get("event") != "ip_changed":
+        raise BadParams("event doit valoir ip_changed")
+    new_ip = _short_str(params.get("new"))
+    if not new_ip:
+        raise BadParams("new (nouvelle IP) est requis")
+    record = {
+        "event": "ip_changed",
+        "old": _short_str(params.get("old")),
+        "new": new_ip,
+        "ssid": _short_str(params.get("ssid")),
+        "at": _short_str(params.get("at"), 64),
+        "receivedAt": toronto_now().isoformat(),
+    }
+    stored = _kv_command(
+        ["SET", PHONE_ALERT_KEY,
+         json.dumps(record, ensure_ascii=False),
+         "EX", str(PHONE_ALERT_TTL)]
+    ) == "OK"
+    return {"stored": stored, "new": new_ip}
+
+
+def do_phone_snapshot(params):
+    # Validation minimale : la forme qui compte pour le pipeline
+    # (fraîcheur, enregistrement, solde, appels du jour); le reste du
+    # payload est stocké tel quel.
+    if not isinstance(params, dict):
+        raise BadParams("params doit être l'objet snapshot du worker")
+    measured = params.get("measuredAt")
+    if not isinstance(measured, str) or not measured:
+        raise BadParams("snapshot.measuredAt requis")
+    if not isinstance(params.get("registered"), bool):
+        raise BadParams("snapshot.registered doit être booléen")
+    balance = params.get("balanceCad")
+    if isinstance(balance, bool) or not isinstance(balance, (int, float)):
+        raise BadParams("snapshot.balanceCad doit être un nombre")
+    calls = params.get("recentCalls")
+    if not isinstance(calls, list) or len(calls) > 200:
+        raise BadParams("snapshot.recentCalls doit être une liste (max 200)")
+    envelope = json.dumps(
+        {"at": time.time(), "data": params}, ensure_ascii=False)
+    stored = _kv_command(
+        ["SET", PHONE_SNAPSHOT_KEY, envelope,
+         "EX", str(PHONE_SNAPSHOT_TTL)]
+    ) == "OK"
+    return {"stored": stored, "measuredAt": measured}
+
+
+PHONE_ACTIONS = {
+    "phone_alert": do_phone_alert,
+    "phone_snapshot": do_phone_snapshot,
+}
+
+
 def _dispatch(fn, action, params):
     """Exécute une action et mappe ses erreurs, admin comme publique."""
     try:
@@ -3143,12 +3237,13 @@ def handle_request(method, headers, body, path=""):
     # publique AVANT toute exigence de mot de passe. Un corps illisible
     # ou trop gros retombe sur le parcours normal (401/400 comme avant).
     peek = None
-    if body is not None and len(body) <= MAX_BODY:
+    if body is not None and len(body) <= PHONE_MAX_BODY:
         try:
             peek = json.loads(body.decode("utf-8", "replace"))
         except Exception:
             peek = None
-    if isinstance(peek, dict) and peek.get("action") in PUBLIC_ACTIONS:
+    if isinstance(peek, dict) and len(body) <= MAX_BODY \
+            and peek.get("action") in PUBLIC_ACTIONS:
         if not env("VOIPMS_API_USERNAME") or not env("VOIPMS_API_PASSWORD"):
             return 503, {"ok": False, "error": "not_configured"}
         pub_params = peek.get("params") or {}
@@ -3156,6 +3251,34 @@ def handle_request(method, headers, body, path=""):
             return 400, {"ok": False, "error": "invalid_params"}
         return _dispatch(
             PUBLIC_ACTIONS[peek["action"]], peek["action"], pub_params)
+    # Voie téléphone : actions phone_* ou POST brut /api/phone-alert
+    # (le gardien poste le corps même de l'alerte, sans enveloppe
+    # action/params). Authentification par le secret partagé seulement,
+    # AVANT toute exigence de mot de passe admin — le téléphone ne le
+    # détient pas et un refus ici ne nourrit pas le backoff admin.
+    phone_action = None
+    phone_params = None
+    if isinstance(peek, dict):
+        if isinstance(peek.get("action"), str) \
+                and peek["action"] in PHONE_ACTIONS:
+            phone_action = peek["action"]
+            phone_params = peek.get("params") or {}
+        elif "phone-alert" in (path or "") or (
+            peek.get("event") == "ip_changed" and "action" not in peek
+        ):
+            phone_action = "phone_alert"
+            phone_params = peek
+    if phone_action is not None:
+        if not isinstance(phone_params, dict):
+            return 400, {"ok": False, "error": "invalid_params"}
+        expected_key = env("GW_ALERT_KEY")
+        if not expected_key:
+            return 503, {"ok": False, "error": "not_configured"}
+        provided_key = headers.get("x-gw-alert-key", "")
+        if not hmac.compare_digest(provided_key, expected_key):
+            return 401, {"ok": False, "error": "unauthorized"}
+        return _dispatch(
+            PHONE_ACTIONS[phone_action], phone_action, phone_params)
     missing = missing_env()
     if missing:
         return 503, {"ok": False, "error": "not_configured", "missing": missing}
@@ -3249,8 +3372,13 @@ class handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = 0
-        body = self.rfile.read(min(length, MAX_BODY + 1)) if length > 0 else b""
-        code, payload = handle_request("POST", self.headers, body)
+        # Plafond de lecture = celui de la voie téléphone (le plus
+        # grand); handle_request applique ensuite le plafond propre
+        # à chaque voie (MAX_BODY pour l'admin et le public).
+        body = self.rfile.read(min(length, PHONE_MAX_BODY + 1)) \
+            if length > 0 else b""
+        code, payload = handle_request(
+            "POST", self.headers, body, getattr(self, "path", ""))
         self._send(code, payload)
 
     def log_message(self, *args):  # never log headers/credentials
