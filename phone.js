@@ -72,7 +72,7 @@
      l'un ou l'autre, le module ne force rien : le bilan de fin
      d'appel dit « mesures non reçues » au lieu d'inventer.
      Chaque appel laisse un bilan local (goodone.phone.callLog,
-     20 max) : date, numéro, durée, mesures si reçues.
+     50 max) : date, numéro, durée, mesures si reçues.
    - Mode réception honnête : fenêtre de 30 minutes, Wake Lock
      si le navigateur le permet (sinon c'est dit), compte à
      rebours, et au retour d'une absence ≥ 5 minutes, ce que le
@@ -85,6 +85,22 @@
      (P5-3, index.html), s'il existe, est lu EN PRIORITÉ et ce
      carnet-ci sert de repli propre au module — le module reste
      autonome si le cœur ne fournit rien.
+
+   PHASE 5, LOT 2 (2026-12-11, même soir) — deux ajouts,
+   toujours dans ce fichier, dérivés du journal des bilans :
+   - Boucle de rappel fermée (idée nº 4) : la section
+     « À rappeler » liste les entrants manqués/refusés/échoués
+     vus par le module; un numéro en sort tout seul dès qu'un
+     sortant vers lui apparaît dans les bilans suivants;
+     vidage manuel daté (goodone.phone.callbackDismissed).
+   - Bilan qualité 7 jours (idée nº 7, version panneau) :
+     médianes RTT/jitter/perte/MOS sur les seuls bilans
+     mesurés, bilans sans mesures comptés et étiquetés,
+     codecs vus — les chiffres du verdict d'étape 5.
+   Et la vérification « Mes gens » : la forme livrée par le
+   cœur (01ab3609) — map window.GWMesGens, fonction
+   mesGensName(chiffres), clé goodone.people — est lue telle
+   quelle, prouvée par les tests du lot 2.
 
    Configuration future (passerelle auto-hébergée, spec §4) —
    aucun changement serveur n'est construit pour elle. Quand
@@ -151,7 +167,11 @@ function phoneLsSetJson(key, value) {
    synchronisé. Le carnet « Mes gens » du cœur (P5-3), s'il
    existe, a priorité : le module le lit (objet global exposé
    par index.html, fonction globale, ou clé de stockage du
-   cœur) et ne s'en sert qu'en lecture. */
+   cœur) et ne s'en sert qu'en lecture. Forme livrée par le
+   cœur (01ab3609, vérifiée au lot 2) : window.GWMesGens est
+   la MAP { chiffres: nom } elle-même, mesGensName(dg) prend
+   des chiffres, et la clé goodone.people garde la même map
+   en JSON — les trois chemins sont lus, dans cet ordre. */
 function phoneNormNum(num) {
   let d = String(num == null ? "" : num).replace(/\D/g, "");
   if (d.length === 11 && d.charAt(0) === "1") d = d.slice(1);
@@ -178,13 +198,30 @@ function phoneGlobalPeopleName(num) {
   try {
     if (typeof window !== "undefined" && window.GWMesGens && typeof window.GWMesGens === "object") {
       const g = window.GWMesGens;
+      /* Forme réellement livrée par le cœur (P5-3, commit
+         01ab3609) : une MAP { chiffres: "Nom" } posée sur
+         window.GWMesGens (peopleMap(), rafraîchie à chaque
+         écriture). Lecture directe d'abord, clés comparées
+         normalisées : une clé à 11 chiffres (« 1… ») trouve un
+         numéro à 10 chiffres, et l'inverse. */
+      if (!Array.isArray(g)) {
+        if (typeof g[key] === "string" && g[key]) return g[key];
+        for (const k of Object.keys(g)) {
+          if (typeof g[k] === "string" && g[k] && phoneNormNum(k) === key) return g[k];
+        }
+      }
+      /* Formes objet à méthodes, gardées au cas où le cœur
+         changerait d'exposition un jour. */
       for (const m of ["nameFor", "lookup", "get", "name"]) {
         if (typeof g[m] === "function") { const n = g[m](num); if (n) return String(n); }
       }
     }
   } catch (e) {}
   try {
-    if (typeof mesGensName === "function") { const n = mesGensName(num); if (n) return String(n); }
+    /* mesGensName du cœur attend des CHIFFRES (il fait son
+       propre repli préfixe « 1 ») : on lui passe la forme
+       normalisée du module, jamais un numéro formaté. */
+    if (typeof mesGensName === "function") { const n = mesGensName(key); if (n) return String(n); }
   } catch (e) {}
   try {
     const s = phoneLs(); if (!s) return "";
@@ -747,13 +784,16 @@ function createSiperbNativeAdapter() {
 
 /* ---------- Phase 5 : journal d'appels local (bilans) ----------
    Chaque appel terminé laisse une ligne dans
-   goodone.phone.callLog (20 max, la plus récente d'abord) :
+   goodone.phone.callLog (50 max, la plus récente d'abord —
+   plafond porté de 20 à 50 au lot 2 pour donner de la
+   profondeur au bilan qualité 7 jours et à la liste
+   « À rappeler », tous deux dérivés de ce journal) :
    date, numéro, nom connu, sens, résultat, durée, et les
    mesures de qualité SI elles ont été reçues. Aucune donnée ne
    quitte l'appareil; Santé pourra agréger ces bilans plus tard
    (idée nº 7 du brainstorm), le module se contente de les
    écrire et d'afficher le dernier. */
-const PHONE_CALLLOG_MAX = 20;
+const PHONE_CALLLOG_MAX = 50;
 function phoneCallLog() {
   const l = phoneLsJson("callLog", []);
   return Array.isArray(l) ? l : [];
@@ -795,6 +835,154 @@ function phoneLogSessionEnd(kind) {
   };
   s.bilan = entry;
   phoneLogCall(entry);
+}
+
+/* ---------- Phase 5, lot 2 : boucle de rappel fermée (idée nº 4) ----------
+   La section « À rappeler » du panneau, dérivée des seuls
+   bilans du module : les entrants manqués, refusés ou échoués
+   que le module a VUS (y compris pendant le mode réception —
+   ce sont les mêmes bilans). Un numéro sort de la liste TOUT
+   SEUL dès qu'un bilan sortant vers lui, plus récent que le
+   manqué, apparaît : le rappel est fait, aucune case à
+   cocher. Le vidage manuel pose un marqueur daté
+   (goodone.phone.callbackDismissed : { numéro: ISO }) : les
+   manqués jusqu'à cette date sont acquittés, mais un NOUVEAU
+   manqué après la date refait surface. État local seulement.
+   Limite dite dans le panneau : le module ne voit que les
+   appels arrivés pendant que la page était ouverte. */
+const PHONE_CALLBACK_RESULTS = { missed: true, rejected: true, failed: true };
+const PHONE_CALLBACK_WORDS = { missed: "manqué", rejected: "refusé", failed: "échoué" };
+function phoneCallbackDismissed() {
+  const d = phoneLsJson("callbackDismissed", {});
+  return d && typeof d === "object" && !Array.isArray(d) ? d : {};
+}
+function phoneDismissCallback(num, atIso) {
+  const key = phoneNormNum(num);
+  if (!key) return;
+  const d = phoneCallbackDismissed();
+  d[key] = atIso || new Date().toISOString();
+  phoneLsSetJson("callbackDismissed", d);
+}
+function phoneCallbackList() {
+  const log = phoneCallLog();
+  const dismissed = phoneCallbackDismissed();
+  const lastOut = {}; /* numéro normalisé -> ms du sortant le plus récent */
+  for (const e of log) {
+    if (!e || e.dir !== "out") continue;
+    const k = phoneNormNum(e.number);
+    const t = Date.parse(e.at);
+    if (k && isFinite(t) && (lastOut[k] == null || t > lastOut[k])) lastOut[k] = t;
+  }
+  const byNum = new Map();
+  for (const e of log) { /* le journal est du plus récent au plus ancien */
+    if (!e || e.dir !== "in" || !PHONE_CALLBACK_RESULTS[e.result]) continue;
+    const k = phoneNormNum(e.number);
+    const t = Date.parse(e.at);
+    if (!k || !isFinite(t)) continue;
+    if (lastOut[k] != null && lastOut[k] >= t) continue; /* rappelé depuis */
+    const dis = dismissed[k] ? Date.parse(dismissed[k]) : NaN;
+    if (isFinite(dis) && t <= dis) continue; /* acquitté à la main */
+    let row = byNum.get(k);
+    if (!row) {
+      row = {
+        number: e.number || k, key: k,
+        name: phoneContactName(e.number || "") || e.name || "",
+        count: 0, lastAt: e.at, result: e.result,
+      };
+      byNum.set(k, row);
+    }
+    row.count++;
+  }
+  return [...byNum.values()].sort((a, b) => Date.parse(b.lastAt) - Date.parse(a.lastAt));
+}
+function phoneCallbackWhen(iso) {
+  const t = Date.parse(iso);
+  if (!isFinite(t)) return "";
+  const jour = new Date(t).toLocaleDateString("fr-CA", { weekday: "short", day: "numeric", month: "short" });
+  return jour + " · " + phoneClock(t);
+}
+function phoneCallbackHTML() {
+  const rows = phoneCallbackList();
+  let h = '<section class="card admin-section"><h2>À rappeler</h2>';
+  if (!rows.length) {
+    h += '<p class="muted" style="font-size:14px;line-height:1.55;margin:0">Aucun rappel en attente. Les appels entrants manqués, refusés ou échoués que le module voit apparaissent ici — et disparaissent tout seuls dès que tu les as rappelés.</p>';
+  } else {
+    for (const r of rows) {
+      const label = r.name ? esc(r.name) + " (" + esc(r.number) + ")" : esc(r.number);
+      h += '<p style="margin:.6rem 0 0"><b>' + label + '</b> <span class="muted" style="font-size:13px">— '
+        + esc(PHONE_CALLBACK_WORDS[r.result] || r.result) + " · " + esc(phoneCallbackWhen(r.lastAt))
+        + (r.count > 1 ? " · ×" + r.count : "") + "</span><br>"
+        + '<button class="btn" data-phone="callback-call" data-num="' + esc(r.number) + '">Appeler</button> '
+        + '<button class="btn secondary" data-phone="callback-done" data-num="' + esc(r.number) + '">Fait</button></p>';
+    }
+    if (rows.length > 1)
+      h += '<p style="margin:.8rem 0 0"><button class="btn secondary" data-phone="callback-done-all">Tout marquer fait</button></p>';
+  }
+  h += '<p class="muted" style="font-size:13px;line-height:1.55;margin:.7rem 0 0">Le module ne voit que les appels arrivés pendant que cette page était ouverte (mode réception compris) — l\'historique complet du compte est dans l\'onglet Appels.</p>';
+  return h + "</section>";
+}
+
+/* ---------- Phase 5, lot 2 : bilan qualité des 7 derniers jours ----------
+   Version panneau de l'idée nº 7 : agrège les bilans du
+   journal (fenêtre de 7 jours) — nombre d'appels, médianes
+   RTT/jitter/perte/MOS calculées sur les seuls bilans QUI
+   ONT des mesures, part des bilans sans mesures comptée et
+   étiquetée, codecs négociés vus. Aucune mesure inventée :
+   un bilan sans qualité compte comme « sans mesures »,
+   jamais comme zéro. Ces chiffres alimenteront le verdict
+   d'étape 5. Bilans gardés sur cet appareil seulement. */
+const PHONE_QUALITY_WEEK_MS = 7 * 24 * 3600 * 1000;
+function phoneMedian(vals) {
+  const v = vals.filter(x => typeof x === "number" && isFinite(x)).sort((a, b) => a - b);
+  if (!v.length) return null;
+  const m = Math.floor(v.length / 2);
+  return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+}
+function phoneQualityWeek(now) {
+  const t = now == null ? Date.now() : now;
+  const since = t - PHONE_QUALITY_WEEK_MS;
+  const entries = phoneCallLog().filter(e => {
+    if (!e) return false;
+    const at = Date.parse(e.at);
+    return isFinite(at) && at >= since && at <= t;
+  });
+  const hasMeasure = (q) => !!q && (q.rttMs != null || q.jitterMs != null || q.lossPct != null || q.mos != null);
+  const measured = entries.filter(e => hasMeasure(e.quality));
+  const pick = (k) => measured.map(e => e.quality[k]).filter(x => typeof x === "number" && isFinite(x));
+  const codecs = [];
+  for (const e of entries) {
+    if (e.quality && e.quality.codec && !codecs.includes(e.quality.codec)) codecs.push(e.quality.codec);
+  }
+  return {
+    total: entries.length,
+    measured: measured.length,
+    unmeasured: entries.length - measured.length,
+    rttMs: phoneMedian(pick("rttMs")),
+    jitterMs: phoneMedian(pick("jitterMs")),
+    lossPct: phoneMedian(pick("lossPct")),
+    mos: phoneMedian(pick("mos")),
+    codecs,
+  };
+}
+function phoneQualityWeekHTML() {
+  const w = phoneQualityWeek();
+  let h = '<h3 style="margin:1rem 0 .4rem">Qualité — 7 derniers jours</h3>';
+  if (!w.total) {
+    h += '<p class="muted" style="font-size:13px;line-height:1.55;margin:0">Aucun bilan d\'appel du module dans les 7 derniers jours. Les appels passés d\'ici laissent un bilan, et leurs mesures — quand le moteur en fournit — s\'agrègent ici.</p>';
+    return h;
+  }
+  h += '<p class="muted" style="font-size:14px;line-height:1.55;margin:0">' + w.total + " appel(s) bilancé(s) : "
+    + w.measured + " avec mesures, " + w.unmeasured + " sans mesures.</p>";
+  if (w.measured) {
+    /* Même format que le bilan d'un appel (phoneQualitySummary),
+       appliqué aux médianes : codec laissé de côté, il a sa ligne. */
+    const sum = phoneQualitySummary({ codec: null, rttMs: w.rttMs, jitterMs: w.jitterMs, lossPct: w.lossPct, mos: w.mos });
+    if (sum) h += '<p class="muted" style="font-size:14px;line-height:1.55;margin:.3rem 0 0">Médianes : ' + esc(sum) + "</p>";
+  }
+  if (w.codecs.length)
+    h += '<p class="muted" style="font-size:13px;margin:.3rem 0 0">Codec(s) négocié(s) : ' + esc(w.codecs.join(", ")) + "</p>";
+  h += '<p class="muted" style="font-size:13px;line-height:1.55;margin:.3rem 0 0">Bilans gardés sur cet appareil seulement (' + PHONE_CALLLOG_MAX + ' derniers). Un appel sans mesures compte comme « sans mesures », jamais comme zéro.</p>';
+  return h;
 }
 
 /* ---------- Phase 5 : qualité mesurée (idée nº 1) ----------
@@ -1171,6 +1359,7 @@ function phoneAudioReceptionHTML() {
   }
   if (phoneAbsenceNote)
     h += '<p class="muted" style="font-size:13px;line-height:1.55;margin:.6rem 0 0">' + esc(phoneAbsenceNote) + "</p>";
+  h += phoneQualityWeekHTML();
   h += '<p class="muted" style="font-size:13px;line-height:1.55;margin:.7rem 0 0">La sonnerie entrante exige cette page ouverte et la ligne connectée. Page fermée ou téléphone en veille profonde : pas de sonnerie — Acrobits reste le chemin fiable pour être joint en tout temps.</p>';
   return h + "</section>";
 }
@@ -1509,6 +1698,7 @@ function viewPhoneImpl() {
   } else {
     h += '<section class="card admin-section"><h2>Ligne</h2>' + phoneNativeHTML(adapter, st) + "</section>";
   }
+  h += phoneCallbackHTML();
   h += phoneAudioReceptionHTML();
   if (!phoneSimple()) h += phoneSettingsHTML(adapter, st);
   return h;
@@ -1519,8 +1709,21 @@ async function handlePhoneAction(act, el) {
   const adapter = phoneAdapter();
   if (act === "open" || act === "register") { await phoneInit(); await adapter.register().catch(() => {}); phoneRerender(); return; }
   if (act === "unregister") { await adapter.unregister().catch(() => {}); phoneRerender(); return; }
-  if (act === "call") {
-    const num = phoneFieldVal("phone-number").trim();
+  if (act === "call" || act === "callback-call") {
+    /* « Appeler » d'une ligne « À rappeler » : même chemin que
+       le bouton Appeler du panneau, le numéro vient de la
+       ligne (et remplit le champ, pour que l'écran le montre). */
+    let num;
+    if (act === "callback-call") {
+      num = el && el.dataset ? String(el.dataset.num || "").trim() : "";
+      if (!num) return;
+      try {
+        const input = typeof document !== "undefined" ? document.getElementById("phone-number") : null;
+        if (input) input.value = num;
+      } catch (e) {}
+    } else {
+      num = phoneFieldVal("phone-number").trim();
+    }
     phonePrefill = ""; /* consommé : le prochain rendu ne réimpose pas le numéro */
     /* Le clic est un vrai geste : c'est le moment de réveiller
        l'audio (politique autoplay) AVANT que l'appel parte. */
@@ -1608,6 +1811,21 @@ async function handlePhoneAction(act, el) {
     phoneRerender(); return;
   }
   if (act === "contact-name-cancel") { phoneNaming = null; phoneRerender(); return; }
+  if (act === "callback-done") {
+    const num = el && el.dataset ? String(el.dataset.num || "") : "";
+    if (num) {
+      /* Marqueur posé à la date du manqué le plus récent de la
+         ligne : tout ce que la liste montrait est acquitté, un
+         manqué PLUS récent refera surface tout seul. */
+      const row = phoneCallbackList().find(r => r.key === phoneNormNum(num));
+      phoneDismissCallback(num, row ? row.lastAt : undefined);
+    }
+    phoneRerender(); return;
+  }
+  if (act === "callback-done-all") {
+    for (const r of phoneCallbackList()) phoneDismissCallback(r.key, r.lastAt);
+    phoneRerender(); return;
+  }
 }
 
-window.GWPhone={viewPhone:viewPhoneImpl,handle:handlePhoneAction,prefill:phonePrefillNumber,init:phoneInit,registerAdapter:phoneRegisterAdapter,adapter:phoneAdapter,settings:phoneSettings,clearSettings:phoneClearSettings,lineState:()=>phoneLine,sessionState:()=>phoneSession,liveState:()=>phoneLiveState,refreshLiveState:phoneFetchLiveState,nativePhase:()=>phoneNativePhase,timingLog:()=>phoneTiming.slice(),callLog:phoneCallLog,contacts:phoneContacts,contactName:phoneContactName,setContact:phoneSetContact,parseStats:phoneParseStatsReport,qualityWord:phoneQualityWord,qualityNow:()=>phoneCallQuality,echoState:()=>phoneEcho,echoVerdict:phoneEchoVerdict,receptionState:()=>phoneReception,noteAbsence:phoneNoteAbsence,SIPERB_PHONE_URL:SIPERB_PHONE_URL};
+window.GWPhone={viewPhone:viewPhoneImpl,handle:handlePhoneAction,prefill:phonePrefillNumber,init:phoneInit,registerAdapter:phoneRegisterAdapter,adapter:phoneAdapter,settings:phoneSettings,clearSettings:phoneClearSettings,lineState:()=>phoneLine,sessionState:()=>phoneSession,liveState:()=>phoneLiveState,refreshLiveState:phoneFetchLiveState,nativePhase:()=>phoneNativePhase,timingLog:()=>phoneTiming.slice(),callLog:phoneCallLog,contacts:phoneContacts,contactName:phoneContactName,setContact:phoneSetContact,parseStats:phoneParseStatsReport,qualityWord:phoneQualityWord,qualityNow:()=>phoneCallQuality,echoState:()=>phoneEcho,echoVerdict:phoneEchoVerdict,receptionState:()=>phoneReception,noteAbsence:phoneNoteAbsence,callbacks:phoneCallbackList,dismissCallback:phoneDismissCallback,qualityWeek:phoneQualityWeek,SIPERB_PHONE_URL:SIPERB_PHONE_URL};

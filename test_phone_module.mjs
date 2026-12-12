@@ -989,3 +989,165 @@ test("phase5 réception : manqué tracé comme manqué, refusé comme refusé, n
       "la note d'absence ne dit pas sa limite");
   });
 });
+
+/* --- Phase 5, lot 2 : Mes gens (formes livrées), À rappeler, bilan 7 jours --- */
+
+test("phase5 lot2 mes gens : la map window.GWMesGens livrée par le cœur (01ab3609) est lue directement et gagne", () => {
+  const { GWPhone } = makePhone({
+    store: {
+      ...NATIVE_STORE,
+      "goodone.phone.contacts": JSON.stringify({ "5141112222": "Nom Du Module" }),
+      "goodone.people": JSON.stringify({ "5141112222": "Nom Stockage" }),
+    },
+    winExtra: { GWMesGens: { "5141112222": "Nom Fenêtre", "15143334444": "Nom Onze" } },
+  });
+  assert.equal(GWPhone.contactName("5141112222"), "Nom Fenêtre",
+    "la map GWMesGens doit gagner sur le stockage ET sur le carnet du module");
+  assert.equal(GWPhone.contactName("+1 (514) 111-2222"), "Nom Fenêtre",
+    "un numéro formaté doit trouver la même entrée de la map");
+  assert.equal(GWPhone.contactName("5143334444"), "Nom Onze",
+    "une clé à 11 chiffres (« 1… ») de la map doit trouver un numéro à 10 chiffres");
+});
+
+test("phase5 lot2 mes gens : la fonction globale mesGensName du cœur est honorée et reçoit des chiffres", () => {
+  const people = { "5141112222": "Nom Fonction" };
+  const seen = [];
+  globalThis.mesGensName = (dg) => {
+    seen.push(dg);
+    return people[dg] || (dg.length === 11 && dg.charAt(0) === "1" ? people[dg.slice(1)] || "" : "");
+  };
+  try {
+    const { GWPhone } = makePhone({
+      store: { ...NATIVE_STORE, "goodone.phone.contacts": JSON.stringify({ "5141112222": "Nom Du Module" }) },
+    });
+    assert.equal(GWPhone.contactName("+1 (514) 111-2222"), "Nom Fonction",
+      "sans map ni stockage, la fonction du cœur doit primer sur le carnet du module");
+    assert.ok(seen.length >= 1, "mesGensName n'a pas été appelée");
+    assert.equal(seen[0], "5141112222",
+      "mesGensName attend des chiffres normalisés, reçu : " + seen[0]);
+  } finally {
+    delete globalThis.mesGensName;
+  }
+});
+
+const H_MS = 3600 * 1000;
+const isoAt = (ms) => new Date(ms).toISOString();
+function bilan(at, number, dir, result, quality) {
+  return {
+    at, number, name: "", dir, result,
+    durationSeconds: result === "answered" ? 30 : 0, reason: "",
+    quality: quality || null, qualitySource: quality ? "sdk" : null,
+  };
+}
+
+test("phase5 lot2 à rappeler : dérivation du journal, sortie automatique au rappel, vidage manuel daté", async () => {
+  const now = Date.now();
+  const A = "5141112222", B = "5143334444", C = "8195556666", D = "4387778888";
+  /* Journal du plus récent au plus ancien, comme phoneLogCall l'écrit. */
+  const seed = [
+    bilan(isoAt(now - 0.5 * H_MS), B, "out", "answered"),       /* rappel de B, APRÈS son refusé */
+    bilan(isoAt(now - 1 * H_MS), A, "in", "missed"),
+    bilan(isoAt(now - 2 * H_MS), A, "in", "missed"),
+    bilan(isoAt(now - 3 * H_MS), B, "in", "rejected"),          /* acquitté par le sortant plus récent */
+    bilan(isoAt(now - 4 * H_MS), C, "in", "failed"),
+    bilan(isoAt(now - 5 * H_MS), A, "out", "answered"),         /* sortant AVANT les manqués de A : ne les efface pas */
+    bilan(isoAt(now - 6 * H_MS), D, "in", "answered"),          /* répondu : jamais un rappel */
+  ];
+  const { GWPhone, store } = makePhone({
+    store: { ...NATIVE_STORE, "goodone.phone.callLog": JSON.stringify(seed) },
+  });
+  let rows = GWPhone.callbacks();
+  assert.deepEqual(rows.map((r) => r.key), [A, C],
+    "seuls A (jamais rappelé depuis) et C doivent rester; B est sorti tout seul, D n'y entre pas");
+  assert.equal(rows[0].count, 2, "les deux manqués de A doivent être regroupés en une ligne");
+  assert.equal(rows[0].result, "missed");
+  assert.equal(rows[1].result, "failed", "un entrant échoué doit figurer au même titre qu'un manqué");
+
+  /* Vidage manuel daté : A acquitté à la date de son manqué le plus récent. */
+  GWPhone.dismissCallback(A, isoAt(now - 1 * H_MS));
+  rows = GWPhone.callbacks();
+  assert.deepEqual(rows.map((r) => r.key), [C], "le vidage manuel doit retirer A sans toucher C");
+  assert.ok(store.has("goodone.phone.callbackDismissed"), "le marqueur de vidage n'est pas sous le préfixe du module");
+
+  /* Un NOUVEAU manqué de A, après la date du marqueur, refait surface. */
+  const grown = [bilan(isoAt(now), A, "in", "missed"), ...JSON.parse(store.get("goodone.phone.callLog"))];
+  store.set("goodone.phone.callLog", JSON.stringify(grown));
+  rows = GWPhone.callbacks();
+  assert.deepEqual(rows.map((r) => r.key), [A, C], "un manqué postérieur au vidage doit réapparaître");
+  assert.equal(rows[0].count, 1, "seul le nouveau manqué compte après le vidage");
+
+  /* Tout marquer fait vide la liste. */
+  await GWPhone.handle("callback-done-all");
+  assert.deepEqual(GWPhone.callbacks(), [], "« Tout marquer fait » doit vider la liste");
+});
+
+test("phase5 lot2 à rappeler : la section est rendue et son bouton Appeler compose pour vrai", async () => {
+  const now = Date.now();
+  const fields = { "phone-number": { value: "" } };
+  const { GWPhone } = makePhone({
+    fields,
+    store: {
+      "goodone.phone.adapter": "fake",
+      "goodone.phone.callLog": JSON.stringify([bilan(isoAt(now - H_MS), "5141112222", "in", "missed")]),
+    },
+  });
+  const fake = makeFakeAdapter();
+  GWPhone.registerAdapter(fake);
+  await GWPhone.init();
+  const out = GWPhone.viewPhone();
+  assert.ok(out.includes("À rappeler"), "la section À rappeler est absente du panneau");
+  assert.ok(out.includes("5141112222"), "le numéro à rappeler n'est pas affiché");
+  assert.ok(out.includes('data-phone="callback-call"'), "le bouton Appeler de la ligne est absent");
+  assert.ok(out.includes("ne voit que les appels arrivés pendant que cette page était ouverte"),
+    "la limite de couverture du module n'est pas dite dans la section");
+  await GWPhone.handle("callback-call", { dataset: { num: "5141112222" } });
+  assert.deepEqual(fake.calls.filter((c) => c[0] === "call"), [["call", "5141112222"]],
+    "le bouton Appeler de la ligne doit composer le numéro de la ligne");
+  assert.equal(fields["phone-number"].value, "5141112222",
+    "le champ du panneau doit montrer le numéro composé");
+});
+
+test("phase5 lot2 bilan 7 jours : médianes sur les seuls mesurés, sans-mesures comptés, vieux bilans exclus", () => {
+  const now = Date.now();
+  const q = (codec, rttMs, jitterMs, lossPct, mos) => ({ codec, rttMs, jitterMs, lossPct, mos });
+  const seed = [
+    bilan(isoAt(now - 1 * H_MS), "5141112222", "out", "answered", q("G722", 80, 8, 0.006, 4.1)),
+    bilan(isoAt(now - 2 * H_MS), "5141112222", "out", "answered", q("G722", 60, 6, 0.004, 4.3)),
+    bilan(isoAt(now - 3 * H_MS), "8195556666", "in", "answered", q("opus", 40, 4, 0.002, 4.5)),
+    bilan(isoAt(now - 4 * H_MS), "8195556666", "in", "missed"),
+    bilan(isoAt(now - 5 * H_MS), "5143334444", "out", "answered"),
+    bilan(isoAt(now - 8 * 24 * H_MS), "5143334444", "out", "answered", q("G711", 10, 1, 0.001, 4.9)), /* hors fenêtre */
+  ];
+  const { GWPhone } = makePhone({
+    store: { ...NATIVE_STORE, "goodone.phone.callLog": JSON.stringify(seed) },
+  });
+  const w = GWPhone.qualityWeek(now);
+  assert.equal(w.total, 5, "le bilan de 8 jours ne doit pas compter dans la fenêtre de 7 jours");
+  assert.equal(w.measured, 3, "seuls les bilans avec mesures comptent comme mesurés");
+  assert.equal(w.unmeasured, 2, "les bilans sans qualité doivent être comptés comme sans mesures, pas comme zéro");
+  assert.equal(w.rttMs, 60, "médiane RTT fausse");
+  assert.equal(w.jitterMs, 6, "médiane jitter fausse");
+  assert.equal(w.lossPct, 0.004, "médiane perte fausse");
+  assert.equal(w.mos, 4.3, "médiane MOS fausse");
+  assert.deepEqual(w.codecs, ["G722", "opus"], "les codecs vus dans la fenêtre doivent être listés, sans celui hors fenêtre");
+  const out = GWPhone.viewPhone();
+  assert.ok(out.includes("Qualité — 7 derniers jours"), "le bilan 7 jours est absent de la carte Audio et réception");
+  assert.ok(out.includes("3 avec mesures, 2 sans mesures"), "le partage mesurés/sans-mesures n'est pas affiché");
+  assert.ok(out.includes("RTT 60 ms"), "la médiane RTT n'est pas affichée au format du bilan d'appel");
+  assert.ok(out.includes("G722, opus"), "les codecs négociés ne sont pas affichés");
+});
+
+test("phase5 lot2 bilan 7 jours : journal vide → limite dite, aucun chiffre inventé", () => {
+  const { GWPhone } = makePhone({ store: { ...NATIVE_STORE } });
+  const w = GWPhone.qualityWeek();
+  assert.deepEqual(
+    { total: w.total, measured: w.measured, unmeasured: w.unmeasured, rttMs: w.rttMs, codecs: w.codecs },
+    { total: 0, measured: 0, unmeasured: 0, rttMs: null, codecs: [] },
+    "un journal vide doit donner un bilan vide, pas des zéros déguisés en mesures");
+  assert.ok(GWPhone.viewPhone().includes("Aucun bilan d'appel du module dans les 7 derniers jours"),
+    "le cas vide n'est pas dit honnêtement dans le panneau");
+  const rows = GWPhone.callbacks();
+  assert.deepEqual(rows, [], "journal vide → aucun rappel en attente");
+  assert.ok(GWPhone.viewPhone().includes("Aucun rappel en attente"),
+    "l'état vide de la section À rappeler n'est pas dit");
+});
