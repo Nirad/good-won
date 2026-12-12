@@ -2353,7 +2353,20 @@ async function handlePhoneAction(act, el) {
       phoneLsSetJson("script", ex.code);
       phoneScriptOut = null;
     }
-    phoneRerender(); return;
+    phoneRerender();
+    if (ex) {
+      /* Le rendu de l'app restaure les valeurs des champs d'avant
+         le rendu (anti-perte de frappe) : il remettrait l'ancien
+         texte dans l'éditeur. On impose donc l'exemple directement
+         dans le champ APRÈS le rendu, comme le composeur le fait
+         pour le numéro. */
+      try {
+        const ta = typeof document !== "undefined"
+          ? document.getElementById("phone-script-src") : null;
+        if (ta) ta.value = ex.code;
+      } catch (e) {}
+    }
+    return;
   }
   if (act === "script-run") {
     /* Mini-script Lua simple : le texte vient du champ du
