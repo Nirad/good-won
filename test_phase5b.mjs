@@ -41,11 +41,11 @@ test("crochets minimaux : chargeur générique + deux emplacements, rien d'autre
       "trace du lot dans index.html hors emplacements : " + m);
 });
 
-test("manifeste : les deux modules sont inscrits (vercel+script, pas pages)", () => {
+test("manifeste : les deux modules sont inscrits (vercel+script+pages)", () => {
   for (const p of ["attention.js", "trial.js"]) {
     const e = manifest.files.find((f) => f.path === p);
     assert.ok(e, p + " absent du manifeste");
-    assert.deepEqual(e.channels, ["vercel", "script"], p + " : canaux inattendus");
+    assert.deepEqual(e.channels, ["vercel", "script", "pages"], p + " : canaux inattendus");
   }
   assert.ok(attnSrc.includes("window.GWAttention="), "export GWAttention absent");
   assert.ok(trialSrc.includes("window.GWTrial="), "export GWTrial absent");
