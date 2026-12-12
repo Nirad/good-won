@@ -192,7 +192,7 @@ textarea.field{min-height:74px;resize:vertical;line-height:1.45}
 .flowarrow svg{width:12px;height:12px}
 .countdown{font-size:38px}
 }
-#nav{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--border);padding-bottom:env(safe-area-inset-bottom);z-index:10}
+#nav{position:fixed;left:0;right:0;bottom:0;transform:translateZ(0);background:var(--card);border-top:1px solid var(--border);padding-bottom:env(safe-area-inset-bottom);z-index:10}
 .navgrid{max-width:42rem;margin:0 auto;display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}
 .navgrid button{min-height:60px;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--muted);font-size:11px;font-weight:700;text-align:center;padding:.4rem 1px;white-space:nowrap}
 .navgrid .ic{width:44px;max-width:100%;height:28px;border-radius:999px;display:grid;place-items:center;transition:background .18s,color .18s}
@@ -647,7 +647,7 @@ state.freshBusy=true;
 const before=state.data?state.data.measuredAt:"";
 const t0=Date.now();
 state.freshReq={pending:true,at:t0};
-render();
+renderKeep();
 await load(true);
 if(state.view==="appels"){state.cD=null;reloadCalls();if(state.aTab==="activite"){state.actD=null;reloadActivity()}}
 else if(state.view==="apercu"){state.smsMeta=null;state.smsMetaErr=false;if(showCard("sms"))loadSmsMeta()}
@@ -655,9 +655,8 @@ else if(state.view==="sante"){state.hqcD=null;state.hqcE="";loadHealthQc()}
 const after=state.data?state.data.measuredAt:"";
 state.freshBusy=false;
 state.freshReq={at:t0,ms:Date.now()-t0,before:before,after:after,err:!!state.error};
-render()}
-/* P5-2 : « Tout vérifier » vit dans checkup.js (module externe
-   chargé à la demande) ; son retrait laisse le tableau intact. */
+renderKeep()}
+/* P5-2 : checkup.js externe. */
 let gwCheckupPromise=null;
 function ensureCheckup(){
 if(window.GWCheckup)return Promise.resolve();
@@ -676,7 +675,7 @@ return gwCheckupPromise;
    rempli par son module quand il arrive ; échec = emplacement
    vide, le tableau reste intact. */
 const gwModP={};
-function mountMods(){document.querySelectorAll("[data-mod]").forEach(el=>{const p=el.dataset.mod.split("|"),f=p[0],g=p[1];const go=()=>{if(window[g]&&window[g].mount)window[g].mount(el)};if(window[g]){go();return}if(!gwModP[f])gwModP[f]=new Promise((y,n)=>{const s=document.createElement("script");s.src=f+(f.indexOf("?")<0?"?":"&")+"v=20261212g";s.async=true;s.onload=y;s.onerror=n;(document.head||document.documentElement).appendChild(s)});gwModP[f].then(go).catch(()=>{})})}
+function mountMods(){document.querySelectorAll("[data-mod]").forEach(el=>{const p=el.dataset.mod.split("|"),f=p[0],g=p[1];const go=()=>{if(window[g]&&window[g].mount)window[g].mount(el)};if(window[g]){go();return}if(!gwModP[f])gwModP[f]=new Promise((y,n)=>{const s=document.createElement("script");s.src=f+(f.indexOf("?")<0?"?":"&")+"v=20261212h";s.async=true;s.onload=y;s.onerror=n;(document.head||document.documentElement).appendChild(s)});gwModP[f].then(go).catch(()=>{})})}
 /* --- 6. Views — Aperçu --- */
 function viewApercu(){const d=state.data,a=d.account,ps=periodPhotos(),all=photos(),s=stats(ps);const nextBilling=(d.dids[0]||{}).nextBilling;
 const flow=[["cloud","VoIP.ms","API"],["bot","Vercel","en direct"],["camera","Photo","snapshot"],["dashboard","Ici","ce tableau"]];
@@ -1019,16 +1018,16 @@ function firstSuccess(promises){return new Promise((resolve,reject)=>{let left=p
 function mergeHistoryStrings(a,b){const rows={};const put=s=>{if(typeof s!=="string"||!s)return;s.split(";").forEach(r=>{if(r)rows[r.split(",")[0]]=r})};put(a);put(b);return Object.keys(rows).sort().map(k=>rows[k]).join(";")}
 function mergeLive(fresh){const prev=state.data;if(prev){if(!fresh.history&&prev.history)fresh.history=prev.history;else if(fresh.history&&prev.history)fresh.history=mergeHistoryStrings(prev.history,fresh.history);const known={};(prev.dids||[]).forEach(d=>{if(d.twoFactorStatus&&d.twoFactorStatus!=="unknown")known[d.number]=d.twoFactorStatus});(fresh.dids||[]).forEach(d=>{if(known[d.number])d.twoFactorStatus=known[d.number]})}return fresh}
 function applySnapshot(fresh){state.data=mergeLive(fresh);noteReg(state.data);recordPhoto(state.data);cacheSnapshot(state.data);state.error=false;state.lastError="";state.fromCache=false;state.lastOk=new Date()}
-async function load(force){if(state.loading)return;if(state.imported&&!force)return;state.loading=true;if(force)render();const t0=Date.now();const onPages=/\.github\.io$/.test(location.hostname);const LIVE="https://good-one-live.vercel.app/api/snapshot";
-/* All sources start in parallel now (was: sequential, up to ~17 s */
+function renderKeep(){const a=typeof byId==="function"?byId("app"):null,y=typeof window!=="undefined"?(window.scrollY||0):0;if(a&&y)a.style.minHeight=a.offsetHeight+"px";render();if(a&&y){window.scrollTo(0,y);a.style.minHeight=""}}
+async function load(force){if(state.loading)return;if(state.imported&&!force)return;state.loading=true;if(force)renderKeep();const t0=Date.now();const onPages=/\.github\.io$/.test(location.hostname);const LIVE="https://good-one-live.vercel.app/api/snapshot";
 const DJ=[["./data.json",3000,"default",false],["https://good-one-live.vercel.app/data.json",4000,"default",false],["https://nirad.github.io/good-won/data.json",4000,"default",false]];
 const defs=onPages?[[LIVE,6000,"no-store",true],...DJ]:[["./api/snapshot",6000,"no-store",true],["./api/admin?action=snapshot",6000,"no-store",true],...DJ];
 const attempts=defs.map(d=>({live:d[3],promise:fetchSnapshot(d[0],d[1],d[2])}));
 const tagged=attempts.map(a=>a.promise.then(fresh=>({fresh:fresh,live:a.live})));
-try{const first=await firstSuccess(tagged);state.lastFetch=new Date();state.lastFetchMs=Date.now()-t0;const wasErr=state.error,wasCache=state.fromCache,same=!!state.data&&String(first.fresh.measuredAt||"")===String(state.data.measuredAt||"");syncFails=0;if(same){state.error=false;state.lastError="";state.fromCache=false;state.lastOk=new Date()}else applySnapshot(first.fresh);state.loading=false;if(force||!same||wasErr||wasCache)render();
+try{const first=await firstSuccess(tagged);state.lastFetch=new Date();state.lastFetchMs=Date.now()-t0;const wasErr=state.error,wasCache=state.fromCache,same=!!state.data&&String(first.fresh.measuredAt||"")===String(state.data.measuredAt||"");syncFails=0;if(same){state.error=false;state.lastError="";state.fromCache=false;state.lastOk=new Date()}else applySnapshot(first.fresh);state.loading=false;if(force||!same||wasErr||wasCache)renderKeep();
 if(!first.live){/* First paint came from a fallback: keep waiting for a */
-const paintedAt=String(first.fresh.measuredAt||"");firstSuccess(attempts.filter(a=>a.live).map(a=>a.promise)).then(fresh=>{if(state.imported)return;if(String(fresh.measuredAt||"")>paintedAt){applySnapshot(fresh);state.lastFetch=new Date();render()}}).catch(()=>{})}
-}catch(e){state.lastFetch=new Date();state.lastFetchMs=Date.now()-t0;state.error=true;state.lastError=String(e&&e.message||e);syncFails=Math.min(5,syncFails+1);state.loading=false;render()}}
+const paintedAt=String(first.fresh.measuredAt||"");firstSuccess(attempts.filter(a=>a.live).map(a=>a.promise)).then(fresh=>{if(state.imported)return;if(String(fresh.measuredAt||"")>paintedAt){applySnapshot(fresh);state.lastFetch=new Date();renderKeep()}}).catch(()=>{})}
+}catch(e){state.lastFetch=new Date();state.lastFetchMs=Date.now()-t0;state.error=true;state.lastError=String(e&&e.message||e);syncFails=Math.min(5,syncFails+1);state.loading=false;renderKeep()}}
 let refreshTimer=null,syncFails=0;
 /* Synchro maligne : re-rendu si measuredAt avance; backoff ×2 ≤ 300 s;
    pause si page cachée. Pas de WS/SSE (serverless, photos ~2 min). */
