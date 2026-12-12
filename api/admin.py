@@ -328,6 +328,7 @@ def _reset_perf_caches():
     _DID_CACHE.update(at=0.0, payload=None)
     _CALLS_CACHE.clear()
     _CDRRANGE_CACHE.clear()
+    _SMSRANGE_CACHE.clear()
     _SETTINGS_CACHE.update(at=0.0, data=None)
     _AWS_CACHE.update(at=0.0, ranges=None, source="")
     _SMS_META_CACHE.update(at=0.0, payload=None)
@@ -432,6 +433,44 @@ def _kv_calls_key(key):
     return "gw:calls:" + hashlib.sha256(key.encode()).hexdigest()
 
 
+# --- Journal du serveur (Admin → Système) ---------------------------
+# Événements d'administration du cache (purges, archivages, réglages)
+# gardés dans Redis sous « gw:log » : entrées JSON, plus récent
+# d'abord, plafond LOG_MAX entrées, expiration alignée sur la
+# rétention des plages (_cdrrange_ttl). Fail-open total, comme tout
+# le L2 : un Redis absent ou en erreur ne casse jamais l'action
+# journalisée. Le journal est une copie périssable, pas une source
+# de vérité; il n'est ni listé ni purgé via gw:adminfail:*.
+LOG_KEY = "gw:log"
+LOG_MAX = 200
+LOG_READ = 50
+
+
+def _log_event(kind, detail):
+    entry = {"at": toronto_now().isoformat(), "kind": str(kind),
+             "detail": detail}
+    if _kv_command(["LPUSH", LOG_KEY,
+                    json.dumps(entry, ensure_ascii=False)]) is None:
+        return
+    _kv_command(["LTRIM", LOG_KEY, "0", str(LOG_MAX - 1)])
+    _kv_command(["EXPIRE", LOG_KEY, str(int(_cdrrange_ttl()))])
+
+
+def do_server_log(params):
+    raw = _kv_command(["LRANGE", LOG_KEY, "0", str(LOG_READ - 1)])
+    if not isinstance(raw, list):
+        return {"available": False, "events": []}
+    events = []
+    for item in raw:
+        try:
+            entry = json.loads(item)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(entry, dict):
+            events.append(entry)
+    return {"available": True, "events": events}
+
+
 # --- Admin du cache serveur (Admin → Compte VoIP.ms) ----------------
 # Taille et purge des caches L2 (Redis), derrière le mot de passe
 # admin. Groupes = les préfixes « gw: » des données du tableau; la
@@ -442,6 +481,8 @@ CACHE_GROUPS = (
     ("dids", "gw:dids", "Numéros (DID)"),
     ("calls", "gw:calls:*", "Réponses appels (filtres et pages)"),
     ("cdrrange", "gw:cdrrange:*", "Plages CDR préchargées (30 j)"),
+    ("sms", "gw:smsrange:*", "SMS archivés"),
+    ("log", "gw:log", "Journal du serveur"),
 )
 CACHE_SCAN_CAP = 300
 
@@ -481,12 +522,23 @@ def do_cache_info(params):
             return {"available": False,
                     "message": "Cache Redis injoignable ou non configuré."}
         size = 0
-        for key in keys:
-            n = _kv_command(["STRLEN", key])
-            if isinstance(n, int):
-                size += n
+        log_events = None
+        if gid == "log" and keys:
+            # Liste Redis : STRLEN ne s'applique pas; la taille est
+            # la somme des entrées JSON, comptées au passage.
+            raw = _kv_command(["LRANGE", keys[0], "0", "-1"])
+            entries = raw if isinstance(raw, list) else []
+            log_events = len(entries)
+            size = sum(len(str(x).encode("utf-8")) for x in entries)
+        else:
+            for key in keys:
+                n = _kv_command(["STRLEN", key])
+                if isinstance(n, int):
+                    size += n
         group = {"id": gid, "label": label, "keys": len(keys),
                  "bytes": size, "sizeLabel": _fmt_bytes(size)}
+        if log_events is not None:
+            group["events"] = log_events
         if gid == "cdrrange":
             ranges = []
             for key in keys:
@@ -508,7 +560,8 @@ def do_cache_info(params):
             "region": env("VERCEL_REGION"),
             "serverTime": toronto_now().strftime("%Y-%m-%d %H:%M:%S"),
             "l1": {"calls": len(_CALLS_CACHE),
-                   "cdrrange": len(_CDRRANGE_CACHE)}}
+                   "cdrrange": len(_CDRRANGE_CACHE),
+                   "smsrange": len(_SMSRANGE_CACHE)}}
 
 
 def do_cache_purge(params):
@@ -516,7 +569,7 @@ def do_cache_purge(params):
     valid = {g[0] for g in CACHE_GROUPS} | {"all"}
     if scope not in valid:
         raise BadParams("scope doit valoir all, snapshot, dids, "
-                        "calls ou cdrrange")
+                        "calls, cdrrange, sms ou log")
     selected = [g for g in CACHE_GROUPS if scope == "all" or g[0] == scope]
     deleted = 0
     kv_ok = True
@@ -536,10 +589,13 @@ def do_cache_purge(params):
         _CALLS_CACHE.clear()
     if scope in ("all", "cdrrange"):
         _CDRRANGE_CACHE.clear()
+    if scope in ("all", "sms"):
+        _SMSRANGE_CACHE.clear()
     if scope in ("all", "snapshot"):
         _SNAP_CACHE.update(at=0.0, payload=None)
     if scope in ("all", "dids"):
         _DID_CACHE.update(at=0.0, payload=None)
+    _log_event("cache_purge", {"scope": scope, "deleted": deleted})
     return {"available": kv_ok, "scope": scope, "deleted": deleted}
 
 
@@ -621,6 +677,7 @@ def do_cache_settings_set(params):
                 "message": "Redis injoignable : réglages non "
                            "enregistrés."}
     _SETTINGS_CACHE.update(at=time.time(), data=merged)
+    _log_event("cache_settings_set", {"settings": merged})
     return {"available": True, "settings": merged}
 
 
@@ -670,6 +727,144 @@ def do_archive_warm(params):
                     "to": chunk_to.strftime("%Y-%m-%d"),
                     "rows": len(rows)})
         total += len(rows)
+    _log_event("archive_warm",
+               {"days": days, "chunks": len(out), "totalRows": total})
+    return {"chunks": out, "totalRows": total, "days": days}
+
+
+# --- Archives SMS (Admin → Système) ---------------------------------
+# Même patron que les archives CDR : les SMS des plages fermées sont
+# copiés par tranches de mois calendaires sous « gw:smsrange:<from>:
+# <to> » (L1 mémoire + L2 Redis, TTL _cdrrange_ttl), après un seul
+# passage de lectures getSMS (une par DID du compte, lecture seule).
+# Les originaux restent chez VoIP.ms; la copie est périssable et
+# purgeable (scope « sms » de cache_purge).
+_SMSRANGE_CACHE = {}
+
+
+def _sms_account_dids():
+    info = get_dids_info()
+    return [
+        str(r.get("did", ""))
+        for r in _rows(info.get("dids", []) if isinstance(info, dict) else [])
+        if DID_RE.match(str(r.get("did", "")))
+    ][:10]
+
+
+def _sms_fetch_range(date_from, date_to):
+    """Lecture live fusionnée d'une plage : un getSMS par DID."""
+    merged = []
+    for one in _sms_account_dids():
+        resp = call_list("getSMS", "sms", ("no_sms",), did=one,
+                         **{"from": date_from, "to": date_to})
+        merged.extend(_rows(resp.get("sms", [])))
+    return merged
+
+
+def _sms_rows(date_from, date_to, today_str):
+    # Miroir de _cdr_rows pour les SMS : plage FERMÉE (to <
+    # aujourd'hui) cachée L1 + L2 « gw:smsrange:<from>:<to> » après
+    # un seul passage de lectures; plage incluant aujourd'hui lue en
+    # direct, sans cache, comme avant.
+    if date_to >= today_str:
+        return _sms_fetch_range(date_from, date_to)
+    key = date_from + ":" + date_to
+    now = time.time()
+    entry = _SMSRANGE_CACHE.get(key)
+    if entry is not None and now - entry["at"] < _cdrrange_ttl():
+        return entry["rows"]
+    envelope = _kv_get_envelope("gw:smsrange:" + key)
+    if envelope is not None and now - envelope["at"] < _cdrrange_ttl():
+        rows = envelope["data"]
+        if len(_SMSRANGE_CACHE) > 32:
+            _SMSRANGE_CACHE.clear()
+        _SMSRANGE_CACHE[key] = {"at": envelope["at"], "rows": rows}
+        return rows
+    rows = _sms_fetch_range(date_from, date_to)
+    if len(_SMSRANGE_CACHE) > 32:
+        _SMSRANGE_CACHE.clear()
+    _SMSRANGE_CACHE[key] = {"at": now, "rows": rows}
+    _kv_set_envelope("gw:smsrange:" + key, rows, _cdrrange_ttl())
+    return rows
+
+
+def _sms_cached_rows(date_from, date_to, dids):
+    """Lignes SMS brutes des archives « gw:smsrange:* » si elles
+    couvrent ENTIÈREMENT [date_from, date_to]; None au moindre doute
+    (couverture partielle, enveloppe absente ou illisible, DID hors
+    compte, date de ligne malformée) — l'appelant retombe alors sur
+    la lecture live, inchangée."""
+    account = _sms_account_dids()
+    if any(one not in account for one in dids):
+        return None
+    keys = _kv_scan_keys("gw:smsrange:*")
+    if not keys:
+        return None
+    spans = []
+    for key in keys:
+        parts = key[len("gw:smsrange:"):].split(":")
+        if len(parts) != 2:
+            return None
+        spans.append((parts[0], parts[1], key))
+    spans.sort()
+    needed = []
+    cursor = date_from
+    for span_from, span_to, key in spans:
+        if span_from > cursor:
+            break
+        if span_to < cursor:
+            continue
+        needed.append(key)
+        cursor = (datetime.strptime(span_to, "%Y-%m-%d")
+                  + timedelta(days=1)).strftime("%Y-%m-%d")
+        if cursor > date_to:
+            break
+    if cursor <= date_to or not needed:
+        return None
+    wanted = set(dids)
+    merged = []
+    for key in needed:
+        envelope = _kv_get_envelope(key)
+        if envelope is None:
+            return None
+        for row in _rows(envelope["data"]):
+            day = str(row.get("date", ""))[:10]
+            try:
+                datetime.strptime(day, "%Y-%m-%d")
+            except ValueError:
+                return None
+            if date_from <= day <= date_to \
+                    and str(row.get("did", "")) in wanted:
+                merged.append(row)
+    return merged
+
+
+def do_sms_archive_warm(params):
+    """Archive systématique des SMS fermés, par mois calendaires.
+
+    Même contrat que do_archive_warm : période fermée (aujourd'hui
+    Toronto moins « cdrrange_days » jours, jusqu'à hier), tranches
+    de _archive_month_chunks plafonnées à 13, chaque tranche lue une
+    seule fois chez VoIP.ms (getSMS, lecture seule) puis servie du
+    cache « gw:smsrange:* » avec le TTL des réglages.
+    """
+    days = _cache_settings()["cdrrange_days"]
+    today_str = toronto_today()
+    today = datetime.strptime(today_str, "%Y-%m-%d").date()
+    end = today - timedelta(days=1)
+    start = today - timedelta(days=days)
+    chunks = _archive_month_chunks(start, end)[-13:]
+    out = []
+    total = 0
+    for chunk_from, chunk_to in chunks:
+        rows = _sms_rows(chunk_from.strftime("%Y-%m-%d"),
+                         chunk_to.strftime("%Y-%m-%d"), today_str)
+        out.append({"from": chunk_from.strftime("%Y-%m-%d"),
+                    "to": chunk_to.strftime("%Y-%m-%d"),
+                    "rows": len(rows)})
+        total += len(rows)
+    _log_event("sms_archive_warm",
+               {"days": days, "chunks": len(out), "totalRows": total})
     return {"chunks": out, "totalRows": total, "days": days}
 
 
@@ -1753,11 +1948,19 @@ def _filtered_sms(params, days):
             if DID_RE.match(str(r.get("did", "")))
         ][:10]
     query = str(params.get("query", "") or "").strip()
-    merged = []
-    for one in dids:
-        resp = call_list("getSMS", "sms", ("no_sms",), did=one,
-                         **{"from": date_from, "to": date_to})
-        merged.extend(_rows(resp.get("sms", [])))
+    merged = None
+    if date_to < toronto_today():
+        # Fenêtre entièrement fermée : si les archives SMS couvrent
+        # toute la plage, la copie est servie sans rappeler getSMS;
+        # au moindre doute, None et la lecture live ci-dessous
+        # reprend, inchangée.
+        merged = _sms_cached_rows(date_from, date_to, dids)
+    if merged is None:
+        merged = []
+        for one in dids:
+            resp = call_list("getSMS", "sms", ("no_sms",), did=one,
+                             **{"from": date_from, "to": date_to})
+            merged.extend(_rows(resp.get("sms", [])))
     if query:
         merged = [
             row for row in merged
@@ -2629,6 +2832,8 @@ ACTIONS = {
     "cache_purge": do_cache_purge,
     "cache_settings_set": do_cache_settings_set,
     "archive_warm": do_archive_warm,
+    "sms_archive_warm": do_sms_archive_warm,
+    "server_log": do_server_log,
     "set_sms": do_set_sms,
     "set_routing": do_set_routing,
     "set_pop": do_set_pop,

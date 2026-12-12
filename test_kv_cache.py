@@ -508,3 +508,246 @@ class TestCacheAdmin(KVTestCase):
         # Chaque tranche reste à l'intérieur d'un seul mois calendaire.
         for chunk in chunks:
             self.assertEqual(chunk["from"][:7], chunk["to"][:7])
+
+
+class ListKVTestCase(KVTestCase):
+    """Fake Redis étendu aux listes (journal gw:log) : LPUSH, LTRIM,
+    EXPIRE et LRANGE en mémoire; tout le reste délègue au fake de
+    base, inchangé pour les classes existantes."""
+
+    def _fake_kv(self, req):
+        command = json.loads(req.data.decode("utf-8"))
+        op = str(command[0]).upper()
+        if op not in ("LPUSH", "LTRIM", "EXPIRE", "LRANGE"):
+            return super()._fake_kv(req)
+        self.kv_attempts += 1
+        if self.kv_down:
+            raise urllib.error.URLError("redis injoignable (test)")
+        self.kv_requests.append(command)
+        if op == "LPUSH":
+            item = self.kv_store.get(command[1])
+            values = list(item[0]) if item and isinstance(
+                item[0], list) else []
+            values.insert(0, str(command[2]))
+            expiry = item[1] if item else time.time() + 3600
+            self.kv_store[command[1]] = (values, expiry)
+            return FakeResponse({"result": len(values)})
+        if op == "LTRIM":
+            item = self.kv_store.get(command[1])
+            if item and isinstance(item[0], list):
+                start, stop = int(command[2]), int(command[3])
+                kept = item[0][start:] if stop < 0 else \
+                    item[0][start:stop + 1]
+                self.kv_store[command[1]] = (kept, item[1])
+            return FakeResponse({"result": "OK"})
+        if op == "EXPIRE":
+            item = self.kv_store.get(command[1])
+            if item is None:
+                return FakeResponse({"result": 0})
+            self.kv_store[command[1]] = (
+                item[0], time.time() + int(command[2]))
+            return FakeResponse({"result": 1})
+        # LRANGE
+        item = self.kv_store.get(command[1])
+        if item is None or item[1] < time.time() \
+                or not isinstance(item[0], list):
+            return FakeResponse({"result": []})
+        start, stop = int(command[2]), int(command[3])
+        values = item[0][start:] if stop < 0 else \
+            item[0][start:stop + 1]
+        return FakeResponse({"result": list(values)})
+
+    def post(self, action, params=None):
+        body = json.dumps(
+            {"action": action, "params": params or {}}).encode()
+        return admin.handle_request(
+            "POST", {"X-Admin-Password": ENV["ADMIN_PASSWORD"]}, body)
+
+
+class TestSmsArchive(ListKVTestCase):
+    """Archives SMS par mois : même contrat que les archives CDR."""
+
+    @staticmethod
+    def _fake_sms_by_range(query):
+        # Deux lignes par appel, datées aux bords de la plage.
+        def row(day, suffix):
+            return {"id": day + "-" + suffix,
+                    "date": day + " 09:00:00", "type": "0",
+                    "did": query["did"], "contact": "8195550100",
+                    "message": "Archive " + suffix}
+        return {"status": "success", "sms": [
+            row(query["from"], "a"), row(query["to"], "b")]}
+
+    def setUp(self):
+        super().setUp()
+        self.responses.update(SNAPSHOT_RESPONSES)
+        self.responses["getSMS"] = self._fake_sms_by_range
+
+    def _warm(self):
+        with mock.patch.object(admin, "toronto_today",
+                               return_value="2026-12-12"):
+            return admin.do_sms_archive_warm({})
+
+    def test_warm_monthly_chunks_and_cache(self):
+        with mock.patch.object(admin, "toronto_today",
+                               return_value="2026-12-12"):
+            code, payload = self.post("sms_archive_warm")
+        self.assertEqual(code, 200, payload)
+        result = payload["result"]
+        self.assertEqual(result["days"], 30)
+        self.assertEqual(result["chunks"], [
+            {"from": "2026-11-12", "to": "2026-11-30", "rows": 2},
+            {"from": "2026-12-01", "to": "2026-12-11", "rows": 2},
+        ])
+        self.assertEqual(result["totalRows"], 4)
+        self.assertIn("gw:smsrange:2026-11-12:2026-11-30",
+                      self.kv_store)
+        self.assertIn("gw:smsrange:2026-12-01:2026-12-11",
+                      self.kv_store)
+        # Un seul getSMS par tranche (un DID au compte), bornes exactes.
+        sms_calls = [(q["from"], q["to"])
+                     for m, q in self.calls if m == "getSMS"]
+        self.assertEqual(sms_calls, [("2026-11-12", "2026-11-30"),
+                                     ("2026-12-01", "2026-12-11")])
+        # Deuxième réchauffement : tout vient du cache, zéro appel.
+        self.calls.clear()
+        again = self._warm()
+        self.assertEqual(again["totalRows"], 4)
+        self.assertEqual(self.calls, [])
+
+    def test_filtered_sms_served_from_archive_when_closed(self):
+        self._warm()
+        admin._reset_perf_caches()
+        self.calls.clear()
+        with mock.patch.object(
+                admin, "date_range",
+                return_value=("2026-11-12", "2026-11-30")), \
+            mock.patch.object(admin, "toronto_today",
+                              return_value="2026-12-12"):
+            merged, date_from, date_to = admin._filtered_sms(
+                {"did": DID}, 30)
+        self.assertEqual((date_from, date_to),
+                         ("2026-11-12", "2026-11-30"))
+        self.assertEqual([r["id"] for r in merged],
+                         ["2026-11-30-b", "2026-11-12-a"])
+        self.assertNotIn("getSMS", self.methods_called())
+
+    def test_filtered_sms_gap_falls_back_to_live(self):
+        self._warm()
+        admin._reset_perf_caches()
+        self.calls.clear()
+        # Fenêtre d'octobre : aucune archive ne la couvre.
+        with mock.patch.object(
+                admin, "date_range",
+                return_value=("2026-10-01", "2026-10-31")), \
+            mock.patch.object(admin, "toronto_today",
+                              return_value="2026-12-12"):
+            merged, _f, _t = admin._filtered_sms({"did": DID}, 30)
+        self.assertIn("getSMS", self.methods_called())
+        self.assertEqual([r["id"] for r in merged],
+                         ["2026-10-31-b", "2026-10-01-a"])
+        # Couverture partielle (début avant la première archive) :
+        # doute = live aussi.
+        self.calls.clear()
+        with mock.patch.object(
+                admin, "date_range",
+                return_value=("2026-11-01", "2026-11-30")), \
+            mock.patch.object(admin, "toronto_today",
+                              return_value="2026-12-12"):
+            admin._filtered_sms({"did": DID}, 30)
+        self.assertIn("getSMS", self.methods_called())
+
+    def test_cache_info_sms_group(self):
+        self.seed_kv("gw:smsrange:2026-11-01:2026-11-30", [])
+        code, payload = self.post("cache_info")
+        self.assertEqual(code, 200, payload)
+        groups = {g["id"]: g for g in payload["result"]["groups"]}
+        self.assertEqual(groups["sms"]["label"], "SMS archivés")
+        self.assertEqual(groups["sms"]["keys"], 1)
+
+    def test_purge_scope_sms_only(self):
+        self.seed_kv("gw:smsrange:2026-11-01:2026-11-30", [])
+        self.seed_kv("gw:smsrange:2026-12-01:2026-12-11", [])
+        self.seed_kv("gw:snapshot", {"status": "ok"})
+        self.kv_store["gw:adminfail:count"] = ("2", time.time() + 900)
+        result = admin.do_cache_purge({"scope": "sms"})
+        self.assertEqual(result["deleted"], 2)
+        self.assertNotIn("gw:smsrange:2026-11-01:2026-11-30",
+                         self.kv_store)
+        self.assertIn("gw:snapshot", self.kv_store)
+        self.assertIn("gw:adminfail:count", self.kv_store)
+
+
+class TestServerLog(ListKVTestCase):
+    """Journal du serveur : branchements, ordre, plafond, lecture."""
+
+    def test_actions_logged_newest_first(self):
+        self.responses.update(SNAPSHOT_RESPONSES)
+        self.responses["getSMS"] = TestSmsArchive._fake_sms_by_range
+        admin.do_cache_settings_set({"cdrrange_days": 9})
+        admin.do_cache_purge({"scope": "sms"})
+        with mock.patch.object(admin, "toronto_today",
+                               return_value="2026-12-12"):
+            admin.do_sms_archive_warm({})
+        code, payload = self.post("server_log")
+        self.assertEqual(code, 200, payload)
+        result = payload["result"]
+        self.assertTrue(result["available"])
+        kinds = [e["kind"] for e in result["events"]]
+        self.assertEqual(kinds, ["sms_archive_warm", "cache_purge",
+                                 "cache_settings_set"])
+        self.assertEqual(result["events"][1]["detail"]["scope"], "sms")
+        self.assertEqual(
+            result["events"][2]["detail"]["settings"]["cdrrange_days"],
+            9)
+        self.assertIn("at", result["events"][0])
+
+    def test_server_log_requires_auth(self):
+        body = json.dumps({"action": "server_log", "params": {}}).encode()
+        code, _payload = admin.handle_request("POST", {}, body)
+        self.assertEqual(code, 401)
+
+    def test_log_cap_200_and_read_50(self):
+        for i in range(210):
+            admin._log_event("test", {"i": i})
+        stored = self.kv_store["gw:log"][0]
+        self.assertEqual(len(stored), 200)
+        result = admin.do_server_log({})
+        self.assertTrue(result["available"])
+        self.assertEqual(len(result["events"]), 50)
+        self.assertEqual(result["events"][0]["detail"]["i"], 209)
+        self.assertEqual(result["events"][-1]["detail"]["i"], 160)
+
+    def test_log_kv_down_is_silent(self):
+        self.kv_down = True
+        admin._log_event("test", {"i": 1})  # ne doit pas lever
+        result = admin.do_server_log({})
+        self.assertEqual(result, {"available": False, "events": []})
+
+    def test_cache_info_log_group(self):
+        admin._log_event("un", {})
+        admin._log_event("deux", {})
+        code, payload = self.post("cache_info")
+        self.assertEqual(code, 200, payload)
+        groups = {g["id"]: g for g in payload["result"]["groups"]}
+        self.assertEqual(groups["log"]["keys"], 1)
+        self.assertEqual(groups["log"]["events"], 2)
+        self.assertGreater(groups["log"]["bytes"], 0)
+
+    def test_purge_all_includes_sms_and_log_keeps_adminfail(self):
+        self.seed_kv("gw:snapshot", {"status": "ok"})
+        self.seed_kv("gw:dids", {"dids": []})
+        self.seed_kv("gw:calls:" + "a" * 64, {"total": 3})
+        self.seed_kv("gw:cdrrange:2026-12-06:2026-12-11", [])
+        self.seed_kv("gw:smsrange:2026-11-01:2026-11-30", [])
+        self.kv_store["gw:adminfail:count"] = ("2", time.time() + 900)
+        admin._log_event("avant", {})
+        result = admin.do_cache_purge({"scope": "all"})
+        # 5 enveloppes + le journal existant; adminfail jamais touché.
+        self.assertEqual(result["deleted"], 6)
+        self.assertEqual(set(self.kv_store),
+                         {"gw:adminfail:count", "gw:log"})
+        # Le journal survit en enregistrant la purge elle-même.
+        events = admin.do_server_log({})["events"]
+        self.assertEqual([e["kind"] for e in events], ["cache_purge"])
+        self.assertEqual(events[0]["detail"]["deleted"], 6)

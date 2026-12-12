@@ -217,3 +217,135 @@ test("rendu module : section Compte VoIP.ms accessible sans données photo", () 
   assert.ok(out.includes("Compte VoIP.ms</h2>"), "section Compte VoIP.ms absente");
   assert.ok(out.includes("voipms-password"), "champ mot de passe admin absent");
 });
+
+/* --- Système : Archives SMS + Journal du serveur (rendu) --- */
+test("rendu module : Système montre Archives SMS et Journal du serveur, dans l'ordre", () => {
+  const st = baseState();
+  st.adminSection = "systeme";
+  const out = makeAdmin(st)();
+  for (const marker of [
+    "Archives CDR</h2>", "Archives SMS</h2>", "Cache serveur (Redis)</h2>",
+    "Journal du serveur</h2>", "Informations</h2>",
+    'data-admin="voipms-archive-warm"',
+    'data-admin="voipms-sms-archive-warm"', "Archiver les SMS (par mois)",
+    'data-admin="voipms-server-log-refresh"', "Actualiser",
+    "Les originaux restent chez VoIP.ms",
+  ]) assert.ok(out.includes(marker), "marqueur absent de Système : " + marker);
+  const ordre = ["Archives CDR</h2>", "Archives SMS</h2>", "Cache serveur (Redis)</h2>", "Journal du serveur</h2>", "Informations</h2>"]
+    .map((m) => out.indexOf(m));
+  assert.ok(ordre.every((v, i) => v >= 0 && (i === 0 || ordre[i - 1] < v)),
+    "ordre des cartes Système incorrect : " + ordre.join(","));
+});
+
+/* --- Système : handlers + auto-chargement (voipmsCall stubé) --- */
+const sysCode =
+  consts + "\n" + adminSections + "\n" +
+  'const SS_PWD="goodone.adminPassword";' + "\n" +
+  sliceMod("function awsBlock(){", "/* 7c.") +
+  sliceMod("function scrollAdminChip()", "/* Envoi SMS programmatique") +
+  ";return {systemSection, handleAdminAction, scrollAdminChip}";
+function makeSys({ pwd = "secret", results = {}, error = "" } = {}) {
+  const state = baseState();
+  state.view = "admin";
+  state.adminSection = "systeme";
+  const calls = [];
+  let renders = 0;
+  const api = new Function(
+    "state", "esc", "kv", "ssGet", "ssSet", "ssDel", "lsSet", "lsDel",
+    "render", "fieldVal", "audit", "confirm", "downloadFile", "csvCell",
+    "fmtNum", "voipmsCall", "document",
+    sysCode
+  )(
+    state, esc,
+    (k, v) => '<div class="kv">' + k + v + "</div>",
+    () => pwd, () => {}, () => {}, () => {}, () => {},
+    () => { renders++; },
+    () => "", () => {}, () => true, () => {}, (c) => String(c),
+    (n) => String(n || ""),
+    (action) => {
+      calls.push(action);
+      const r = action in results ? results[action] : null;
+      if (r == null && error) state.voipms.error = error;
+      return Promise.resolve(r);
+    },
+    { querySelector: () => null }
+  );
+  return { api, state, calls, renders: () => renders };
+}
+
+test("handler SMS : succès = résumé + cache_info rafraîchi, groupe SMS générique", async () => {
+  const { api, calls } = makeSys({
+    results: {
+      sms_archive_warm: {
+        chunks: [{ from: "2026-11-01", to: "2026-11-30", rows: 40 }, { from: "2026-12-01", to: "2026-12-11", rows: 25 }],
+        totalRows: 65, days: 30,
+      },
+      cache_info: {
+        groups: [
+          { id: "snapshot", label: "Photo du tableau", keys: 1, sizeLabel: "63,6 Ko" },
+          { id: "smsarchive", label: "SMS archivés", keys: 2, sizeLabel: "12,3 Ko" },
+        ],
+        totalKeys: 3, totalSizeLabel: "75,9 Ko", settings: null, region: "yul1", serverTime: "07:00", l1: { calls: 0, cdrrange: 0 },
+      },
+    },
+  });
+  api.handleAdminAction("voipms-sms-archive-warm", { dataset: {} });
+  await flush(); await flush();
+  assert.deepEqual(calls, ["sms_archive_warm", "cache_info"], "chaîne d'appels inattendue");
+  const out = api.systemSection();
+  assert.ok(out.includes("65 SMS archivés en 2 tranches de mois"), "résumé SMS absent : " + out.slice(0, 400));
+  assert.ok(out.includes("gardés 30 jours"), "durée de garde absente du résumé");
+  assert.ok(out.includes("SMS archivés"), "groupe « SMS archivés » non rendu par cacheBlock (générique)");
+  assert.ok(out.includes("3 clés · 75,9 Ko"), "total du cache absent après rafraîchissement");
+});
+
+test("handler SMS : échec = state.voipms.error affiché dans la carte", async () => {
+  const { api } = makeSys({ results: {}, error: "Mot de passe admin incorrect." });
+  api.handleAdminAction("voipms-sms-archive-warm", { dataset: {} });
+  await flush(); await flush();
+  const out = api.systemSection();
+  assert.ok(out.includes("Mot de passe admin incorrect."), "erreur serveur non affichée pour l'archivage SMS");
+});
+
+test("journal : auto-chargement unique via scrollAdminChip, événements échappés", async () => {
+  const { api, calls } = makeSys({
+    results: {
+      server_log: { events: [{ at: "2026-12-12 07:00:00", kind: "cache_purge", detail: "2 clés <b>supprimées</b>" }] },
+      cache_info: null,
+    },
+  });
+  api.scrollAdminChip();
+  await flush(); await flush();
+  assert.equal(calls.filter((a) => a === "server_log").length, 1, "server_log doit être appelé une fois");
+  api.scrollAdminChip();
+  await flush();
+  assert.equal(calls.filter((a) => a === "server_log").length, 1, "pas de second auto-chargement du journal");
+  const out = api.systemSection();
+  assert.ok(out.includes("cache_purge"), "type d'événement absent du journal");
+  assert.ok(out.includes("&lt;b&gt;supprimées&lt;/b&gt;"), "détail non échappé dans le journal");
+  assert.ok(!out.includes("<b>supprimées</b>"), "HTML du serveur injecté tel quel dans le journal");
+});
+
+test("journal : échec auto silencieux, échec du bouton affiché", async () => {
+  const { api } = makeSys({ results: {}, error: "Erreur 500 : boom" });
+  // La carte Journal seule : l'échec du cache, lui, s'affiche dans SA carte
+  // (comportement existant) — on isole donc la portion « Journal ».
+  const journalDe = (out) => out.slice(out.indexOf("Journal du serveur</h2>"));
+  api.scrollAdminChip();
+  await flush(); await flush();
+  assert.ok(!journalDe(api.systemSection()).includes("Erreur 500"),
+    "l'auto-chargement du journal doit rester silencieux");
+  api.handleAdminAction("voipms-server-log-refresh", { dataset: {} });
+  await flush(); await flush();
+  assert.ok(journalDe(api.systemSection()).includes("Erreur 500 : boom"),
+    "le bouton Actualiser doit afficher l'erreur du journal");
+});
+
+test("journal : sans mot de passe en session, aucun appel automatique", async () => {
+  const { api, calls } = makeSys({ pwd: "", results: { server_log: { events: [] } } });
+  api.scrollAdminChip();
+  await flush();
+  assert.equal(calls.length, 0, "aucun appel sans session admin");
+  const out = api.systemSection();
+  assert.ok(out.includes("Connecte-toi d'abord"), "indice de connexion absent du journal");
+});
