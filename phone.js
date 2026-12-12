@@ -1388,6 +1388,73 @@ let phoneLine = { state: "idle", did: "", reason: "" };
 let phoneSession = null; /* {id, state, number, name, startedAt, durationSeconds, reason} */
 let phonePrefill = ""; /* numéro pré-composé (boutons « Appeler » des listes) */
 
+/* ---------- Test 2 appels assisté (SDK couplé au script de test) ----------
+   Le script de test (pré-vol, délai de 5 000 ms entre les deux
+   appels, journal horodaté, écart mesuré) vit ici, branché sur le
+   SDK via l'adaptateur natif. Règle non négociable : le script ne
+   compose JAMAIS tout seul — chaque appel part du toucher de
+   Jean-Martin sur « Composer l'appel N », exactement comme le
+   bouton Appeler ordinaire. Le script arme les étapes, compte le
+   délai après la fin de l'appel 1 et mesure l'écart réel. */
+const PHONE_TEST_DELAY_MS = 5000;
+let phoneCallTest = { step: "idle", t1: 0, t2: 0, nextAt: 0, baseline: null, timerArmed: false };
+function phoneTestTarget() {
+  const st = phoneSettings();
+  return String(st.recallNumber || "8734730882").replace(/\D/g, "") || "8734730882";
+}
+function phoneTestBaseline() {
+  try {
+    if (typeof state !== "undefined" && state && state.data && state.data.cdr)
+      return state.data.cdr.total != null ? state.data.cdr.total : null;
+  } catch (e) {}
+  return null;
+}
+function phoneTestSync() {
+  const t = phoneCallTest;
+  const ended = !!(phoneSession && phoneSession.state === "ended");
+  if (t.step === "dialed1" && ended) {
+    t.step = "wait"; t.nextAt = Date.now() + PHONE_TEST_DELAY_MS;
+  }
+  if (t.step === "wait" && !t.timerArmed) {
+    t.timerArmed = true;
+    const wait = Math.max(0, t.nextAt - Date.now());
+    setTimeout(() => {
+      if (phoneCallTest.step === "wait") { phoneCallTest.step = "ready2"; phoneCallTest.timerArmed = false; phoneRerender(); }
+    }, wait + 60);
+  }
+  if (t.step === "dialed2" && ended) t.step = "done";
+}
+function phoneTestHTML() {
+  const adapter = phoneAdapter();
+  if (!adapter || adapter.id !== "siperb-native") return "";
+  phoneTestSync();
+  const t = phoneCallTest;
+  const target = phoneTestTarget();
+  const fmtT = (ts) => ts ? new Date(ts).toLocaleTimeString("fr-CA", { hour12: false }) : "—";
+  let body = "";
+  if (t.step === "idle") {
+    body = '<p class="muted" style="font-size:14px;line-height:1.55;margin:0 0 .8rem">Deux appels vers ton propre numéro <b>' + esc(target) + '</b>, espacés de <b>5 secondes</b> après la fin du premier. Le script prépare, chronomètre et journalise — mais <b>chaque appel part de ton toucher</b>, il ne compose jamais tout seul.</p>'
+      + '<button class="btn" data-phone="test-start">Démarrer le test</button>';
+  } else if (t.step === "ready1") {
+    body = '<p style="font-size:14px;margin:0 0 .8rem">Étape 1 sur 2 — prêt. Ligne de base CDR : <b>' + (t.baseline == null ? "inconnue" : esc(t.baseline) + " appels") + '</b>.</p>'
+      + '<button class="btn" data-phone="test-call">Composer l\'appel 1</button> <button class="btn ghost" data-phone="test-reset">Annuler</button>';
+  } else if (t.step === "dialed1") {
+    body = '<p style="font-size:14px;margin:0">Appel 1 parti à <b>' + esc(fmtT(t.t1)) + '</b>. Confirme la sonnerie chez toi, puis raccroche : le délai de 5 s partira tout seul dès la fin de l\'appel.</p>';
+  } else if (t.step === "wait") {
+    body = '<p style="font-size:14px;margin:0">Appel 1 terminé ✔ — délai de <b>5,0 s</b> en cours… le bouton de l\'appel 2 arrive.</p>';
+  } else if (t.step === "ready2") {
+    body = '<p style="font-size:14px;margin:0 0 .8rem">Délai écoulé ✔ — étape 2 sur 2, à toi :</p>'
+      + '<button class="btn" data-phone="test-call">Composer l\'appel 2</button> <button class="btn ghost" data-phone="test-reset">Annuler</button>';
+  } else if (t.step === "dialed2") {
+    body = '<p style="font-size:14px;margin:0">Appel 2 parti à <b>' + esc(fmtT(t.t2)) + '</b>. Confirme la sonnerie, puis raccroche pour fermer le test.</p>';
+  } else if (t.step === "done") {
+    const ecart = t.t1 && t.t2 ? ((t.t2 - t.t1) / 1000).toFixed(1) : "—";
+    body = '<p style="font-size:14px;line-height:1.55;margin:0 0 .8rem">Test terminé ✔<br>Appel 1 : <b>' + esc(fmtT(t.t1)) + '</b> · Appel 2 : <b>' + esc(fmtT(t.t2)) + '</b><br>Écart entre les départs : <b>' + esc(ecart) + ' s</b> (délai de 5,0 s après la fin de l\'appel 1, plus ton temps de toucher).<br><span class="muted">Dis « reçu » à Gazizazi : elle confirme les deux appels au CDR.</span></p>'
+      + '<button class="btn ghost" data-phone="test-reset">Recommencer</button>';
+  }
+  return '<section class="card admin-section"><h2>Test 2 appels — SDK + script</h2>' + body + "</section>";
+}
+
 /* Pré-composition depuis l'extérieur (GWPhone.prefill) : le cœur
    appelle ça quand Jean-Martin touche « Appeler » sur une ligne
    d'appel. On garde le numéro en mémoire du module; le panneau
@@ -1698,6 +1765,7 @@ function viewPhoneImpl() {
   } else {
     h += '<section class="card admin-section"><h2>Ligne</h2>' + phoneNativeHTML(adapter, st) + "</section>";
   }
+  h += phoneTestHTML();
   h += phoneCallbackHTML();
   h += phoneAudioReceptionHTML();
   if (!phoneSimple()) h += phoneSettingsHTML(adapter, st);
@@ -1733,6 +1801,37 @@ async function handlePhoneAction(act, el) {
     await phoneInit();
     const id = adapter.call(num);
     if (id != null) { phoneSession = { id: id, state: "ringing", number: num, direction: "out", name: phoneContactName(num) }; }
+    phoneRerender(); return;
+  }
+  if (act === "test-start") {
+    phoneCallTest = { step: "ready1", t1: 0, t2: 0, nextAt: 0, baseline: phoneTestBaseline(), timerArmed: false };
+    phoneRerender(); return;
+  }
+  if (act === "test-reset") {
+    phoneCallTest = { step: "idle", t1: 0, t2: 0, nextAt: 0, baseline: null, timerArmed: false };
+    phoneRerender(); return;
+  }
+  if (act === "test-call") {
+    /* Même chemin que « Appeler », mais le numéro est la cible du
+       test (le propre DID de Jean-Martin) et l'heure de départ est
+       journalisée. Le déclencheur reste son toucher sur le bouton :
+       le script ne compose jamais de lui-même. */
+    if (phoneCallTest.step !== "ready1" && phoneCallTest.step !== "ready2") return;
+    const num = phoneTestTarget();
+    try {
+      const input = typeof document !== "undefined" ? document.getElementById("phone-number") : null;
+      if (input) input.value = num;
+    } catch (e) {}
+    phoneResumeAudioContexts();
+    phoneLogTiming("Test 2 appels : appel composé : " + num);
+    phoneCallQuality = null;
+    await phoneInit();
+    const id = adapter.call(num);
+    if (id != null) {
+      phoneSession = { id: id, state: "ringing", number: num, direction: "out", name: phoneContactName(num) };
+      if (phoneCallTest.step === "ready1") { phoneCallTest.t1 = Date.now(); phoneCallTest.step = "dialed1"; }
+      else { phoneCallTest.t2 = Date.now(); phoneCallTest.step = "dialed2"; }
+    }
     phoneRerender(); return;
   }
   if (act === "native-unlock") {
@@ -1828,4 +1927,4 @@ async function handlePhoneAction(act, el) {
   }
 }
 
-window.GWPhone={viewPhone:viewPhoneImpl,handle:handlePhoneAction,prefill:phonePrefillNumber,init:phoneInit,registerAdapter:phoneRegisterAdapter,adapter:phoneAdapter,settings:phoneSettings,clearSettings:phoneClearSettings,lineState:()=>phoneLine,sessionState:()=>phoneSession,liveState:()=>phoneLiveState,refreshLiveState:phoneFetchLiveState,nativePhase:()=>phoneNativePhase,timingLog:()=>phoneTiming.slice(),callLog:phoneCallLog,contacts:phoneContacts,contactName:phoneContactName,setContact:phoneSetContact,parseStats:phoneParseStatsReport,qualityWord:phoneQualityWord,qualityNow:()=>phoneCallQuality,echoState:()=>phoneEcho,echoVerdict:phoneEchoVerdict,receptionState:()=>phoneReception,noteAbsence:phoneNoteAbsence,callbacks:phoneCallbackList,dismissCallback:phoneDismissCallback,qualityWeek:phoneQualityWeek,SIPERB_PHONE_URL:SIPERB_PHONE_URL};
+window.GWPhone={viewPhone:viewPhoneImpl,handle:handlePhoneAction,prefill:phonePrefillNumber,init:phoneInit,registerAdapter:phoneRegisterAdapter,adapter:phoneAdapter,settings:phoneSettings,clearSettings:phoneClearSettings,lineState:()=>phoneLine,sessionState:()=>phoneSession,liveState:()=>phoneLiveState,refreshLiveState:phoneFetchLiveState,nativePhase:()=>phoneNativePhase,timingLog:()=>phoneTiming.slice(),callLog:phoneCallLog,contacts:phoneContacts,contactName:phoneContactName,setContact:phoneSetContact,parseStats:phoneParseStatsReport,qualityWord:phoneQualityWord,qualityNow:()=>phoneCallQuality,echoState:()=>phoneEcho,echoVerdict:phoneEchoVerdict,receptionState:()=>phoneReception,noteAbsence:phoneNoteAbsence,callbacks:phoneCallbackList,dismissCallback:phoneDismissCallback,qualityWeek:phoneQualityWeek,testState:()=>phoneCallTest,testTarget:phoneTestTarget,SIPERB_PHONE_URL:SIPERB_PHONE_URL};
