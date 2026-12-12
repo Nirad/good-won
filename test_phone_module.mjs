@@ -1385,6 +1385,24 @@ test("mini-script lua : le plan avance au toucher — call compose, wait s'arme,
     "l'étape sms ne compose rien et n'envoie rien toute seule");
 });
 
+test("mini-script lua : l'étape sms pré-remplit destinataire ET message via l'Admin", async () => {
+  const remplis = [];
+  const fields = { "phone-script-src": { value: 'sms 8195556666, "allo le plan"' } };
+  const { GWPhone } = makePhone({
+    fields,
+    winExtra: { GWAdmin: {
+      prefillSmsDst: (n) => { remplis.push(["dst", n]); },
+      prefillSmsMsg: (t) => { remplis.push(["msg", t]); },
+    } },
+  });
+  await GWPhone.handle("script-run");
+  await GWPhone.handle("plan-sms");
+  assert.deepEqual(remplis, [["dst", "8195556666"], ["msg", "allo le plan"]],
+    "destinataire et message doivent être pré-remplis tous les deux");
+  const out = GWPhone.viewPhone();
+  assert.ok(out.includes("destinataire et message pré-remplis"), "la note doit le confirmer : " + out.slice(0, 300));
+});
+
 test("mini-script lua : un bouton d'exemple charge l'exemple dans l'éditeur, sans l'exécuter", async () => {
   const { GWPhone } = makePhone({ store: { ...NATIVE_STORE } });
   const out = GWPhone.viewPhone();
