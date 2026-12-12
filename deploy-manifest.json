@@ -1,6 +1,6 @@
 {
   "channels": {
-    "pages": "GitHub Pages (branche gh-pages, repli) : le cron de synchro ne pousse QUE index.html, admin.js, phone.js, sw.js, manifest.webmanifest et data.json. Tout nouveau fichier marqué « pages » exige une mise à jour du cron (à demander à Jean-Martin).",
+    "pages": "GitHub Pages (branche gh-pages, repli) : le cron de synchro ne pousse QUE index.html, admin.js, phone.js, sw.js, manifest.webmanifest, checkup.js, views.js, attention.js, trial.js et data.json. Tout nouveau fichier marqué « pages » exige une mise à jour du cron (à demander à Jean-Martin).",
     "script": "deploy_vercel.py (canal manuel via le connecteur Vercel, en secours) : ne déploie que les fichiers marqués « script », dans l'ordre du manifeste. Sa liste FILES est lue d'ici.",
     "vercel": "Déploiement Git Vercel : un push sur la branche main déploie tout le repo (projet good-one-live). Les fichiers api/*.py deviennent des fonctions, le reste est servi en statique."
   },
@@ -54,7 +54,8 @@
     {
       "channels": [
         "vercel",
-        "script"
+        "script",
+        "pages"
       ],
       "path": "attention.js",
       "role": "module « Centre d'attention » + manqués non retournés (Phase 5, P5-5 + P5-4), chargé à la demande par index.html"
@@ -62,7 +63,8 @@
     {
       "channels": [
         "vercel",
-        "script"
+        "script",
+        "pages"
       ],
       "path": "trial.js",
       "role": "module « Bilan d'essai Siperb » (Phase 5, P5-8), chargé à la demande par index.html"
