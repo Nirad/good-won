@@ -13,6 +13,11 @@ Credentials come ONLY from Vercel environment variables set by the owner:
   /api/phone-alert, header X-GW-Alert-Key); absent means that lane
   honestly answers 503 not_configured. Never the admin password:
   the phone never holds it.
+  GW_WORKER_KEY (optional) — dedicated key of the Vercel-native
+  worker cycle (action worker_cycle, same X-GW-Alert-Key header);
+  when set, it replaces GW_ALERT_KEY for that action only, so the
+  external pinger that triggers the cycle never holds the phone
+  key. Absent, worker_cycle falls back to GW_ALERT_KEY.
   UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN (optional) — L2
   shared cache (Upstash Redis via the Vercel Marketplace); the
   integration injects them as KV_REST_API_URL / KV_REST_API_TOKEN.
@@ -27,6 +32,7 @@ import hashlib
 import hmac
 import io
 import json
+import math
 import os
 import re
 import threading
@@ -3182,6 +3188,326 @@ PHONE_ACTIONS = {
 }
 
 
+# --- Cycle worker natif Vercel (prototype, 2026-12-12) --------------
+# Design : ~/workspace/goodwon-platform/VERCEL-NATIVE-DESIGN.md.
+# L'action « worker_cycle » rejoue, DANS la fonction Vercel, le cycle
+# du worker plateforme (worker/poller.py run_cycle, un seul locataire :
+# le compte des variables d'environnement) : lectures parallèles
+# getRegistrationStatus / getBalance / getDIDsInfo / getCDR du jour,
+# construction du MÊME payload que worker/snapshot.py build_payload
+# (format importsnapshot), écriture en enveloppe {"at", "data"} sous
+# gw:workercycle. Un pinger externe gratuit (cron-job.org) l'appelle
+# aux 2 minutes; les Cron Jobs Vercel Hobby (1x/jour) ne le peuvent
+# pas. Même voie d'authentification que le téléphone (X-GW-Alert-Key),
+# avec clé dédiée GW_WORKER_KEY si elle existe (voir l'en-tête).
+# Garde anti-rafale : si la dernière photo écrite a moins de
+# WORKER_MIN_INTERVAL secondes, le cycle est sauté (le pinger ne doit
+# pas pouvoir doubler la charge API, ni chevaucher deux cycles);
+# « force » dans les paramètres contourne la garde (tests manuels).
+# Échec d'une section API = échec du cycle, comme le worker : aucune
+# photo fausse n'est écrite, la précédente reste en place. Redis
+# absent/en erreur = stored:false honnête, jamais un 500.
+WORKER_CYCLE_KEY = "gw:workercycle"
+WORKER_SNAPSHOT_TTL = 24 * 3600
+WORKER_MIN_INTERVAL = 100.0
+WORKER_TENANT_ID = "jean-martin"
+
+_WORKER_DISPOSITIONS = {
+    "ANSWERED": "ANSWERED", "ANSWER": "ANSWERED",
+    "NO ANSWER": "NO ANSWER", "NOANSWER": "NO ANSWER",
+    "NO_ANSWER": "NO ANSWER", "BUSY": "BUSY",
+    "FAILED": "FAILED", "FAIL": "FAILED", "FAILURE": "FAILED",
+    "CANCELLED": "FAILED", "CANCELED": "FAILED", "CANCEL": "FAILED",
+    "CONGESTION": "FAILED", "CHANUNAVAIL": "FAILED",
+}
+
+
+def _worker_str(value, default=""):
+    # Même contrat que snapshot.to_str du worker plateforme.
+    if value is None or isinstance(value, bool):
+        return default
+    if isinstance(value, (int, float)):
+        if isinstance(value, float) and value.is_integer():
+            return str(int(value))
+        return str(value)
+    return str(value).strip()
+
+
+def _worker_float(value, default=0.0):
+    if isinstance(value, bool) or value is None:
+        return default
+    if isinstance(value, (int, float)):
+        result = float(value)
+    else:
+        try:
+            result = float(
+                str(value).strip().replace(",", ".").replace("$", ""))
+        except (TypeError, ValueError):
+            return default
+    return result if math.isfinite(result) else default
+
+
+def _worker_int(value, default=0):
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        result = int(float(str(value).strip().replace(",", ".")))
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return result
+
+
+def _worker_did_number(value):
+    digits = "".join(ch for ch in _worker_str(value) if ch.isdigit())
+    if len(digits) == 11 and digits.startswith("1"):
+        digits = digits[1:]
+    if len(digits) == 10:
+        return f"{digits[:3]}-{digits[3:6]}-{digits[6:]}"
+    return _worker_str(value)
+
+
+def _worker_build_dids(dids_resp):
+    rows = _rows(dids_resp.get("dids", [])) if isinstance(dids_resp, dict) \
+        else _rows(dids_resp)
+    dids, numbers, billings = [], set(), []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        number = _worker_did_number(row.get("number", row.get("did", "")))
+        digits = "".join(ch for ch in number if ch.isdigit())
+        if digits:
+            numbers.add(digits)
+        sms_enabled = _truthy(row.get("smsEnabled", row.get("sms_enabled", 0)))
+        sms_channels = _worker_str(
+            row.get("smsChannels", row.get("sms_channels", "")))
+        if not sms_channels and sms_enabled:
+            sms_channels = "SIP + courriel"
+        billing = _worker_str(row.get("nextBilling", row.get("next_billing", "")))
+        if billing:
+            billings.append(billing)
+        dids.append({
+            "number": number,
+            "city": _worker_str(row.get("city", row.get("description", ""))),
+            "smsEnabled": sms_enabled,
+            "smsChannels": sms_channels,
+            # Mêmes statuts 2FA vérifiés que le snapshot tableau
+            # (TWO_FACTOR_STATUS), sous le nom du format worker.
+            "twofaStatus": TWO_FACTOR_STATUS.get(digits, "unknown"),
+        })
+    return dids, numbers, (min(billings) if billings else "")
+
+
+def _worker_build_calls(cdr_resp, did_numbers):
+    rows = _rows(cdr_resp.get("cdr", [])) if isinstance(cdr_resp, dict) \
+        else _rows(cdr_resp)
+    answered = no_answer = failed = inbound = outbound = 0
+    seconds_total = 0
+    cost_total = 0.0
+    calls = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        disposition = _WORKER_DISPOSITIONS.get(
+            str(row.get("disposition", "")).strip().upper(), "FAILED")
+        if disposition == "ANSWERED":
+            answered += 1
+        elif disposition == "NO ANSWER":
+            no_answer += 1
+        else:  # FAILED et BUSY comptés ensemble, comme le worker
+            failed += 1
+        destination = _worker_str(row.get("destination", ""))
+        description = _worker_str(row.get("description", ""))
+        dest_digits = "".join(ch for ch in destination if ch.isdigit())
+        if description.upper().startswith("IN") or dest_digits in did_numbers:
+            inbound += 1
+        else:
+            outbound += 1
+        seconds = max(0, _worker_int(
+            row.get("seconds", row.get("durationSeconds",
+                                       row.get("duration", 0))), 0))
+        total = round(_worker_float(row.get("total", 0)), 4)
+        seconds_total += seconds
+        cost_total += total
+        calls.append({
+            "date": _worker_str(row.get("date", "")),
+            "callerid": _worker_str(row.get("callerid", row.get("caller_id", ""))),
+            "destination": destination,
+            "description": description,
+            "disposition": disposition,
+            "durationSeconds": seconds,
+            "total": total,
+        })
+    calls.sort(key=lambda c: c["date"], reverse=True)
+    aggregates = {
+        "cdrCallsToday": len(calls),
+        "cdrAnswered": answered,
+        "cdrNoAnswer": no_answer,
+        "cdrFailed": failed,
+        "cdrInbound": inbound,
+        "cdrOutbound": outbound,
+        "cdrMinutes": round(seconds_total / 60, 4),
+        "cdrCostCad": round(cost_total, 4),
+    }
+    return aggregates, calls[:50]
+
+
+def _worker_validate(payload):
+    """Mêmes garde-fous que snapshot.validate_payload du worker."""
+    def bad(field):
+        raise ValueError(f"payload worker invalide : {field}")
+    if not isinstance(payload["measuredAt"], str) or not payload["measuredAt"]:
+        bad("measuredAt")
+    if not isinstance(payload["account"], str):
+        bad("account")
+    if not isinstance(payload["registered"], bool):
+        bad("registered")
+    if not isinstance(payload["pop"], int) or isinstance(payload["pop"], bool):
+        bad("pop")
+    for key in ("balanceCad", "cdrMinutes", "cdrCostCad"):
+        if not isinstance(payload[key], float) \
+                or not math.isfinite(payload[key]):
+            bad(key)
+    for key in ("cdrCallsToday", "cdrAnswered", "cdrNoAnswer",
+                "cdrFailed", "cdrInbound", "cdrOutbound"):
+        if not isinstance(payload[key], int):
+            bad(key)
+    if len(payload["recentCalls"]) > 50:
+        bad("recentCalls")
+    for call in payload["recentCalls"]:
+        for key in ("date", "callerid", "destination",
+                    "description", "disposition"):
+            if not isinstance(call[key], str):
+                bad("recentCalls." + key)
+        if not isinstance(call["durationSeconds"], int):
+            bad("recentCalls.durationSeconds")
+        if not isinstance(call["total"], float) \
+                or not math.isfinite(call["total"]):
+            bad("recentCalls.total")
+
+
+def _worker_build_payload(raw):
+    """Réponses API brutes -> payload du worker (miroir de snapshot.py)."""
+    reg_resp = raw.get("registration")
+    reg = {}
+    if isinstance(reg_resp, dict):
+        reg = _first(reg_resp.get(
+            "registrations", reg_resp.get("registration", reg_resp)))
+    registered = _truthy(
+        reg.get("registered", reg_resp.get("registered", "no"))
+        if isinstance(reg_resp, dict) else "no")
+
+    balance_resp = raw.get("balance")
+    if isinstance(balance_resp, dict):
+        balance_obj = _first(balance_resp.get("balance", balance_resp))
+        balance = _worker_float(balance_obj.get(
+            "current_balance", balance_resp.get("current_balance", 0)))
+    else:
+        balance = _worker_float(balance_resp, 0.0)
+
+    dids, did_numbers, next_billing = _worker_build_dids(raw.get("dids"))
+    aggregates, recent_calls = _worker_build_calls(raw.get("cdr"), did_numbers)
+
+    pop = _worker_int(reg.get("server_pop", reg.get("pop", 0)), 0)
+    if not pop and isinstance(raw.get("dids"), dict):
+        for row in _rows(raw["dids"].get("dids", [])):
+            if isinstance(row, dict) and _worker_int(row.get("pop", 0)):
+                pop = _worker_int(row.get("pop", 0))
+                break
+
+    payload = {
+        "tenantId": WORKER_TENANT_ID,
+        "measuredAt": toronto_now().isoformat(timespec="seconds"),
+        "account": _worker_str(raw.get("account", "")),
+        "registered": registered,
+        "clientApp": _worker_str(reg.get(
+            "register_useragent", reg.get("useragent", reg.get("clientApp", "")))),
+        "protocol": _worker_str(reg.get(
+            "register_transport", reg.get("transport", reg.get("protocol", "")))),
+        "server": _worker_str(reg.get("server_hostname", reg.get("server", ""))),
+        "pop": pop,
+        "registerNext": _worker_str(reg.get(
+            "register_next", reg.get("registerNext", ""))),
+        "balanceCad": round(balance, 4),
+        **aggregates,
+        "outgoingTested": False,
+        "nextBilling": next_billing,
+        "dids": dids,
+        "recentCalls": recent_calls,
+    }
+    _worker_validate(payload)
+    return payload
+
+
+def _worker_fetch_raw():
+    """Les 4 lectures du cycle, en parallèle comme build_snapshot.
+
+    api_call lève VoipmsError sur tout statut non-success : une
+    section en erreur fait échouer le cycle (contrat du worker).
+    call_cdr normalise seulement « no_cdr » (jour sans appel = cycle
+    valide à zéro appel). getDIDsInfo est lu frais à chaque cycle,
+    comme le worker — pas le cache 600 s du snapshot tableau.
+    """
+    now = toronto_now()
+    today = now.strftime("%Y-%m-%d")
+    offset = int(now.utcoffset().total_seconds() // 3600) \
+        if now.utcoffset() else -5
+    sip = env("VOIPMS_SIP_ACCOUNT")
+    pool = ThreadPoolExecutor(max_workers=4)
+    try:
+        f_reg = pool.submit(
+            lambda: api_call("getRegistrationStatus", account=sip)
+            if sip else None)
+        f_balance = pool.submit(api_call, "getBalance")
+        f_dids = pool.submit(api_call, "getDIDsInfo")
+        f_cdr = pool.submit(call_cdr, today, today, offset)
+        raw = {"account": sip}
+        reg = f_reg.result()
+        if reg is not None:
+            raw["registration"] = reg
+        raw["balance"] = f_balance.result()
+        raw["dids"] = f_dids.result()
+        raw["cdr"] = f_cdr.result()
+    finally:
+        pool.shutdown(wait=False)
+    return raw
+
+
+def do_worker_cycle(params):
+    if not isinstance(params, dict):
+        raise BadParams("params doit être un objet")
+    envelope = _kv_get_envelope(WORKER_CYCLE_KEY)
+    if envelope is not None and params.get("force") is not True:
+        age = time.time() - envelope["at"]
+        if age < WORKER_MIN_INTERVAL:
+            data = envelope["data"] if isinstance(envelope["data"], dict) \
+                else {}
+            return {
+                "stored": False,
+                "skipped": "too_fresh",
+                "ageSeconds": round(age, 1),
+                "measuredAt": data.get("measuredAt"),
+            }
+    payload = _worker_build_payload(_worker_fetch_raw())
+    envelope_out = json.dumps(
+        {"at": time.time(), "data": payload}, ensure_ascii=False)
+    stored = _kv_command(
+        ["SET", WORKER_CYCLE_KEY, envelope_out,
+         "EX", str(WORKER_SNAPSHOT_TTL)]
+    ) == "OK"
+    return {
+        "stored": stored,
+        "measuredAt": payload["measuredAt"],
+        "registered": payload["registered"],
+        "balanceCad": payload["balanceCad"],
+        "cdrCallsToday": payload["cdrCallsToday"],
+    }
+
+
+WORKER_ACTIONS = {
+    "worker_cycle": do_worker_cycle,
+}
+
+
 def _dispatch(fn, action, params):
     """Exécute une action et mappe ses erreurs, admin comme publique."""
     try:
@@ -3253,14 +3579,17 @@ def handle_request(method, headers, body, path=""):
             PUBLIC_ACTIONS[peek["action"]], peek["action"], pub_params)
     # Voie téléphone : actions phone_* ou POST brut /api/phone-alert
     # (le gardien poste le corps même de l'alerte, sans enveloppe
-    # action/params). Authentification par le secret partagé seulement,
+    # action/params). Même voie pour l'action worker_cycle du cycle
+    # natif Vercel (clé dédiée GW_WORKER_KEY si définie).
+    # Authentification par le secret partagé seulement,
     # AVANT toute exigence de mot de passe admin — le téléphone ne le
     # détient pas et un refus ici ne nourrit pas le backoff admin.
     phone_action = None
     phone_params = None
     if isinstance(peek, dict):
         if isinstance(peek.get("action"), str) \
-                and peek["action"] in PHONE_ACTIONS:
+                and (peek["action"] in PHONE_ACTIONS
+                     or peek["action"] in WORKER_ACTIONS):
             phone_action = peek["action"]
             phone_params = peek.get("params") or {}
         elif "phone-alert" in (path or "") or (
@@ -3272,13 +3601,18 @@ def handle_request(method, headers, body, path=""):
         if not isinstance(phone_params, dict):
             return 400, {"ok": False, "error": "invalid_params"}
         expected_key = env("GW_ALERT_KEY")
+        if phone_action in WORKER_ACTIONS:
+            # Le pinger externe ne détient que la clé du cycle si
+            # elle existe; repli sur la clé téléphone sinon.
+            expected_key = env("GW_WORKER_KEY") or expected_key
         if not expected_key:
             return 503, {"ok": False, "error": "not_configured"}
         provided_key = headers.get("x-gw-alert-key", "")
         if not hmac.compare_digest(provided_key, expected_key):
             return 401, {"ok": False, "error": "unauthorized"}
-        return _dispatch(
-            PHONE_ACTIONS[phone_action], phone_action, phone_params)
+        handler = PHONE_ACTIONS.get(
+            phone_action, WORKER_ACTIONS.get(phone_action))
+        return _dispatch(handler, phone_action, phone_params)
     missing = missing_env()
     if missing:
         return 503, {"ok": False, "error": "not_configured", "missing": missing}
