@@ -396,3 +396,47 @@ class TestCacheAdmin(KVTestCase):
         code, payload = self.post("cache_purge", {"scope": "all"})
         self.assertEqual(code, 200, payload)
         self.assertFalse(payload["result"]["available"])
+
+
+    def test_settings_defaults_in_info(self):
+        self.seed_all()
+        code, payload = self.post("cache_info")
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["result"]["settings"],
+                         {"cdrrange_days": 30, "calls_ttl_s": 3600,
+                          "stale_ttl_s": 3600})
+        self.assertIn("region", payload["result"])
+        self.assertIn("serverTime", payload["result"])
+
+    def test_settings_set_persists_and_drives_ttl(self):
+        self.seed_all()
+        result = admin.do_cache_settings_set({"cdrrange_days": 7})
+        self.assertTrue(result["available"])
+        self.assertEqual(result["settings"]["cdrrange_days"], 7)
+        stored = json.loads(self.kv_store["gw:settings"][0])
+        self.assertEqual(stored["cdrrange_days"], 7)
+        self.assertEqual(admin._cdrrange_ttl(), 7 * 86400.0)
+        # Après vidage des caches mémoire, le réglage est relu de Redis.
+        admin._reset_perf_caches()
+        self.assertEqual(admin._cache_settings()["cdrrange_days"], 7)
+        # Et l'écriture d'une plage CDR utilise le nouveau TTL (EX) :
+        # on retire l'enveloppe ensemencée pour forcer l'écriture.
+        del self.kv_store["gw:cdrrange:2026-12-06:2026-12-11"]
+        admin._reset_perf_caches()
+        self.responses.update(SNAPSHOT_RESPONSES)
+        rows = admin._cdr_rows("2026-12-06", "2026-12-11", "2026-12-12")
+        self.assertEqual(len(rows), 1)
+        sets = [c for c in self.kv_requests
+                if str(c[0]).upper() == "SET"
+                and str(c[1]).startswith("gw:cdrrange:")]
+        self.assertEqual(len(sets), 1)
+        self.assertEqual(int(sets[0][4]), 7 * 86400)
+
+    def test_settings_validation(self):
+        self.seed_all()
+        with self.assertRaises(admin.BadParams):
+            admin.do_cache_settings_set({"cdrrange_days": 500})
+        with self.assertRaises(admin.BadParams):
+            admin.do_cache_settings_set({"calls_ttl_s": "abc"})
+        with self.assertRaises(admin.BadParams):
+            admin.do_cache_settings_set({"stale_ttl_s": 10})

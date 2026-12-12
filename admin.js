@@ -139,6 +139,36 @@ function cacheBlock(){
   return h;
 }
 
+
+function sysFld(id,label,val){
+  return '<label '+LF+id+'">'+label+'</label>'
+  +'<input '+FD+id+'" type="number" step="1" value="'+esc(val)+'">';
+}
+function systemSection(){
+  let h=''+SEC+'Système — réglages du serveur</h2>'
+  +'<p '+M13+';line-height:1.55;margin:.4rem 0 0">Durées de vie du cache serveur, gardées dans Redis et appliquées sans redéploiement. Les données originales restent chez VoIP.ms.</p>';
+  const s=cacheInfo&&cacheInfo.settings;
+  if(s){
+    h+='<div style="margin-top:.7rem">'
+    +sysFld("sys-cdrrange","Plages CDR préchargées — durée de garde (jours, 1 à 90)",s.cdrrange_days)
+    +sysFld("sys-calls","Réponses d\'appels — cache Redis (secondes, 60 à 86400)",s.calls_ttl_s)
+    +sysFld("sys-stale","Photo et numéros — fenêtre de repli (secondes, 300 à 86400)",s.stale_ttl_s)
+    +'</div>'
+    +''+BB+'voipms-cache-settings-save">Enregistrer les réglages</button>';
+  }else{
+    h+='<p '+M13+';line-height:1.55;margin:.6rem 0 0">Charge l\'état du cache (carte ci-dessous) pour voir et modifier les réglages.</p>';
+  }
+  h+='</section>';
+  h+=cacheBlock();
+  h+=''+SEC+'Informations</h2><div style="margin-top:.4rem">'
+  +kv("Région des fonctions Vercel",cacheInfo?esc(cacheInfo.region||"—"):"— (charge l\'état du cache)")
+  +kv("Heure du serveur (Toronto)",cacheInfo?esc(cacheInfo.serverTime||"—"):"—")
+  +kv("Cache mémoire de l\'instance",cacheInfo&&cacheInfo.l1?cacheInfo.l1.calls+" réponse(s) d\'appels · "+cacheInfo.l1.cdrrange+" plage(s) CDR":"—")
+  +kv("Base de cache","Upstash Redis (store good-won-redis, Montréal) — connexion dans Vercel → Settings → Environment Variables")
+  +'</div></section>';
+  return h;
+}
+
 /* 7c. Admin « Tableau » : persistance se */
 let tableauTimer=null,tableauPulled=false,tableauApplying=false;
 function scheduleTableauPush(){
@@ -311,7 +341,6 @@ function voipmsSection(){
         return '<div class="kv"><span class="k">'+labels[k]+'</span><span class="v">'+(p.ok?(rows.length?rows.map(r=>esc(r.name||r.description||r.id||"—")).join(", "):"aucun"):"erreur : "+esc(p.error||""))+'</span></div>'}).join("");
     }
   }
-  h+=cacheBlock();
   return h+"</section>";
 }
 /* --- Phase 3 (C + S2) : alertes locales généralisées, en langage clair.
@@ -346,13 +375,14 @@ h+=''+SEC+'Verrou admin local</h2><p '+M14+';line-height:1.55;margin:0">Entre to
 +'<button class="btn danger" data-admin="pin-forgot">NIP oublié — tout réinitialiser</button>'
 +'<p '+M13+';line-height:1.5;margin:.7rem 0 0">« Oublié » efface le NIP et les réglages admin de ce navigateur, après confirmation. Rien n\'est effacé côté VoIP.ms ni Vercel.</p>'+ES+'';
 return head+h}
-if(!d){if(state.adminSection==="voipms")return head+adminSubnav()+voipmsSection();h+='<section class="card admin-section"><p class="muted" style="margin:0">Aucune donnée chargée pour l\'instant.</p>'+ES+'';return head+adminSubnav()+h}
+if(!d){if(state.adminSection==="voipms")return head+adminSubnav()+voipmsSection();if(state.adminSection==="systeme")return head+adminSubnav()+systemSection();h+='<section class="card admin-section"><p class="muted" style="margin:0">Aucune donnée chargée pour l\'instant.</p>'+ES+'';return head+adminSubnav()+h}
 const c=d.cdr||{},calls=d.recentCalls||[],all=photos(),age=dataAgeMin();
 const rate=c.total?c.answered/c.total*100:0;
 const costPerMin=c.minutes?c.cost/c.minutes:0;
 const smsCount=(d.dids||[]).filter(x=>x.smsEnabled).length;
 const sections={};ADMIN_SECTIONS.forEach(([id])=>sections[id]="");let sec="voipms";const flush=next=>{sections[sec]=h;h="";sec=next};
-h+=voipmsSection();flush("vue-ensemble");
+h+=voipmsSection();flush("systeme");
+h+=systemSection();flush("vue-ensemble");
 const aSum=alertSummary();
 h+=''+SEC+'Vue d\'ensemble admin</h2><p '+M13+';line-height:1.55;margin:0 0 .7rem">'+esc(accountHealthLine())+'</p>'
 +'<p '+M13+';line-height:1.5;margin:-.3rem 0 .8rem"><a href="#/admin/alertes">'+(aSum.count?"⚠ ":"✓ ")+esc("Alertes : "+aSum.text)+"</a></p>"
@@ -610,6 +640,7 @@ else if(act==="voipms-ip-status"){voipmsCall("ip_status",{}).then(r=>{if(r){stat
 else if(act==="voipms-aws"){awsBusy=true;render();voipmsCall("ip_status",{ranges:1}).then(r=>{awsBusy=false;if(r&&Array.isArray(r.awsRanges)&&r.awsRanges.length){awsRanges=r.awsRanges;awsSource=String(r.awsSource||"");awsErr=""}else awsErr="Le serveur ne renvoie pas encore la liste des plages.";render()})}
 else if(act==="voipms-cache-load"){cacheBusy=true;render();voipmsCall("cache_info",{}).then(r=>{cacheBusy=false;if(r){cacheInfo=r;cacheMsg=""}else cacheMsg="Échec de la lecture du cache.";render()})}
 else if(act==="voipms-cache-purge-cdr"||act==="voipms-cache-purge-all"){const scope=act==="voipms-cache-purge-all"?"all":"cdrrange";if(typeof confirm!=="undefined"&&!confirm(scope==="all"?"Purger TOUT le cache serveur ? Il se remplira tout seul au besoin.":"Purger les plages CDR préchargées ? Elles se rechargeront à la prochaine demande."))return;voipmsCall("cache_purge",{scope:scope}).then(r=>{if(r){cacheMsg="Purge : "+r.deleted+" clé(s) supprimée(s).";cacheInfo=null;voipmsCall("cache_info",{}).then(i=>{if(i)cacheInfo=i;render()})}else cacheMsg="Échec de la purge.";render()})}
+else if(act==="voipms-cache-settings-save"){const gv=id=>{const el=document.getElementById(id);return el?Number(el.value):NaN};voipmsCall("cache_settings_set",{cdrrange_days:gv("sys-cdrrange"),calls_ttl_s:gv("sys-calls"),stale_ttl_s:gv("sys-stale")}).then(r=>{if(r&&r.settings){if(cacheInfo)cacheInfo.settings=r.settings;cacheMsg=r.available===false?"Redis injoignable : réglages non enregistrés.":"Réglages enregistrés — déjà en vigueur."}else cacheMsg="Échec de l'enregistrement des réglages.";render()})}
 else if(act==="ip-copy"){const ip=adm.dataset.ip||"";const copied=()=>{state.voipms.msg="IP copiée : "+ip;render()};const failed=()=>{state.voipms.msg="Copie impossible ici — copie l'IP à la main.";render()};if(typeof navigator!=="undefined"&&navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(ip).then(copied).catch(failed);else failed()}
 else if(act.startsWith("pin-"))handlePin(act);
 else if(act==="reset"){clearAdminSettings();state.adminMsg="Réglages réinitialisés.";audit("Réinitialisation des réglages","");render()}

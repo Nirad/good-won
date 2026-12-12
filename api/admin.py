@@ -298,6 +298,7 @@ def _reset_perf_caches():
     _DID_CACHE.update(at=0.0, payload=None)
     _CALLS_CACHE.clear()
     _CDRRANGE_CACHE.clear()
+    _SETTINGS_CACHE.update(at=0.0, data=None)
     _AWS_CACHE.update(at=0.0, ranges=None, source="")
     _SMS_META_CACHE.update(at=0.0, payload=None)
     _ACTIVITY_CACHE.update(at=0.0, payload=None)
@@ -473,6 +474,9 @@ def do_cache_info(params):
     return {"available": True, "groups": groups, "totalKeys": total_keys,
             "totalBytes": total_bytes,
             "totalSizeLabel": _fmt_bytes(total_bytes),
+            "settings": _cache_settings(),
+            "region": env("VERCEL_REGION"),
+            "serverTime": toronto_now().strftime("%Y-%m-%d %H:%M:%S"),
             "l1": {"calls": len(_CALLS_CACHE),
                    "cdrrange": len(_CDRRANGE_CACHE)}}
 
@@ -507,6 +511,87 @@ def do_cache_purge(params):
     if scope in ("all", "dids"):
         _DID_CACHE.update(at=0.0, payload=None)
     return {"available": kv_ok, "scope": scope, "deleted": deleted}
+
+
+# --- Réglages du cache (Admin → Système) ----------------------------
+# Gardés dans Redis (clé gw:settings, JSON brut, sans expiration),
+# lus avec un petit cache mémoire de 30 s. Défauts = les constantes
+# historiques; bornes validées à l'écriture comme à la lecture.
+SETTINGS_KEY = "gw:settings"
+_SETTINGS_CACHE = {"at": 0.0, "data": None}
+SETTINGS_BOUNDS = {
+    "cdrrange_days": (1, 90),
+    "calls_ttl_s": (60, 86400),
+    "stale_ttl_s": (300, 86400),
+}
+
+
+def _settings_defaults():
+    return {
+        "cdrrange_days": int(CDRRANGE_TTL // 86400),
+        "calls_ttl_s": int(CALLS_CACHE_FALLBACK_MAX_AGE),
+        "stale_ttl_s": int(KV_STALE_MAX_AGE),
+    }
+
+
+def _clean_settings(raw):
+    out = _settings_defaults()
+    if isinstance(raw, dict):
+        for key, (lo, hi) in SETTINGS_BOUNDS.items():
+            value = raw.get(key)
+            if isinstance(value, (int, float)) \
+                    and not isinstance(value, bool):
+                out[key] = max(lo, min(hi, int(value)))
+    return out
+
+
+def _cache_settings():
+    now = time.time()
+    cached = _SETTINGS_CACHE["data"]
+    if cached is not None and now - _SETTINGS_CACHE["at"] < 30.0:
+        return cached
+    settings = _settings_defaults()
+    raw = _kv_command(["GET", SETTINGS_KEY])
+    if isinstance(raw, str):
+        try:
+            settings = _clean_settings(json.loads(raw))
+        except Exception:
+            pass
+    _SETTINGS_CACHE.update(at=now, data=settings)
+    return settings
+
+
+def _cdrrange_ttl():
+    return _cache_settings()["cdrrange_days"] * 86400.0
+
+
+def _calls_ttl():
+    return float(_cache_settings()["calls_ttl_s"])
+
+
+def _stale_ttl():
+    return float(_cache_settings()["stale_ttl_s"])
+
+
+def do_cache_settings_set(params):
+    merged = dict(_cache_settings())
+    for key, (lo, hi) in SETTINGS_BOUNDS.items():
+        if key in params:
+            try:
+                value = int(params[key])
+            except (TypeError, ValueError):
+                raise BadParams(key + " doit être un nombre entier")
+            if value < lo or value > hi:
+                raise BadParams(
+                    "%s doit être entre %d et %d" % (key, lo, hi))
+            merged[key] = value
+    if _kv_command(["SET", SETTINGS_KEY,
+                    json.dumps(merged)]) is None:
+        return {"available": False, "settings": merged,
+                "message": "Redis injoignable : réglages non "
+                           "enregistrés."}
+    _SETTINGS_CACHE.update(at=time.time(), data=merged)
+    return {"available": True, "settings": merged}
 
 
 # --- Backoff anti-force-brute du mot de passe admin (D3, Phase 5) --
@@ -641,7 +726,7 @@ def get_dids_info():
             return envelope["data"]
         raise
     _DID_CACHE.update(at=time.time(), payload=fresh)
-    _kv_set_envelope(KV_DIDS_KEY, fresh, KV_STALE_MAX_AGE)
+    _kv_set_envelope(KV_DIDS_KEY, fresh, _stale_ttl())
     return fresh
 
 
@@ -796,10 +881,10 @@ def _cdr_rows(date_from, date_to, today_str):
     key = date_from + ":" + date_to
     now = time.time()
     entry = _CDRRANGE_CACHE.get(key)
-    if entry is not None and now - entry["at"] < CDRRANGE_TTL:
+    if entry is not None and now - entry["at"] < _cdrrange_ttl():
         return entry["rows"]
     envelope = _kv_get_envelope("gw:cdrrange:" + key)
-    if envelope is not None and now - envelope["at"] < CDRRANGE_TTL:
+    if envelope is not None and now - envelope["at"] < _cdrrange_ttl():
         rows = envelope["data"]
         if len(_CDRRANGE_CACHE) > 32:
             _CDRRANGE_CACHE.clear()
@@ -810,7 +895,7 @@ def _cdr_rows(date_from, date_to, today_str):
     if len(_CDRRANGE_CACHE) > 32:
         _CDRRANGE_CACHE.clear()
     _CDRRANGE_CACHE[key] = {"at": now, "rows": rows}
-    _kv_set_envelope("gw:cdrrange:" + key, rows, CDRRANGE_TTL)
+    _kv_set_envelope("gw:cdrrange:" + key, rows, _cdrrange_ttl())
     return rows
 
 
@@ -970,7 +1055,7 @@ def do_calls(params):
         # Le repli cherche en L1 d'abord (comportement historique),
         # puis dans le L2, qui rend le repli indépendant de l'instance.
         if entry is not None and (
-                now - entry["at"] < CALLS_CACHE_FALLBACK_MAX_AGE):
+                now - entry["at"] < _calls_ttl()):
             stale = dict(entry["result"])
             stale["stale"] = True
             stale["cacheAgeSeconds"] = round(now - entry["at"], 1)
@@ -979,7 +1064,7 @@ def do_calls(params):
                 else type(exc).__name__)
             return stale
         if envelope is not None and (
-                now - envelope["at"] < CALLS_CACHE_FALLBACK_MAX_AGE):
+                now - envelope["at"] < _calls_ttl()):
             stale = dict(envelope["data"])
             stale["stale"] = True
             stale["cacheAgeSeconds"] = round(now - envelope["at"], 1)
@@ -991,7 +1076,7 @@ def do_calls(params):
     if len(_CALLS_CACHE) > 128:
         _CALLS_CACHE.clear()
     _CALLS_CACHE[key] = {"at": now, "result": result}
-    _kv_set_envelope(kv_key, result, CALLS_CACHE_FALLBACK_MAX_AGE)
+    _kv_set_envelope(kv_key, result, _calls_ttl())
     return result
 
 
@@ -1360,7 +1445,7 @@ def _refresh_snapshot_background():
     try:
         payload = sanitize(build_snapshot())
         _SNAP_CACHE.update(at=time.time(), payload=payload)
-        _kv_set_envelope(KV_SNAPSHOT_KEY, payload, KV_STALE_MAX_AGE)
+        _kv_set_envelope(KV_SNAPSHOT_KEY, payload, _stale_ttl())
     except Exception:
         pass  # le payload en place reste servi; un prochain appel réessaiera
     finally:
@@ -1396,14 +1481,14 @@ def public_snapshot():
     # (enveloppe None), reconstruction synchrone comme avant.
     envelope = _kv_get_envelope(KV_SNAPSHOT_KEY)
     if envelope is not None and (
-            time.time() - envelope["at"] < KV_STALE_MAX_AGE):
+            time.time() - envelope["at"] < _stale_ttl()):
         _SNAP_CACHE.update(at=envelope["at"], payload=envelope["data"])
         if time.time() - envelope["at"] >= 60:
             _start_snapshot_refresh()
         return envelope["data"]
     payload = sanitize(build_snapshot())
     _SNAP_CACHE.update(at=time.time(), payload=payload)
-    _kv_set_envelope(KV_SNAPSHOT_KEY, payload, KV_STALE_MAX_AGE)
+    _kv_set_envelope(KV_SNAPSHOT_KEY, payload, _stale_ttl())
     return payload
 
 
@@ -2463,6 +2548,7 @@ ACTIONS = {
     "calls": do_calls,
     "cache_info": do_cache_info,
     "cache_purge": do_cache_purge,
+    "cache_settings_set": do_cache_settings_set,
     "set_sms": do_set_sms,
     "set_routing": do_set_routing,
     "set_pop": do_set_pop,

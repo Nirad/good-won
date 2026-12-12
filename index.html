@@ -515,7 +515,7 @@ const TABS=[["apercu","Aperçu","grid"],["appels","Appels","phone"],["numeros","
 const VIEWNAMES={apercu:"Aperçu",appels:"Appels",numeros:"Numéros",historique:"Historique",sante:"Santé",detail:"Numéro",admin:"Admin"};
 VIEWNAMES.telephone="Téléphone";/*phone-hook*/
 /* 4. Router — hash routes */
-const ADMIN_SECTIONS=[["vue-ensemble","Vue d'ensemble"],["voipms","Compte VoIP.ms"],["whitelist","Liste blanche IP"],["confidentialite","Confidentialité"],["analyse","Analyse"],["exports","Exports"],["diagnostics","Diagnostics"],["notes","Notes"],["comparaison","Comparaison"],["reglages","Données"],["audit","Journal"],["securite","NIP"],["alertes","Alertes"],["import","Import"]];
+const ADMIN_SECTIONS=[["vue-ensemble","Vue d'ensemble"],["voipms","Compte VoIP.ms"],["systeme","Système"],["whitelist","Liste blanche IP"],["confidentialite","Confidentialité"],["analyse","Analyse"],["exports","Exports"],["diagnostics","Diagnostics"],["notes","Notes"],["comparaison","Comparaison"],["reglages","Données"],["audit","Journal"],["securite","NIP"],["alertes","Alertes"],["import","Import"]];
 function parseRoute(hash){
   const raw=String(hash||"").replace(/^#\/?/,"");
   const parts=raw.split("/").filter(Boolean).map(x=>{try{return decodeURIComponent(x)}catch(e){return x}});
