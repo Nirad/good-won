@@ -1461,17 +1461,18 @@ function phoneTestHTML() {
 /* ---------- Bloc « Scripts d'action » (2026-12-12) ----------
    Le bloc qui regroupe les outils préparés du panneau
    Téléphone : le test 2 appels, le rappel du dernier
-   manqué et le mini-script. Les actions (composer, texter)
-   vivent sur les BOUTONS du téléphone — le mini-script ne
-   fait que du calcul et de l'affichage (décision de
-   Jean-Martin : plus jamais d'action depuis un script).
+   manqué et le mini-script. Le mini-script calcule ET agit :
+   ses instructions call/wait/sms s'exécutent toutes seules,
+   dans l'ordre, dès le toucher sur « Exécuter » (décision de
+   Jean-Martin du 2026-12-12 : « arrêt les restrictions » —
+   plus d'étapes armées, plus de plan à confirmer).
    Mode natif seulement : l'adaptateur délégué ne compose
    pas dans la page, le bloc y serait des faux boutons. */
 function phoneScriptsHTML() {
   const adapter = phoneAdapter();
   if (!adapter || adapter.mode !== "native") return "";
   let h = '<section class="card admin-section"><h2>Scripts d\'action</h2>'
-    + '<p class="muted" style="font-size:13.5px;line-height:1.55;margin:0 0 .9rem">Des outils préparés d\'avance : tests et rappels partent des <b>boutons</b>, et le mini-script fait les <b>calculs</b> — composer et texter se font toujours avec les boutons du téléphone, jamais depuis un script.</p>';
+    + '<p class="muted" style="font-size:13.5px;line-height:1.55;margin:0 0 .9rem">Des outils préparés d\'avance : le test et le rappel partent des <b>boutons</b>, et le mini-script <b>calcule et agit</b> — ses actions call/wait/sms partent toutes seules, dans l\'ordre, dès que tu touches « Exécuter ».</p>';
   h += phoneTestHTML();
   h += phoneRecallScriptHTML();
   h += phoneScriptCalcHTML();
@@ -1510,6 +1511,9 @@ function phoneRecallScriptHTML() {
    Une instruction par ligne :
      nom = expression          (variable; « local » accepté)
      print(expression)         (affiche une ligne de résultat)
+     call numéro               (compose, à l'exécution automatique)
+     wait secondes             (attend, 1 à 3600)
+     sms numéro, "message"     (envoie un vrai SMS via l'Admin)
      -- commentaire
    Expressions : nombres, "chaînes", variables, + - * / % ^,
    « .. » pour coller du texte (comme en Lua), parenthèses,
@@ -1519,11 +1523,13 @@ function phoneRecallScriptHTML() {
    en attente), cible (numéro cible du test), solde (le
    solde de la photo du compte, 0 si illisible). Une erreur
    arrête le script et nomme sa ligne — rien n'est deviné.
-   Calcul et affichage SEULEMENT : les anciennes instructions
-   d'action call/sms/wait sont RETIRÉES des scripts
-   (décision de Jean-Martin) — composer et envoyer des SMS
-   se fait avec les boutons du téléphone. Une ligne qui les
-   utilise reçoit une erreur claire qui nomme sa ligne. */
+   ACTIONS (remises le 2026-12-12, « arrêt les
+   restrictions ») : call/wait/sms sont collectées pendant
+   le run, puis exécutées AUTOMATIQUEMENT dans l'ordre par
+   phoneScriptRunActions — un toucher sur « Exécuter »
+   lance tout, sans étape intermédiaire. Seule restriction
+   qui reste : aucune action dans un corps de boucle for
+   (scan statique, erreur nommée avant de rouler). */
 function phoneScriptSolde() {
   try {
     if (typeof state !== "undefined" && state && state.data && typeof state.data.balance === "number")
@@ -1666,16 +1672,54 @@ const PHONE_SCRIPT_FOR_MAX = 1000; /* tours de boucle max, anti-emballement */
 function phoneScriptRun(src) {
   const vars = phoneScriptBuiltins();
   const out = [];
+  const steps = [];
   const lines = String(src == null ? "" : src).split(/\r?\n/);
-  const err = phoneScriptExec(lines, 0, lines.length, vars, out, 0);
-  /* steps reste dans la forme de retour (toujours vide) :
-     les scripts ne bâtissent plus aucun plan d'action. */
-  return { out: out, error: err, steps: [] };
+  const err = phoneScriptExec(lines, 0, lines.length, vars, out, steps, 0);
+  return { out: out, error: err, steps: steps };
+}
+/* Une instruction d'action (call / wait / sms) : validée ici
+   et collectée dans steps — l'exécution réelle est ailleurs
+   (phoneScriptRunActions), le moteur ne fait que préparer.
+   Validations : call/sms exigent un numéro d'au moins 7
+   chiffres; wait, un nombre de secondes entre 1 et 3600;
+   sms, une virgule puis un message non vide de 320
+   caractères max. */
+function phoneScriptAction(kw, rest, vars, out, steps) {
+  const ps = phoneScriptParse(rest, vars);
+  if (kw === "call") {
+    const v = ps.parseExpr();
+    if (!ps.done()) throw new Error("éléments en trop en fin de ligne");
+    const num = String(v == null ? "" : v).replace(/\D/g, "");
+    if (num.length < 7) throw new Error("call exige un numéro d'au moins 7 chiffres");
+    steps.push({ type: "call", number: num });
+    out.push("Action " + steps.length + " : appeler le " + num);
+    return;
+  }
+  if (kw === "wait") {
+    const v = ps.parseExpr();
+    if (!ps.done()) throw new Error("éléments en trop en fin de ligne");
+    if (typeof v !== "number" || !(v >= 1 && v <= 3600))
+      throw new Error("wait exige un nombre de secondes entre 1 et 3600");
+    steps.push({ type: "wait", seconds: Math.round(v) });
+    out.push("Action " + steps.length + " : attendre " + Math.round(v) + " s");
+    return;
+  }
+  const v = ps.parseExpr();
+  ps.expectOp(",");
+  const m = ps.parseExpr();
+  if (!ps.done()) throw new Error("éléments en trop en fin de ligne");
+  const num = String(v == null ? "" : v).replace(/\D/g, "");
+  if (num.length < 7) throw new Error("sms exige un numéro d'au moins 7 chiffres");
+  const text = typeof m === "string" ? m : phoneScriptFmt(m);
+  if (!text) throw new Error("sms exige un message non vide");
+  if (text.length > 320) throw new Error("sms : message trop long (320 caractères max)");
+  steps.push({ type: "sms", number: num, message: text });
+  out.push("Action " + steps.length + " : SMS au " + num + " : « " + text + " »");
 }
 /* Exécute les lignes [start, end) ; retourne le numéro de
    ligne en erreur, ou 0. Les boucles for rappellent cette
    fonction pour leur corps (profondeur max 4). */
-function phoneScriptExec(lines, start, end, vars, out, depth) {
+function phoneScriptExec(lines, start, end, vars, out, steps, depth) {
   for (let i = start; i < end; i++) {
     const lineNo = i + 1;
     let toks;
@@ -1688,7 +1732,7 @@ function phoneScriptExec(lines, start, end, vars, out, depth) {
       if (toks[0].t === "id" && toks[0].v === "end")
         throw new Error("« end » sans boucle for ouverte");
       if (toks[0].t === "id" && toks[0].v === "for") {
-        i = phoneScriptFor(lines, i, end, vars, out, depth);
+        i = phoneScriptFor(lines, i, end, vars, out, steps, depth);
         continue;
       }
       let start2 = 0;
@@ -1700,14 +1744,15 @@ function phoneScriptExec(lines, start, end, vars, out, depth) {
       } else if (toks[0].t === "id" && toks[0].v === "print") {
         start2 = 1; /* print(expr) : l'atome parenthèse fait le reste */
       }
-      /* Les anciennes instructions d'action — call / sms /
-         wait — sont RETIRÉES des scripts : une ligne qui les
-         utilise en position d'instruction reçoit une erreur
-         claire qui nomme sa ligne, et rien ne s'exécute.
-         Composer et texter se font avec les boutons. */
+      /* Les instructions d'action — call / sms / wait — en
+         position d'instruction : validées et collectées par
+         phoneScriptAction. Une affectation (call = 3) n'est
+         PAS une action : c'est une variable comme une autre. */
       const kw = !assignTo && toks[start2] && toks[start2].t === "id" ? toks[start2].v : "";
-      if (kw === "call" || kw === "wait" || kw === "sms")
-        throw new Error("les actions (call/sms/wait) sont retirées des scripts — compose et texte avec les boutons du téléphone");
+      if (kw === "call" || kw === "wait" || kw === "sms") {
+        phoneScriptAction(kw, toks.slice(start2 + 1), vars, out, steps);
+        continue;
+      }
       const ps = phoneScriptParse(toks.slice(start2), vars);
       const value = ps.parseExpr();
       if (!ps.done()) throw new Error("éléments en trop en fin de ligne");
@@ -1722,11 +1767,12 @@ function phoneScriptExec(lines, start, end, vars, out, depth) {
   return 0;
 }
 /* Boucle for numérique, façon Lua : for i = a, b[, pas] do
-   … end. Corps calcul/print seulement — une ligne d'action
-   (call/sms/wait) dans le corps reçoit la même erreur
-   nommée qu'ailleurs, quand l'exécution l'atteint.
+   … end. Corps calcul/print seulement : les actions
+   (call/sms/wait) y sont refusées par un scan statique
+   AVANT le premier tour, erreur nommée à la ligne de
+   l'action — c'est la seule restriction qui reste.
    Max 1000 tours, imbrication max 4. */
-function phoneScriptFor(lines, i, end, vars, out, depth) {
+function phoneScriptFor(lines, i, end, vars, out, steps, depth) {
   if (depth >= 4) throw new Error("boucles imbriquées : max 4 niveaux");
   const toks = phoneScriptTokens(lines[i]);
   if (!toks[1] || toks[1].t !== "id" || !toks[2] || toks[2].t !== "op" || toks[2].v !== "=")
@@ -1753,12 +1799,27 @@ function phoneScriptFor(lines, i, end, vars, out, depth) {
     else if (tj[0].v === "end") { if (nest === 0) { bodyEnd = j; break; } nest--; }
   }
   if (bodyEnd < 0) throw new Error("boucle for sans « end »");
+  /* Scan statique : aucune action (call/sms/wait) dans un
+     corps de boucle — refusée nommément AVANT de rouler, pas
+     au fil des tours. La plage [i+1, bodyEnd) couvre aussi
+     les corps des boucles imbriquées. Une affectation
+     (call = 3) n'est pas une action. */
+  for (let j = i + 1; j < bodyEnd; j++) {
+    let tj = null;
+    try { tj = phoneScriptTokens(lines[j]); } catch (e) { tj = null; }
+    if (!tj || !tj.length || tj[0].t !== "id") continue;
+    if ((tj[0].v === "call" || tj[0].v === "wait" || tj[0].v === "sms")
+        && !(tj[1] && tj[1].t === "op" && tj[1].v === "=")) {
+      out.push("Erreur ligne " + (j + 1) + " : les actions (call/sms/wait) ne vont pas dans une boucle");
+      throw { scriptError: j + 1 };
+    }
+  }
   let count = 0;
   for (let v = a; step > 0 ? v <= b : v >= b; v += step) {
     if (++count > PHONE_SCRIPT_FOR_MAX)
       throw new Error("boucle trop longue (max " + PHONE_SCRIPT_FOR_MAX + " tours)");
     vars[varName] = v;
-    const err = phoneScriptExec(lines, i + 1, bodyEnd, vars, out, depth + 1);
+    const err = phoneScriptExec(lines, i + 1, bodyEnd, vars, out, steps, depth + 1);
     if (err) throw { scriptError: err };
   }
   return bodyEnd;
@@ -1767,15 +1828,17 @@ function phoneScriptFor(lines, i, end, vars, out, depth) {
 let phoneScriptText = null; /* null = pas encore lu du stockage */
 let phoneScriptOut = null;  /* dernières lignes de résultat */
 /* Exemples prêts à charger (boutons au-dessus de l'éditeur) :
-   chacun roule tel quel, sans erreur, même journal vide —
-   ils ne lisent que des variables et les fournis du module. */
+   chacun roule tel quel, sans erreur, même journal vide.
+   L'exemple 6 (« Plan d'action ») contient call/wait/sms :
+   le charger ne fait que l'afficher — les actions ne
+   partent qu'au toucher sur « Exécuter ». */
 const PHONE_SCRIPT_EXAMPLES = [
   { title: "Coût d'appels", code: "-- Exemple 1 : coût d'appels\nprix = 0.009\nnb = 120\ntotal = prix * nb\nprint(\"Coût pour \" .. nb .. \" minutes : \" .. total .. \" $\")" },
   { title: "Mon solde en minutes", code: "-- Exemple 2 : combien de minutes mon solde peut payer?\n-- « solde » est fourni par le module (photo du compte).\ntarif = 0.009\nminutes = solde / tarif\nprint(\"Solde : \" .. solde .. \" $\")\nprint(\"Minutes possibles : \" .. minutes)" },
   { title: "Durée décomposée", code: "-- Exemple 3 : décomposer une durée en secondes\nduree = 3661\nmin = (duree - duree % 60) / 60\nsec = duree % 60\nprint(duree .. \" s = \" .. min .. \" min \" .. sec .. \" s\")" },
   { title: "Budget mensuel", code: "-- Exemple 4 : budget mensuel estimé\npar_numero = 1.10\nnumeros = 3\nminutes = 200\ncout_minutes = minutes * 0.009\ntotal = numeros * par_numero + cout_minutes\nprint(\"Numéros : \" .. numeros * par_numero .. \" $\")\nprint(\"Minutes : \" .. cout_minutes .. \" $\")\nprint(\"Total estimé : \" .. total .. \" $ / mois\")" },
   { title: "Mon journal", code: "-- Exemple 5 : les chiffres du module, fournis tout seuls\nprint(\"Bilans au journal : \" .. journal)\nprint(\"Manqués en attente : \" .. manques)\nprint(\"Numéro cible du test : \" .. cible)" },
-  { title: "Moyenne et remise", code: "-- Exemple 6 : moyenne de trois montants, puis remise de 15 %\na = 12\nb = 18\nc = 30\nmoyenne = (a + b + c) / 3\nremise = moyenne * 0.85\nprint(\"Moyenne : \" .. moyenne .. \" $\")\nprint(\"Après remise de 15 % : \" .. remise .. \" $\")" },
+  { title: "Plan d'action", code: "-- Exemple 6 : le coût des minutes, puis le plan d'action\n-- Au toucher sur « Exécuter », les actions partent toutes seules, dans l'ordre.\nprix_par_minute = 0.54\ncout_total = 0\nfor minute = 1, 3 do\n  cout_total = cout_total + prix_par_minute\n  print(\"Après \" .. minute .. \" minute(s) : \" .. cout_total .. \" $\")\nend\ncall cible\nwait 5\nsms cible, \"Le coût total est de \" .. cout_total .. \" $\"" },
   { title: "Boucle for", code: "-- Exemple 7 : boucle for — coût cumulé, minute par minute\ntotal = 0\nfor i = 1, 5 do\n  total = total + i * 0.009 * 60\n  print(\"Minute \" .. i .. \" : cumul \" .. total .. \" $\")\nend\nprint(\"Total : \" .. total .. \" $\")" },
 ];
 function phoneScriptLoad() {
@@ -1786,7 +1849,7 @@ function phoneScriptLoad() {
   return phoneScriptText;
 }
 function phoneScriptCalcHTML() {
-  let body = '<p class="muted" style="font-size:13.5px;line-height:1.55;margin:0 0 .6rem">Un mini-script en <b>syntaxe Lua simple</b> qui marche pour vrai : <b>variables</b> (<code>x = 5</code>), <b>maths</b> (<code>+ - * / % ^</code>, parenthèses), <code>print(...)</code> pour afficher, <code>..</code> pour coller du texte, <code>--</code> pour commenter. Variables fournies : <code>journal</code>, <code>manques</code>, <code>cible</code>, <code>solde</code>. Boucle : <code>for i = 1, 5 do … end</code>. Calcul et affichage seulement : les scripts ne composent ni ne textent — pour appeler ou envoyer un SMS, ce sont les <b>boutons du téléphone</b>. Ton texte est gardé sur cet appareil.</p>'
+  let body = '<p class="muted" style="font-size:13.5px;line-height:1.55;margin:0 0 .6rem">Un mini-script en <b>syntaxe Lua simple</b> qui marche pour vrai : <b>variables</b> (<code>x = 5</code>), <b>maths</b> (<code>+ - * / % ^</code>, parenthèses), <code>print(...)</code> pour afficher, <code>..</code> pour coller du texte, <code>--</code> pour commenter. Variables fournies : <code>journal</code>, <code>manques</code>, <code>cible</code>, <code>solde</code>. Boucle : <code>for i = 1, 5 do … end</code> (actions interdites dedans). <b>Actions</b> : <code>call numéro</code>, <code>wait secondes</code>, <code>sms numéro, "message"</code> — au toucher sur <b>Exécuter</b>, le calcul roule, puis les actions partent <b>toutes seules, dans l\'ordre</b>, sans étape intermédiaire; chaque résultat s\'écrit dans la sortie. Le SMS part via l\'Admin (déverrouille-le d\'abord). Ton texte est gardé sur cet appareil.</p>'
     + '<p style="margin:0 0 .6rem">' + PHONE_SCRIPT_EXAMPLES.map((ex, i) => '<button class="btn secondary" data-phone="script-example" data-idx="' + i + '" style="margin:0 .35rem .35rem 0">' + (i + 1) + ". " + esc(ex.title) + "</button>").join("") + "</p>"
     + '<textarea id="phone-script-src" rows="7" style="width:100%;box-sizing:border-box;font-family:ui-monospace,monospace;font-size:13.5px;line-height:1.5;padding:.6rem;border-radius:10px;border:1px solid #1d2c4d;background:transparent;color:inherit">' + esc(phoneScriptLoad()) + "</textarea>"
     + '<p style="margin:.6rem 0 0"><button class="btn" data-phone="script-run">Exécuter</button></p>';
@@ -1795,7 +1858,112 @@ function phoneScriptCalcHTML() {
       + (phoneScriptOut.length ? phoneScriptOut.map((l) => esc(l)).join("<br>") : '<span class="muted">Aucune sortie — ajoute des lignes print(...).</span>')
       + "</div>";
   }
-  return '<div class="phone-script" style="margin-top:1rem;border-top:1px solid #1d2c4d;padding-top:.9rem"><h3 style="margin:0 0 .5rem">Mini-script — maths et variables (Lua simple)</h3>' + body + "</div>";
+  return '<div class="phone-script" style="margin-top:1rem;border-top:1px solid #1d2c4d;padding-top:.9rem"><h3 style="margin:0 0 .5rem">Mini-script — calcul et actions (Lua simple)</h3>' + body + "</div>";
+}
+
+/* ---------- Exécution automatique des actions du mini-script ----------
+   Décision de Jean-Martin (2026-12-12, « arrêt les
+   restrictions ») : plus d'étapes armées, plus de plan à
+   confirmer. Un toucher sur « Exécuter » roule le calcul,
+   puis les actions collectées partent toutes seules, dans
+   l'ordre, par les MÊMES chemins que les boutons : la
+   composition du panneau pour call, l'envoi SMS de l'Admin
+   pour sms. Chaque résultat s'ajoute à la sortie du script,
+   avec re-rendu à chaque étape. Un seul run automatique à
+   la fois (garde-fou phoneScriptRunning). */
+let phoneScriptRunning = false;
+
+/* Le chemin de composition du panneau, partagé : le bouton
+   « Appeler », le rappel « À rappeler » ET les actions call
+   des scripts passent par ici — un seul chemin, jamais un
+   parallèle. Retourne l'identifiant de session, ou null si
+   l'adaptateur n'a pas pu composer (ligne non connectée). */
+async function phoneDialNumber(num) {
+  phonePrefill = ""; /* consommé : le prochain rendu ne réimpose pas le numéro */
+  /* Le geste (ou le script) qui mène ici est le moment de
+     réveiller l'audio (politique autoplay) AVANT l'appel. */
+  phoneResumeAudioContexts();
+  phoneLogTiming("Appel composé : " + num);
+  phoneCallQuality = null;
+  await phoneInit();
+  const id = phoneAdapter().call(num);
+  if (id != null) { phoneSession = { id: id, state: "ringing", number: num, direction: "out", name: phoneContactName(num) }; }
+  return id;
+}
+
+/* Chargeur paresseux du module Admin (admin.js) : réutilise
+   ensureAdmin() du cœur quand il existe; la promesse est
+   mémorisée, un échec est oublié (on peut réessayer). */
+let phoneAdminLoadPromise = null;
+function phoneLoadAdminModule() {
+  const ready = typeof window !== "undefined" && window.GWAdmin ? window.GWAdmin : null;
+  if (ready) return Promise.resolve(ready);
+  if (phoneAdminLoadPromise) return phoneAdminLoadPromise;
+  phoneAdminLoadPromise = new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      const a = typeof window !== "undefined" && window.GWAdmin ? window.GWAdmin : null;
+      if (!a) phoneAdminLoadPromise = null;
+      resolve(a);
+    };
+    try {
+      if (typeof ensureAdmin === "function") ensureAdmin().then(finish, finish);
+      else finish();
+    } catch (e) { finish(); }
+  });
+  return phoneAdminLoadPromise;
+}
+
+/* L'envoi SMS d'une étape : même mécanisme que le bouton
+   Envoyer de l'Admin (GWAdmin.sendSms → action serveur
+   send_sms), expéditeur = le DID cible du module. Retourne
+   la ligne de journal à afficher — le vrai résultat, jamais
+   un succès simulé. */
+async function phoneScriptSendSms(step) {
+  if (!phoneAdminPassword()) return "SMS non envoyé : déverrouille l'Admin d'abord";
+  const admin = await phoneLoadAdminModule();
+  if (!admin || typeof admin.sendSms !== "function")
+    return "SMS non envoyé au " + step.number + " : le module Admin n'a pas pu être chargé";
+  let res = null;
+  try { res = await admin.sendSms(phoneTestTarget(), step.number, step.message); } catch (e) { res = null; }
+  if (res && res.ok) return "SMS envoyé au " + step.number;
+  return "SMS non envoyé au " + step.number + " : " + ((res && res.error) || "échec inconnu");
+}
+
+/* Le runner automatique : exécute les étapes dans l'ordre,
+   sans aucun toucher de plus, et journalise chaque résultat
+   dans la sortie du script (le tableau « out » du run, qui
+   est aussi phoneScriptOut à l'écran). */
+async function phoneScriptRunActions(steps, out) {
+  if (phoneScriptRunning) {
+    out.push("Exécution automatique déjà en cours — celle-ci est ignorée.");
+    phoneRerender();
+    return;
+  }
+  phoneScriptRunning = true;
+  const log = (line) => { out.push(line); phoneRerender(); };
+  try {
+    for (const step of steps) {
+      if (step.type === "call") {
+        const id = await phoneDialNumber(step.number);
+        log(id != null
+          ? "Appel lancé vers le " + step.number
+          : "Appel non lancé vers le " + step.number + " : le téléphone n'est pas connecté");
+      } else if (step.type === "wait") {
+        await new Promise((resolve) => {
+          const t = setTimeout(resolve, step.seconds * 1000);
+          if (t && typeof t.unref === "function") t.unref();
+        });
+        log("Attente de " + step.seconds + " s terminée");
+      } else if (step.type === "sms") {
+        log(await phoneScriptSendSms(step));
+      }
+    }
+  } finally {
+    phoneScriptRunning = false;
+  }
 }
 
 /* Pré-composition depuis l'extérieur (GWPhone.prefill) : le cœur
@@ -2135,15 +2303,10 @@ async function handlePhoneAction(act, el) {
     } else {
       num = phoneFieldVal("phone-number").trim();
     }
-    phonePrefill = ""; /* consommé : le prochain rendu ne réimpose pas le numéro */
-    /* Le clic est un vrai geste : c'est le moment de réveiller
-       l'audio (politique autoplay) AVANT que l'appel parte. */
-    phoneResumeAudioContexts();
-    phoneLogTiming("Appel composé : " + num);
-    phoneCallQuality = null;
-    await phoneInit();
-    const id = adapter.call(num);
-    if (id != null) { phoneSession = { id: id, state: "ringing", number: num, direction: "out", name: phoneContactName(num) }; }
+    /* Le clic est un vrai geste : phoneDialNumber réveille
+       l'audio (politique autoplay) AVANT que l'appel parte.
+       C'est le même chemin que les actions call des scripts. */
+    await phoneDialNumber(num);
     phoneRerender(); return;
   }
   if (act === "test-start") {
@@ -2193,13 +2356,18 @@ async function handlePhoneAction(act, el) {
   if (act === "script-run") {
     /* Mini-script Lua simple : le texte vient du champ du
        panneau, il est gardé tel quel (stockage du module) et
-       exécuté par le parseur maison — jamais d'eval(). */
+       exécuté par le parseur maison — jamais d'eval(). Si le
+       run produit des actions (call/wait/sms) sans erreur,
+       elles s'exécutent AUTOMATIQUEMENT dans l'ordre, sans
+       autre toucher (décision « arrêt les restrictions »). */
     const src = phoneFieldVal("phone-script-src");
     phoneScriptText = src;
     phoneLsSetJson("script", src);
     const res = phoneScriptRun(src);
     phoneScriptOut = res.out;
-    phoneRerender(); return;
+    phoneRerender();
+    if (!res.error && res.steps.length) await phoneScriptRunActions(res.steps, phoneScriptOut);
+    return;
   }
   if (act === "native-unlock") {
     const pwd = phoneFieldVal("phone-admin-pwd");
@@ -2294,4 +2462,4 @@ async function handlePhoneAction(act, el) {
   }
 }
 
-window.GWPhone={viewPhone:viewPhoneImpl,handle:handlePhoneAction,prefill:phonePrefillNumber,init:phoneInit,registerAdapter:phoneRegisterAdapter,adapter:phoneAdapter,settings:phoneSettings,clearSettings:phoneClearSettings,lineState:()=>phoneLine,sessionState:()=>phoneSession,liveState:()=>phoneLiveState,refreshLiveState:phoneFetchLiveState,nativePhase:()=>phoneNativePhase,timingLog:()=>phoneTiming.slice(),callLog:phoneCallLog,contacts:phoneContacts,contactName:phoneContactName,setContact:phoneSetContact,parseStats:phoneParseStatsReport,qualityWord:phoneQualityWord,qualityNow:()=>phoneCallQuality,echoState:()=>phoneEcho,echoVerdict:phoneEchoVerdict,receptionState:()=>phoneReception,noteAbsence:phoneNoteAbsence,callbacks:phoneCallbackList,dismissCallback:phoneDismissCallback,qualityWeek:phoneQualityWeek,testState:()=>phoneCallTest,testTarget:phoneTestTarget,runScript:phoneScriptRun,scriptExamples:PHONE_SCRIPT_EXAMPLES,SIPERB_PHONE_URL:SIPERB_PHONE_URL};
+window.GWPhone={viewPhone:viewPhoneImpl,handle:handlePhoneAction,prefill:phonePrefillNumber,init:phoneInit,registerAdapter:phoneRegisterAdapter,adapter:phoneAdapter,settings:phoneSettings,clearSettings:phoneClearSettings,lineState:()=>phoneLine,sessionState:()=>phoneSession,liveState:()=>phoneLiveState,refreshLiveState:phoneFetchLiveState,nativePhase:()=>phoneNativePhase,timingLog:()=>phoneTiming.slice(),callLog:phoneCallLog,contacts:phoneContacts,contactName:phoneContactName,setContact:phoneSetContact,parseStats:phoneParseStatsReport,qualityWord:phoneQualityWord,qualityNow:()=>phoneCallQuality,echoState:()=>phoneEcho,echoVerdict:phoneEchoVerdict,receptionState:()=>phoneReception,noteAbsence:phoneNoteAbsence,callbacks:phoneCallbackList,dismissCallback:phoneDismissCallback,qualityWeek:phoneQualityWeek,testState:()=>phoneCallTest,testTarget:phoneTestTarget,runScript:phoneScriptRun,runScriptActions:phoneScriptRunActions,scriptRunning:()=>phoneScriptRunning,scriptExamples:PHONE_SCRIPT_EXAMPLES,SIPERB_PHONE_URL:SIPERB_PHONE_URL};

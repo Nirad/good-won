@@ -588,4 +588,19 @@ else if(act==="reset"){clearAdminSettings();state.adminMsg="Réglages réinitial
 else if(act==="wipe"){if(typeof confirm!=="undefined"&&!confirm("Supprimer notes, journal, photos, NIP et réglages de ce navigateur ?"))return;[LS_NOTES,LS_AUDIT,LS_PHOTOS].forEach(lsDel);state.notes={};state.audit=[];state.localPhotos=[];clearAdminSettings(true);state.pinUnlocked=false;state.adminMsg="Données locales supprimées.";render()}
 }
 
-window.GWAdmin={viewAdmin:viewAdminImpl,scrollAdminChip:scrollAdminChip,maybeAutoIpStatus:maybeAutoIpStatus,handle:handleAdminAction,handlePin:handlePin,smsViewFilters:smsViewFilters,applySmsView:applySmsView,prefillSmsDst:prefillSmsDst,prefillSmsMsg:prefillSmsMsg};
+/* Envoi SMS programmatique pour le mini-script du module
+   Téléphone : MÊME mécanisme que le bouton « Envoyer le SMS »
+   (voipmsCall → action serveur send_sms), sans le confirm()
+   — l'exécution automatique des scripts a été décidée par
+   Jean-Martin (2026-12-12, « arrêt les restrictions »).
+   Retourne un résultat structuré pour que l'appelant
+   journalise le vrai résultat, y compris l'erreur renvoyée
+   par le serveur (ex. invalid_dst, lu dans state.voipms.error
+   que voipmsCall vient d'écrire). */
+async function sendSms(did,dst,message){
+  const r=await voipmsCall("send_sms",{did:did,dst:dst,message:message});
+  if(r){audit("VoIP.ms SMS envoyé (script)","vers •••-"+String(dst).slice(-4));return{ok:true,result:r}}
+  const err=String(state.voipms.error||"échec inconnu").replace(/^Erreur \d+ : /,"");
+  return{ok:false,error:err};
+}
+window.GWAdmin={viewAdmin:viewAdminImpl,scrollAdminChip:scrollAdminChip,maybeAutoIpStatus:maybeAutoIpStatus,handle:handleAdminAction,handlePin:handlePin,smsViewFilters:smsViewFilters,applySmsView:applySmsView,prefillSmsDst:prefillSmsDst,prefillSmsMsg:prefillSmsMsg,sendSms:sendSms};
