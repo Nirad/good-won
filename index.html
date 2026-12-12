@@ -676,7 +676,7 @@ return gwCheckupPromise;
    rempli par son module quand il arrive ; échec = emplacement
    vide, le tableau reste intact. */
 const gwModP={};
-function mountMods(){document.querySelectorAll("[data-mod]").forEach(el=>{const p=el.dataset.mod.split("|"),f=p[0],g=p[1];const go=()=>{if(window[g]&&window[g].mount)window[g].mount(el)};if(window[g]){go();return}if(!gwModP[f])gwModP[f]=new Promise((y,n)=>{const s=document.createElement("script");s.src=f+(f.indexOf("?")<0?"?":"&")+"v=20261212c";s.async=true;s.onload=y;s.onerror=n;(document.head||document.documentElement).appendChild(s)});gwModP[f].then(go).catch(()=>{})})}
+function mountMods(){document.querySelectorAll("[data-mod]").forEach(el=>{const p=el.dataset.mod.split("|"),f=p[0],g=p[1];const go=()=>{if(window[g]&&window[g].mount)window[g].mount(el)};if(window[g]){go();return}if(!gwModP[f])gwModP[f]=new Promise((y,n)=>{const s=document.createElement("script");s.src=f+(f.indexOf("?")<0?"?":"&")+"v=20261212d";s.async=true;s.onload=y;s.onerror=n;(document.head||document.documentElement).appendChild(s)});gwModP[f].then(go).catch(()=>{})})}
 /* --- 6. Views — Aperçu --- */
 function viewApercu(){const d=state.data,a=d.account,ps=periodPhotos(),all=photos(),s=stats(ps);const nextBilling=(d.dids[0]||{}).nextBilling;
 const flow=[["cloud","VoIP.ms","API"],["bot","Vercel","en direct"],["camera","Photo","snapshot"],["dashboard","Ici","ce tableau"]];
