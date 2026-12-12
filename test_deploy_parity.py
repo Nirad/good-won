@@ -23,8 +23,14 @@ envoyés (build_files) :
 - aucun artefact de split (app.css / app.js) dans le canal par
   fichiers;
 - chaque argument CLI du canal par fichiers (uploads et
-  create_deployment) reste sous MAX_ARG, sinon le canal est
-  inutilisable et le test doit le dire.
+  create_deployment) reste sous la cible PLAN_LIMIT (120 Ko, marge
+  sous le MAX_ARG dur de 130 Ko), sinon le canal redevient
+  inutilisable dès qu'un fichier grossit et le test doit le dire;
+- le plan refuse (None) plutôt que d'émettre un appel trop gros :
+  deux fichiers trop gros pour un upload chacun doivent être
+  refusés, jamais inlinés ensemble dans create_deployment (c'est
+  exactement la panne du 2026-12-11 : index.html et phone.js
+  inlinés ensemble = ~205 Ko d'argument, canal mort).
 
 Si un de ces tests échoue, NE PAS déployer par le canal par fichiers.
 """
@@ -128,17 +134,83 @@ class ChannelParityTest(unittest.TestCase):
                 self.assertEqual(channel_entry["size"], len(data))
 
     def test_all_cli_arguments_within_limit(self):
+        # Cible PLAN_LIMIT (120 Ko), pas seulement le MAX_ARG dur
+        # (130 Ko) : un appel qui ne tient qu'à quelques octets près
+        # casse au prochain fichier qui grossit — c'est arrivé le
+        # 2026-12-11 (arguments d'upload à 130 660 et 130 800).
         for rel, text in self.uploads:
             size = d._json_arg_size(d._upload_args(text.encode()))
             self.assertLess(
-                size, d.MAX_ARG,
-                f"argument upload_file pour {rel} trop gros : {size}",
+                size, d.PLAN_LIMIT,
+                f"argument upload_file pour {rel} trop gros : "
+                f"{size} (cible {d.PLAN_LIMIT}, dur {d.MAX_ARG})",
             )
         create_size = d._json_arg_size(self.channel_payload)
         self.assertLess(
-            create_size, d.MAX_ARG,
-            f"argument create_deployment trop gros : {create_size}",
+            create_size, d.PLAN_LIMIT,
+            f"argument create_deployment trop gros : {create_size} "
+            f"(cible {d.PLAN_LIMIT}, dur {d.MAX_ARG})",
         )
+
+    def test_phone_js_travels_by_upload(self):
+        # Réparation du 2026-12-11 : phone.js (98 Ko brut) est
+        # minifié à l'envoi (commentaires + espaces, voir
+        # minify_js_module) et voyage par son propre upload_file;
+        # seul index.html — trop gros même minifié — reste inliné
+        # dans create_deployment, seul.
+        uploaded = [rel for rel, _ in self.uploads]
+        self.assertIn("phone.js", uploaded)
+        inline = [
+            entry["file"]
+            for entry in self.channel_payload["requestBody"]["files"]
+            if "data" in entry
+        ]
+        self.assertEqual(inline, ["index.html"])
+
+
+class FilesChannelPlanTest(unittest.TestCase):
+    """Le planificateur face aux fichiers synthétiques trop gros :
+    il doit refuser plutôt qu'émettre un appel au-dessus de la
+    limite. (Régression permanente de la panne du 2026-12-11.)"""
+
+    @staticmethod
+    def _files(*specs):
+        return [(rel, "", "x" * size) for rel, size in specs]
+
+    def test_two_oversized_files_are_refused_not_bundled(self):
+        files = self._files(
+            ("gros-a.js", 100_000), ("gros-b.js", 100_000),
+            ("vercel.json", 50),
+        )
+        self.assertIsNone(d.plan_files_channel(files))
+
+    def test_one_oversized_file_rides_inline_alone(self):
+        files = self._files(
+            ("petit.js", 500), ("gros.js", 100_000),
+            ("vercel.json", 50),
+        )
+        plan = d.plan_files_channel(files)
+        self.assertIsNotNone(plan)
+        uploads, payload = plan
+        self.assertEqual([rel for rel, _ in uploads],
+                         ["petit.js", "vercel.json"])
+        inline = [
+            entry["file"]
+            for entry in payload["requestBody"]["files"]
+            if "data" in entry
+        ]
+        self.assertEqual(inline, ["gros.js"])
+        self.assertLess(d._json_arg_size(payload), d.MAX_ARG)
+        resolved = d.resolve_channel_files(uploads, payload)
+        self.assertEqual(
+            resolved, [(rel, sent) for rel, _raw, sent in files]
+        )
+
+    def test_oversized_upload_alone_is_refused(self):
+        # Un fichier qui ne tient ni en upload ni, seul, dans
+        # create_deployment : refus propre, pas d'appel impossible.
+        files = self._files(("enorme.js", 200_000), ("vercel.json", 50))
+        self.assertIsNone(d.plan_files_channel(files))
 
 
 # ------------------------------------------------------------------

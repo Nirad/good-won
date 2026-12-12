@@ -17,6 +17,35 @@ Le test `test_deploy_parity.py` (classe `ManifestParityTest`) vérifie
 hors manifeste = échec, fichier du manifeste disparu = échec, canal
 `pages` revendiqué hors du périmètre du cron = échec.
 
+## Le canal `script` en détail (réparé le 2026-12-11)
+
+`deploy_vercel.py` choisit tout seul : si le payload inline tient en
+un argument CLI, il part comme avant; sinon, le **canal par
+fichiers** prend le relais — un `upload_file` par fichier, puis un
+`create_deployment` qui référence les uploads par `{file, sha,
+size}`. Un seul fichier peut voyager **inliné** dans
+l'appel `create_deployment` : celui trop gros pour un upload
+(aujourd'hui `index.html` seul). Chaque appel est planifié contre
+une cible de **120 Ko** (marge sous la limite dure de ~130 Ko par
+argument CLI).
+
+Panne du 2026-12-11, à ne pas revivre : quand `phone.js` a passé
+98 Ko, son argument d'upload base64 a dépassé la limite dure; le
+plan l'a donc inliné **avec** `index.html` — ~205 Ko d'argument,
+canal mort. Réparation : les modules JS dont la forme brute
+dépasserait la cible sont **minifiés à l'envoi** (transpileur Bun,
+commentaires et espaces seulement — aucune réécriture de syntaxe,
+les sources du repo ne changent pas), donc `phone.js` voyage de
+nouveau par son propre upload. Et le planificateur **refuse**
+(`plan_files_channel` retourne None, déploiement abandonné) plutôt
+que d'émettre un appel trop gros : si deux fichiers deviennent un
+jour trop gros pour un upload chacun, le canal se déclarera
+indisponible au lieu de dégrader la structure déployée.
+`test_deploy_parity.py` (classes `ChannelParityTest` et
+`FilesChannelPlanTest`) prouve tout ça hors-ligne : parité des
+contenus entre canaux, chaque appel ≤ 120 Ko sur les fichiers
+actuels, et refus sur fichiers synthétiques trop gros.
+
 ## Pourquoi un manifeste (les incidents du 2026-12-11)
 
 Trois canaux, trois listes de fichiers séparées — le même jour :

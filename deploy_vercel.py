@@ -48,12 +48,19 @@ the inline channel (same vercel.json, same api/admin.py at the same
 path): each sent file that fits one CLI argument is uploaded
 separately with upload_file (base64 body + SHA1 digest), then
 create_deployment references the uploads by {file, sha, size}. A file
-too big for one upload argument (currently index.html: ~106 KB, i.e.
-~141 KB base64) is instead inlined in the create_deployment call as
-{file, data, encoding}, byte-identical to its inline-channel entry;
-the create_deployment argument then carries only that one file plus
-small references. If even that argument would exceed MAX_ARG, the
-deployment is refused rather than restructured. An earlier version
+too big for one upload argument (currently index.html only) is
+instead inlined in the create_deployment call as {file, data,
+encoding}, byte-identical to its inline-channel entry; the
+create_deployment argument then carries only that one file plus
+small references. Every call is planned against PLAN_LIMIT
+(120 KB, margin under MAX_ARG): JS modules whose raw form would
+exceed it as an upload argument (phone.js, 98 KB raw) are minified
+at send time — bun, whitespace only (comments stripped), no syntax
+rewriting, no identifier renaming, no wrapping — so they travel
+by their own upload call
+again instead of joining the create_deployment call. If a plan
+would still exceed MAX_ARG (e.g. two files too big to upload),
+the deployment is refused rather than restructured. An earlier version
 of this channel split index.html into a skeleton + app.css + app.js;
 that changed the deployed file structure and degraded production
 (the api/admin.py function was no longer routed and its source was
@@ -103,6 +110,12 @@ FILES = _manifest_files()
 # exec would fail with "Argument list too long", so refuse up front.
 WARN_PAYLOAD = 120_000
 MAX_PAYLOAD = 126_000
+# Files channel: per-call target, with margin under the MAX_ARG hard
+# limit (130_000, defined below). A JS module whose raw upload
+# argument would exceed this target is minified at send time (see
+# minify_js_module); test_deploy_parity.py fails if any planned call
+# (upload or create_deployment) passes this target on the real files.
+PLAN_LIMIT = 120_000
 
 
 def compact_json(text):
@@ -373,6 +386,74 @@ def bun_minify(source, suffix, extra_args):
     if not out or len(out.encode()) >= len(source.encode()):
         return None
     return out
+
+
+_JS_WS_DRIVER = """\
+import { readFileSync, writeFileSync } from "node:fs";
+const [srcPath, dstPath] = process.argv.slice(2);
+const src = readFileSync(srcPath, "utf8");
+const t = new Bun.Transpiler({ loader: "js", minify: { whitespace: true } });
+const out = t.transformSync(src);
+writeFileSync(dstPath, typeof out === "string" ? out : out.code);
+"""
+
+
+def bun_minify_js_whitespace(source):
+    """Whitespace-minify JS via Bun.Transpiler; None if unavailable.
+
+    The transpiler (unlike `bun build`, which lowers let -> var for
+    its target) only strips comments and whitespace: declarations,
+    bracket notation and every other syntactic shape of the source
+    are preserved byte-for-byte outside whitespace, so the result is
+    the same program with the same top-level bindings — and the
+    source-level tests that slice or audit the module still
+    recognise it. Returns None when bun is missing, fails, or does
+    not shrink the source.
+    """
+    bun = shutil.which("bun")
+    if not bun:
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        src = pathlib.Path(tmp) / "input.js"
+        dst = pathlib.Path(tmp) / "output.js"
+        driver = pathlib.Path(tmp) / "driver.mjs"
+        src.write_text(source)
+        driver.write_text(_JS_WS_DRIVER)
+        r = subprocess.run(
+            [bun, str(driver), str(src), str(dst)],
+            capture_output=True, text=True, timeout=60,
+        )
+        if r.returncode != 0 or not dst.exists():
+            return None
+        out = dst.read_text().strip()
+    if not out or len(out.encode()) >= len(source.encode()):
+        return None
+    return out
+
+
+def minify_js_module(source):
+    """Minify a JS module at send time, only when needed for upload.
+
+    A module whose raw form fits the files channel's per-call target
+    (PLAN_LIMIT) as an upload argument is sent unchanged. A bigger
+    one (phone.js: 98 KB raw, ~131 KB as a base64 upload argument)
+    would be forced inline into create_deployment — and two such
+    files there overflow the call, which is what broke the channel.
+    The minification (see bun_minify_js_whitespace) strips comments
+    and whitespace — most of phone.js's bulk — and nothing else:
+    no syntax rewriting, no identifier renaming, no wrapping, so
+    the module's top-level bindings, its window.* interface and
+    even its textual shape (opts["SipPassword"] stays bracket
+    notation, which the source-audit tests rely on) are preserved.
+    Falls back to the raw source when bun is unavailable or does
+    not shrink the file; plan_files_channel then refuses loudly
+    if the file no longer fits, instead of deploying a different
+    structure.
+    """
+    data = source.encode()
+    if _json_arg_size(_upload_args(data)) <= PLAN_LIMIT:
+        return source
+    return bun_minify_js_whitespace(source) or source
 
 
 CSS_VAR_MAP = {
@@ -670,6 +751,8 @@ def build_files():
                 sent = raw
         elif rel.endswith(".py"):
             sent = minify_python(raw)
+        elif rel.endswith(".js"):
+            sent = minify_js_module(raw)
         else:
             sent = raw
         result.append((rel, raw, sent))
