@@ -47,6 +47,91 @@ function median(xs){
   return s.length%2?s[m]:(s[m-1]+s[m])/2;
 }
 
+function nowMs(){
+  const m=state.data&&state.data.measuredAt;
+  const t=m?Date.parse(m):NaN;
+  return isFinite(t)?t:Date.now();
+}
+
+/* Bilan qualité des 7 derniers jours — version Santé de
+   l'idée nº 7 (le panneau Téléphone a la sienne, calculée
+   pareil) : fenêtre de 7 jours ancrée sur l'heure de la
+   photo, médianes sur les seuls bilans QUI ONT des
+   mesures, part sans mesures comptée et étiquetée — un
+   bilan sans qualité n'est jamais un zéro. */
+const QUALITY_WEEK_MS=7*24*3600*1000;
+function qualityWeek(){
+  const t=nowMs();
+  const since=t-QUALITY_WEEK_MS;
+  const entries=trialCallLog().filter(e=>{
+    if(!e)return false;
+    const at=Date.parse(e.at);
+    return isFinite(at)&&at>=since&&at<=t;
+  });
+  const hasMeasure=q=>!!q&&(q.rttMs!=null||q.jitterMs!=null||q.lossPct!=null||q.mos!=null);
+  const measured=entries.filter(e=>hasMeasure(e.quality));
+  const pick=k=>measured.map(e=>e.quality[k]).filter(v=>typeof v==="number"&&isFinite(v));
+  const codecs=[];
+  for(const e of entries){
+    const c=e.quality&&e.quality.codec;
+    if(c&&!codecs.includes(c))codecs.push(c);
+  }
+  return {
+    total:entries.length,
+    measured:measured.length,
+    unmeasured:entries.length-measured.length,
+    rttMs:median(pick("rttMs")),
+    jitterMs:median(pick("jitterMs")),
+    lossPct:median(pick("lossPct")),
+    mos:median(pick("mos")),
+    codecs:codecs
+  };
+}
+
+function qualityWeekHTML(){
+  const w=qualityWeek();
+  let h='<p class="muted" style="font-size:13px;line-height:1.55;margin:.6rem 0 0"><b>Qualité des appels navigateur — 7 derniers jours</b><br>';
+  if(!w.total){
+    h+="Aucun bilan d'appel navigateur dans les 7 derniers jours (journal de ce navigateur seulement).";
+    return h+"</p>";
+  }
+  h+=w.total+" appel(s) bilancé(s) : "+w.measured+" avec mesures, "+w.unmeasured+" sans mesures.";
+  if(w.measured){
+    const parts=[];
+    if(w.rttMs!=null)parts.push("RTT "+Math.round(w.rttMs)+" ms");
+    if(w.jitterMs!=null)parts.push("jitter "+Math.round(w.jitterMs)+" ms");
+    if(w.lossPct!=null)parts.push("perte "+(Math.round(w.lossPct*1000)/10)+" %");
+    if(w.mos!=null)parts.push("MOS "+(Math.round(w.mos*10)/10));
+    if(parts.length)h+="<br>Médianes : "+esc(parts.join(" · "));
+  }
+  if(w.codecs.length)h+="<br>Codec(s) négocié(s) : "+esc(w.codecs.join(", "));
+  h+="<br>Un appel sans mesures compte comme « sans mesures », jamais comme zéro.";
+  return h+"</p>";
+}
+
+/* Étape 4 — l'état RÉEL, lu dans la photo quand elle le
+   porte : le routage du 873 décide du texte. Avant le
+   2026-12-12, cette carte disait « aucun numéro ne pointe
+   dessus » alors que le 873 pointait sur grp:153153
+   depuis le 11 déc. 20 h 01 — ne plus jamais écrire
+   l'état de mémoire. */
+function step4HTML(){
+  const dids=(state.data&&Array.isArray(state.data.dids))?state.data.dids:[];
+  const d873=dids.find(d=>d&&numKeyOf(d.number)==="8734730882");
+  const routing=d873&&typeof d873.routing==="string"?d873.routing:"";
+  let body="";
+  if(routing==="grp:153153"){
+    body="Le 873-473-0882 pointe sur le groupe « GW test entrant » (153153) depuis le 11 déc. 2026, 20 h 01 : sonnerie simultanée du compte principal (Acrobits) et du sous-compte Siperb, 60 s. Premier vrai entrant passé par le groupe le 11 déc. à 21 h 10 (ANSWERED, 8 s — le CDR ne dit pas quelle jambe a décroché). Test SDK du 12 déc. vers 00 h 25 : l'appel 1 est au CDR, FAILED / NO ANSWER, 0 s — la ligne principale était désenregistrée à ce moment-là, rien n'a pu répondre. Restent les 3 appels test en direct avec Jean-Martin (répondre dans le navigateur, répondre dans Acrobits, laisser sonner). Retour arrière en ~30 s sur son mot : repointer le 873 vers le compte principal.";
+  }else if(routing&&routing!=="unknown"){
+    body="Le 873-473-0882 pointe présentement sur « "+esc(routing)+" » : le groupe « GW test entrant » (153153) existe toujours mais n'est PAS en service. Pour refaire le test : repointer le 873 vers grp:153153, passer les 3 appels en direct avec Jean-Martin, puis retour arrière en ~30 s.";
+  }else{
+    body="Routage du 873 non lisible dans cette photo. Au dernier contrôle côté serveur (11 déc. 2026, 23 h 28), le 873-473-0882 pointait sur le groupe « GW test entrant » (grp:153153) — sonnerie simultanée compte principal + sous-compte Siperb — et le premier vrai entrant y est passé le 11 déc. à 21 h 10 (ANSWERED, 8 s). Les 3 appels test en direct avec Jean-Martin restent à compléter; retour arrière en ~30 s sur son mot.";
+  }
+  return '<div style="margin-top:.7rem;padding:.6rem .7rem;border:1px solid #1d2c4d;border-radius:10px"><b style="font-size:14px">Étape 4 — test des appels entrants</b>'
+    +'<p class="muted" style="font-size:13px;line-height:1.55;margin:.35rem 0 0">'+body+'</p>'
+    +'<div style="margin-top:.45rem"><button class="linkbtn" data-view="telephone">Ouvrir le panneau Téléphone</button></div></div>';
+}
+
 /* Croisement CDR : une entrée du journal navigateur est
    « confirmée » si le fil d'activité (CDR VoIP.ms, 7 jours)
    contient un appel du même numéro, dans le même sens, à
@@ -119,9 +204,8 @@ function html(){
     +"<br>Chutes de ligne (7 j, ce navigateur) : "+s.drops.n+(s.drops.n?" — "+esc(fmtDur(s.drops.ms))+" au total":"")
     +(actFailed?'<br>Croisement CDR indisponible (le serveur n\'a pas répondu) : les compteurs ci-dessus sont ceux du journal local seulement.':"")
     +"</p>";
-  h+='<div style="margin-top:.7rem;padding:.6rem .7rem;border:1px solid #1d2c4d;border-radius:10px"><b style="font-size:14px">Étape 4 — test des appels entrants, pas encore fait</b>'
-    +'<p class="muted" style="font-size:13px;line-height:1.55;margin:.35rem 0 0">Le groupe de sonnerie « GW test entrant » (153153) est prêt et aucun numéro ne pointe dessus : zéro effet tant qu\'on ne bascule pas. Le test se fait en direct avec Jean-Martin : pointer le 873-473-0882 vers le groupe, passer les 3 appels test (répondre dans le navigateur, répondre dans Acrobits, laisser sonner), puis retour arrière en ~30 s si ça dégrade.</p>'
-    +'<div style="margin-top:.45rem"><button class="linkbtn" data-view="telephone">Ouvrir le panneau Téléphone</button></div></div>';
+  h+=qualityWeekHTML();
+  h+=step4HTML();
   if(s.decisionDue){
     h+='<div style="margin-top:.7rem;padding:.6rem .7rem;border:1px solid #f5b84c;border-radius:10px"><b style="font-size:14px">Décision — la semaine d\'essai est écoulée</b>'
       +'<p style="font-size:13.5px;line-height:1.6;margin:.4rem 0 0">Trois portes, chiffres ci-dessus à l\'appui. Rien n\'est déclenché par cette carte : la décision se prend avec Jean-Martin.</p>'
@@ -159,5 +243,5 @@ function maybeLoadActivity(){
   }).catch(()=>{actBusy=false;actFailed=true;actStamp=stamp;mount()});
 }
 
-window.GWTrial={mount:mount,summary:summary};
+window.GWTrial={mount:mount,summary:summary,qualityWeek:qualityWeek};
 })();

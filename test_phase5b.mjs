@@ -284,3 +284,46 @@ test("P5-8 : au jour 7 écoulé, la carte Décision écrit les trois issues", ()
   for (const m of ["Décision", "Promouvoir", "Garder Siperb", "Détruire", "589344_gwphone"])
     assert.ok(slot.innerHTML.includes(m), "issue absente de la carte : " + m);
 });
+
+test("P5-8 : bilan qualité 7 jours — fenêtre ancrée sur la photo, médianes sur les seuls mesurés", () => {
+  const log = [
+    LOG("2026-12-03T10:00:00-05:00", "8195550100", "out", "answered", { codec: "g722", rttMs: 10, jitterMs: 1, lossPct: 0, mos: 4.5 }), // > 7 j avant la photo : exclu
+    LOG("2026-12-06T10:00:00-05:00", "8195550100", "out", "answered", { codec: "g722", rttMs: 40, jitterMs: 5, lossPct: 0.01, mos: 4.2 }),
+    LOG("2026-12-10T10:00:00-05:00", "8195550100", "out", "answered", { codec: "opus", rttMs: 80, jitterMs: 15, lossPct: 0.03, mos: 3.8 }),
+    LOG("2026-12-11T10:00:00-05:00", "8195550100", "out", "answered"), // sans mesures
+    LOG("2026-12-12T09:00:00-05:00", "8195550100", "in", "missed"), // sans mesures
+  ];
+  const { T, slot } = makeTrial({ store: { "goodone.phone.callLog": JSON.stringify(log) } });
+  const w = T.qualityWeek();
+  assert.equal(w.total, 4, "l'entrée de plus de 7 jours est exclue");
+  assert.equal(w.measured, 2);
+  assert.equal(w.unmeasured, 2, "les sans-mesures sont comptés, jamais zéro");
+  assert.equal(w.rttMs, 60, "médiane de 40 et 80");
+  assert.equal(w.jitterMs, 10);
+  assert.equal(w.mos, 4, "médiane de 4.2 et 3.8");
+  assert.deepEqual(w.codecs, ["g722", "opus"]);
+  T.mount(slot);
+  assert.ok(slot.innerHTML.includes("Qualité des appels navigateur — 7 derniers jours"), "le bloc qualité est rendu dans Santé");
+  assert.ok(slot.innerHTML.includes("Médianes : RTT 60 ms"), "les médianes sont affichées : " + slot.innerHTML.slice(0, 300));
+});
+
+test("P5-8 : bilan qualité 7 jours vide — dit zéro bilan, invente rien", () => {
+  const { T, slot } = makeTrial({});
+  assert.equal(T.qualityWeek().total, 0);
+  T.mount(slot);
+  assert.ok(slot.innerHTML.includes("Aucun bilan d'appel navigateur dans les 7 derniers jours"));
+});
+
+test("P5-8 : étape 4 — le texte suit le routage RÉEL du 873, jamais l'ancien mensonge", () => {
+  const grp = makeTrial({ state: { data: { measuredAt: "2026-12-12T10:00:00-05:00", dids: [{ number: "8734730882", routing: "grp:153153" }] }, actD: null } });
+  grp.T.mount(grp.slot);
+  assert.ok(grp.slot.innerHTML.includes("pointe sur le groupe"), "routage groupe lu dans la photo");
+  const acc = makeTrial({ state: { data: { measuredAt: "2026-12-12T10:00:00-05:00", dids: [{ number: "8734730882", routing: "account:589344" }] }, actD: null } });
+  acc.T.mount(acc.slot);
+  assert.ok(acc.slot.innerHTML.includes("n'est PAS en service"), "routage compte : le groupe est dit hors service");
+  const unk = makeTrial({});
+  unk.T.mount(unk.slot);
+  assert.ok(unk.slot.innerHTML.includes("non lisible dans cette photo"), "routage inconnu : repli daté honnête");
+  for (const s of [grp.slot, acc.slot, unk.slot])
+    assert.ok(!s.innerHTML.includes("aucun numéro ne pointe dessus"), "l'ancien texte faux ne doit plus jamais sortir");
+});
