@@ -404,7 +404,7 @@ class TestCacheAdmin(KVTestCase):
         self.assertEqual(code, 200, payload)
         self.assertEqual(payload["result"]["settings"],
                          {"cdrrange_days": 30, "calls_ttl_s": 3600,
-                          "stale_ttl_s": 3600})
+                          "stale_ttl_s": 3600, "snap_history_days": 7})
         self.assertIn("region", payload["result"])
         self.assertIn("serverTime", payload["result"])
 

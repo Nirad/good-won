@@ -635,6 +635,7 @@ SETTINGS_BOUNDS = {
     "cdrrange_days": (1, 365),
     "calls_ttl_s": (60, 86400),
     "stale_ttl_s": (300, 86400),
+    "snap_history_days": (1, 90),
 }
 
 
@@ -643,6 +644,7 @@ def _settings_defaults():
         "cdrrange_days": int(CDRRANGE_TTL // 86400),
         "calls_ttl_s": int(CALLS_CACHE_FALLBACK_MAX_AGE),
         "stale_ttl_s": int(KV_STALE_MAX_AGE),
+        "snap_history_days": 7,
     }
 
 
@@ -3040,6 +3042,146 @@ def _directory_compute():
     return result
 
 
+# --- Historique des photos serveur (Comparaison « Rewind ») ---------
+# Liste Redis gw:snaphistory, plus récente d'abord; chaque entrée est
+# {"at": epoch, "data": payload du worker}. Alimentée par
+# do_worker_cycle après un stockage réussi (le payload y est complet,
+# format importsnapshot) — le chemin /api/snapshot construit un autre
+# format (data.json du tableau), on n'y mélange donc pas les formats.
+# Au plus une entrée par 10 minutes; bornée par le réglage
+# snap_history_days (Admin → Système, défaut 7 jours) et un plafond
+# dur de 500 entrées. Lecture seule partout ailleurs : le rewind ne
+# réécrit jamais la photo live. Fail-open Redis comme partout.
+SNAP_HISTORY_KEY = "gw:snaphistory"
+SNAP_HISTORY_CAP = 500
+SNAP_HISTORY_MIN_GAP = 600.0
+
+
+def _snap_history_entries():
+    """Entrées de l'historique, plus récentes d'abord; None si le L2
+    est injoignable (à distinguer d'un historique vide)."""
+    raw = _kv_command(["LRANGE", SNAP_HISTORY_KEY, "0", "-1"])
+    if not isinstance(raw, list):
+        return None
+    entries = []
+    for item in raw:
+        try:
+            obj = json.loads(item)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get("data"), dict):
+            entries.append(obj)
+    return entries
+
+
+def _snap_history_trim(now):
+    """Applique la rétention (jours) et le plafond dur à la liste.
+
+    Les entrées sont triées de la plus récente à la plus ancienne :
+    on garde le préfixe encore dans la fenêtre, on coupe le reste.
+    """
+    entries = _snap_history_entries()
+    if not entries:
+        return
+    cutoff = now - _cache_settings()["snap_history_days"] * 86400.0
+    keep = 0
+    for entry in entries:
+        try:
+            at = float(entry.get("at") or 0)
+        except (TypeError, ValueError):
+            at = 0.0
+        if at < cutoff or keep >= SNAP_HISTORY_CAP:
+            break
+        keep += 1
+    if keep < len(entries):
+        if keep <= 0:
+            _kv_command(["DEL", SNAP_HISTORY_KEY])
+        else:
+            _kv_command(["LTRIM", SNAP_HISTORY_KEY, "0", str(keep - 1)])
+
+
+def _snap_history_append(payload):
+    """Ajoute la photo du cycle à l'historique. Fail-open : True si
+    l'entrée est ajoutée, False sinon (entrée trop récente, Redis
+    absent/en erreur) — jamais d'exception, le cycle continue."""
+    try:
+        now = time.time()
+        head = _kv_command(["LRANGE", SNAP_HISTORY_KEY, "0", "0"])
+        if isinstance(head, list) and head:
+            try:
+                head_at = float(json.loads(head[0]).get("at") or 0)
+            except (TypeError, ValueError, AttributeError):
+                head_at = 0.0
+            if now - head_at < SNAP_HISTORY_MIN_GAP:
+                return False
+        entry = json.dumps({"at": now, "data": payload},
+                           ensure_ascii=False)
+        if _kv_command(["LPUSH", SNAP_HISTORY_KEY, entry]) is None:
+            return False
+        _snap_history_trim(now)
+        return True
+    except Exception:
+        return False
+
+
+def do_snapshot_history_list(params):
+    try:
+        limit = int(params.get("limit", 50))
+    except (TypeError, ValueError):
+        raise BadParams("limit doit être un nombre entier")
+    limit = max(1, min(200, limit))
+    entries = _snap_history_entries()
+    if entries is None:
+        return {"available": False, "count": 0, "entries": [],
+                "oldestAt": None, "newestAt": None}
+    out = []
+    for entry in entries[:limit]:
+        data = entry["data"]
+        out.append({
+            "at": entry.get("at"),
+            "measuredAt": data.get("measuredAt"),
+            "balanceCad": data.get("balanceCad"),
+            "cdrCallsToday": data.get("cdrCallsToday"),
+        })
+    return {
+        "available": True,
+        "count": len(entries),
+        "entries": out,
+        "oldestAt": entries[-1]["data"].get("measuredAt")
+                    if entries else None,
+        "newestAt": entries[0]["data"].get("measuredAt")
+                    if entries else None,
+    }
+
+
+def do_snapshot_history_get(params):
+    want_at = params.get("at")
+    want_measured = params.get("measuredAt")
+    if want_at is None and not want_measured:
+        raise BadParams("at ou measuredAt requis")
+    target = None
+    if want_at is not None:
+        try:
+            target = float(want_at)
+        except (TypeError, ValueError):
+            raise BadParams("at doit être un nombre")
+    entries = _snap_history_entries()
+    if entries is None:
+        return {"available": False, "found": False}
+    for entry in entries:
+        if target is not None:
+            try:
+                if float(entry.get("at") or 0) != target:
+                    continue
+            except (TypeError, ValueError):
+                continue
+        elif entry["data"].get("measuredAt") != want_measured:
+            continue
+        return {"available": True, "found": True,
+                "at": entry.get("at"), "data": entry["data"]}
+    return {"available": True, "found": False}
+
+
 def do_directory(params):
     # Aucun paramètre ne détermine la réponse : la clé normalisée est
     # constante et la réponse entière vit dans le cache court (voir
@@ -3058,6 +3200,8 @@ ACTIONS = {
     "cache_info": do_cache_info,
     "cache_purge": do_cache_purge,
     "cache_settings_set": do_cache_settings_set,
+    "snapshot_history_list": do_snapshot_history_list,
+    "snapshot_history_get": do_snapshot_history_get,
     "archive_warm": do_archive_warm,
     "sms_archive_warm": do_sms_archive_warm,
     "transactions_archive_warm": do_transactions_archive_warm,
@@ -3503,6 +3647,10 @@ def do_worker_cycle(params):
         ["SET", WORKER_CYCLE_KEY, envelope_out,
          "EX", str(WORKER_SNAPSHOT_TTL)]
     ) == "OK"
+    if stored:
+        # Photo gardée dans l'historique Rewind (au plus 1 par
+        # 10 minutes, rétention réglable dans Admin → Système).
+        _snap_history_append(payload)
     return {
         "stored": stored,
         "measuredAt": payload["measuredAt"],
