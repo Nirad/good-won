@@ -122,7 +122,9 @@ function cacheBlock(){
   let h=''+SEC+'Cache serveur (Redis)</h2>'
   +'<p '+M13+';line-height:1.55;margin:.4rem 0 0">Copies rapides gardées côté serveur : photo du tableau, réponses d\'appels et plages CDR préchargées. Les originaux restent chez VoIP.ms; purger ne supprime rien du compte, le cache se remplit tout seul au besoin.</p>';
   if(!cacheInfo){
-    h+=''+BB2+'voipms-cache-load"'+(cacheBusy?" disabled":"")+'>'+(cacheBusy?"Chargement…":"Voir la taille du cache")+'</button>';
+    let hasPwd=false;try{hasPwd=!!ssGet(SS_PWD)}catch(e){}
+    if(!hasPwd)h+='<p '+M13+';line-height:1.55;margin:.6rem 0 0">Connecte-toi d\'abord dans <b>Compte VoIP.ms</b> (mot de passe admin) : la taille du cache s\'affichera ici automatiquement.</p>';
+    else h+=''+BB2+'voipms-cache-load"'+(cacheBusy?" disabled":"")+'>'+(cacheBusy?"Chargement…":"Voir la taille du cache")+'</button>';
   }else if(cacheInfo.available===false){
     h+='<p '+M13+';line-height:1.55;margin:.6rem 0 0">Cache Redis injoignable ou non configuré.</p>'
     +''+BB2+'voipms-cache-load">Réessayer</button>';
@@ -580,7 +582,20 @@ h+=''+SEC+'Données / suppression</h2><div class="spread" style="flex-wrap:wrap"
 flush("vue-ensemble");const adminBanner='<div class="banner">Admin local au navigateur : ne change rien côté VoIP.ms ni Vercel et ne protège pas le lien public — quiconque a le lien voit les données non masquées sur son appareil.</div>';
 return head+adminSubnav()+(state.adminMsg?'<div class="adminmsg" aria-live="polite" style="margin:0 0 .9rem">'+esc(state.adminMsg)+"</div>":"")+(sections[state.adminSection]||sections["vue-ensemble"])+(state.adminSection==="vue-ensemble"?adminBanner:"")}
 
-function scrollAdminChip(){try{const bar=document.querySelector(".adminnav"),chip=bar&&bar.querySelector(".adminchip.active");if(bar&&chip)bar.scrollLeft=Math.max(0,chip.offsetLeft-(bar.clientWidth-chip.offsetWidth)/2)}catch(e){}}
+function scrollAdminChip(){try{const bar=document.querySelector(".adminnav"),chip=bar&&bar.querySelector(".adminchip.active");if(bar&&chip)bar.scrollLeft=Math.max(0,chip.offsetLeft-(bar.clientWidth-chip.offsetWidth)/2)}catch(e){}maybeAutoCacheInfo()}
+/* État du cache chargé tout seul à l'ouverture de la section Système
+   quand une session admin existe (même patron que maybeAutoIpStatus) :
+   la taille s'affiche sans devoir peser sur le bouton. Une tentative
+   automatique par session de page; le bouton reste pour recharger. */
+let cacheAutoTried=false;
+function maybeAutoCacheInfo(){
+  if(state.view!=="admin"||state.adminSection!=="systeme")return;
+  if(cacheAutoTried||cacheBusy||cacheInfo)return;
+  let pwd="";try{pwd=ssGet(SS_PWD)||""}catch(e){}
+  if(!pwd)return;
+  cacheAutoTried=true;cacheBusy=true;
+  voipmsCall("cache_info",{}).then(r=>{cacheBusy=false;if(r)cacheInfo=r;render()});
+}
 
 function clearAdminSettings(clearPin){[LS_MASK,LS_REFRESH,LS_THRESH].forEach(lsDel);state.mask=false;state.refreshSec=30;state.thresholds={balance:5,age:5,rate:20,fails:3,projDays:7,flap:3};if(clearPin){lsDel(LS_PIN);state.pinHash="";state.pinUnlocked=false}startRefreshTimer()}
 async function handlePin(act){
