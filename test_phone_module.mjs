@@ -496,6 +496,41 @@ test("natif : sans mot de passe admin, le panneau est verrouillé et rien n'est 
   });
 });
 
+test("natif : verrouillé = pause journalisée et montrée, jamais silencieuse ni répétée", async () => {
+  /* Bogue rapporté le 2026-12-12 : le journal montrait
+     « Connexion demandée » 3 fois, puis plus rien — la sortie
+     verrouillée (pas de mot de passe admin) repartait en
+     silence et chaque toucher réécrivait la même ligne. */
+  const ss = makeSessionStorage();
+  const fetchImpl = bootFetch(BOOT_OK);
+  await withNativeEnv({ ss, fetchImpl }, async () => {
+    const { GWPhone } = makePhone({ store: { ...NATIVE_STORE }, winExtra: { phone: makeFakeSdk() } });
+    await GWPhone.init();
+    await GWPhone.handle("register");
+    assert.equal(GWPhone.nativePhase().phase, "locked", "la phase devrait être verrouillée");
+    const pause = "Amorce en pause — entre ton mot de passe admin pour déverrouiller le téléphone";
+    assert.ok(GWPhone.timingLog().some((e) => e.label === pause),
+      "la pause verrouillée n'est pas journalisée");
+    assert.equal(GWPhone.lineState().state, "failed", "l'échec n'est pas porté à la vue");
+    assert.equal(GWPhone.lineState().reason, pause,
+      "la raison affichée n'est pas la pause en langage clair");
+    const out = GWPhone.viewPhone();
+    assert.ok(out.includes(pause), "la raison n'est pas visible dans la carte verrouillée");
+    assert.ok(out.includes("Journal de minutage"), "le journal n'est pas visible dans la carte verrouillée");
+    assert.ok(out.includes('<label class="flabel" for="phone-admin-pwd">Mot de passe admin</label>'),
+      "le champ de mot de passe n'a pas son libellé visible");
+    /* Deuxième et troisième touchers : rien ne se répète. */
+    const n = GWPhone.timingLog().length;
+    await GWPhone.handle("register");
+    await GWPhone.handle("register");
+    assert.equal(GWPhone.timingLog().length, n,
+      "les touchers répétés ont réécrit le journal");
+    assert.equal(GWPhone.timingLog().filter((e) => e.label.startsWith("Connexion demandée")).length, 1,
+      "la ligne « Connexion demandée » a été répétée");
+    assert.equal(fetchImpl.calls.length, 0, "l'amorce serveur a été appelée sans mot de passe");
+  });
+});
+
 test("natif : déverrouillage → amorce serveur → Init du SDK avec les en-têtes Proxy", async () => {
   const ss = makeSessionStorage();
   const fetchImpl = bootFetch(BOOT_OK);

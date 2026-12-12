@@ -529,6 +529,8 @@ function createSiperbNativeAdapter() {
   let timerTickLogged = false; /* premier relevé du compteur déjà journalisé pour cette session */
   let statsPc = null;      /* RTCPeerConnection de la session courante, si joignable */
   let statsPolledAt = 0;   /* dernier getStats() maison (cadence 2 s max) */
+  let registerBusy = false;    /* tentative d'enregistrement en vol (garde d'entrée de doRegister) */
+  let lockedPauseLogged = false; /* pause « mot de passe admin » déjà journalisée pour ce verrouillage */
 
   function sub(ev, fn) {
     try { const off = sdk.On(ev, fn); if (typeof off === "function") offs.push(off); } catch (e) {}
@@ -652,6 +654,22 @@ function createSiperbNativeAdapter() {
   }
 
   async function doRegister() {
+    /* Gardes d'entrée (bogue rapporté le 2026-12-12 : la ligne
+       « Connexion demandée » répétée 3 fois dans le journal,
+       puis plus rien) : une seule tentative à la fois, et une
+       pause « verrouillé » déjà signalée ne se rejoue pas tant
+       que le mot de passe admin n'a pas été tapé. Sans elles,
+       chaque toucher « Se connecter » repartait de zéro et
+       réécrivait la même première ligne, pendant que la sortie
+       verrouillée restait silencieuse — le téléphone avait
+       l'air mort alors que le service allait bien. */
+    if (registerBusy) return;
+    if (phoneNativePhase.phase === "locked" && lockedPauseLogged && !phoneAdminPassword()) return;
+    registerBusy = true;
+    try { await doRegisterAttempt(); } finally { registerBusy = false; }
+  }
+
+  async function doRegisterAttempt() {
     phoneSetNativePhase("working");
     phoneLogTiming("Connexion demandée — chargement du moteur et amorce serveur");
     phoneRerender();
@@ -664,7 +682,27 @@ function createSiperbNativeAdapter() {
     }
     phoneLogTiming("Moteur chargé");
     const pwd = phoneAdminPassword();
-    if (!pwd) { phoneSetNativePhase("locked"); phoneRerender(); return; }
+    if (!pwd) {
+      /* Sortie « verrouillé » : jamais silencieuse. Avant ce
+         correctif, la fonction repartait sans un mot — le
+         journal gardait juste « Connexion demandée », répété à
+         chaque toucher, et rien ne disait que l'amorce attend
+         le mot de passe admin. On journalise la pause, on la
+         montre dans la carte (registrationFailed) et on amène
+         le champ de mot de passe à l'écran. Le modèle de
+         sécurité ne change pas : l'amorce reste derrière le
+         mot de passe admin. */
+      phoneSetNativePhase("locked");
+      if (!lockedPauseLogged) {
+        lockedPauseLogged = true;
+        phoneLogTiming("Amorce en pause — entre ton mot de passe admin pour déverrouiller le téléphone");
+      }
+      em.emit("registrationFailed", { reason: "Amorce en pause — entre ton mot de passe admin pour déverrouiller le téléphone" });
+      phoneRerender();
+      phoneFocusAdminPassword();
+      return;
+    }
+    lockedPauseLogged = false;
     let boot = null;
     try { boot = await phoneFetchBootstrap(pwd); } catch (e) {
       if (e && e.code === "admin_refused") {
@@ -775,6 +813,7 @@ function createSiperbNativeAdapter() {
       }
       bundle = null; inited = false; currentId = null;
       statsPc = null; statsPolledAt = 0;
+      lockedPauseLogged = false;
       phoneSetNativePhase("idle");
       phoneNativeTimer = null;
       config = null;
@@ -2057,6 +2096,27 @@ async function phoneInit() {
 function phoneRerender() {
   try { if (typeof state !== "undefined" && state && state.view === "telephone" && typeof render === "function") render(); } catch (e) {}
 }
+/* Après un atterrissage « verrouillé », le champ de mot de
+   passe admin est la prochaine action : on l'amène à l'écran
+   et on lui donne le focus, sinon la carte verrouillée a
+   l'air d'une impasse (bogue du 2026-12-12 : connexion
+   demandée, rien ne se passe, aucun champ en vue). Différé :
+   le re-rendu vient de remplacer le DOM. Tout est défensif —
+   aucun environnement (tests compris) ne peut planter là. */
+function phoneFocusAdminPassword() {
+  try {
+    if (typeof document === "undefined" || !document || typeof document.getElementById !== "function") return;
+    const go = () => {
+      try {
+        const el = document.getElementById("phone-admin-pwd");
+        if (!el) return;
+        if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "center" });
+        if (typeof el.focus === "function") el.focus({ preventScroll: true });
+      } catch (e) {}
+    };
+    if (typeof setTimeout === "function") setTimeout(go, 60); else go();
+  } catch (e) {}
+}
 function phoneFieldVal(id) {
   try { const el = typeof document !== "undefined" ? document.getElementById(id) : null; return el ? String(el.value || "") : ""; } catch (e) { return ""; }
 }
@@ -2178,9 +2238,13 @@ function phoneSiperbNativeHTML(adapter, st) {
   const ph = phoneNativePhase;
   let h = '<p class="muted" style="font-size:14px;line-height:1.55;margin:0 0 .8rem">Notre interface, le moteur de Siperb : les appels passent par leur Proxy (le même chemin que l\'essai réussi), l\'enregistrement et les états sont réels, et aucun mot de passe VoIP.ms ne touche ce navigateur — l\'amorce se fait côté serveur, derrière ton mot de passe admin.</p>';
   if (ph.phase === "locked") {
-    h += '<p class="muted" style="font-size:14px;line-height:1.55;margin:0 0 .6rem">Le téléphone intégré se déverrouille avec le mot de passe admin du tableau (le même que l\'onglet Admin) : le serveur prépare alors la session Siperb, gardée en mémoire seulement.</p>'
+    h += '<p class="muted" style="font-size:14px;line-height:1.55;margin:0 0 .6rem">Le téléphone intégré se déverrouille avec le mot de passe admin du tableau (le même que l\'onglet Admin) : le serveur prépare alors la session Siperb, gardée en mémoire seulement.</p>';
+    if (phoneLine.state === "failed" && phoneLine.reason)
+      h += '<p style="font-size:14px;line-height:1.55;margin:0 0 .6rem"><b>' + esc(phoneLine.reason) + "</b></p>";
+    h += '<label class="flabel" for="phone-admin-pwd">Mot de passe admin</label>'
       + '<div class="frow"><input class="field" id="phone-admin-pwd" type="password" placeholder="Mot de passe admin" aria-label="Mot de passe admin"><button class="btn" data-phone="native-unlock">Déverrouiller et connecter</button></div>'
-      + phoneDelegatedFallbackHTML();
+      + phoneDelegatedFallbackHTML()
+      + phoneTimingHTML();
     return h;
   }
   if (ph.phase === "notconfigured") {
