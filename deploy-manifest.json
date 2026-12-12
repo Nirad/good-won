@@ -36,6 +36,22 @@
     {
       "channels": [
         "vercel",
+        "script"
+      ],
+      "path": "views.js",
+      "role": "module Vues secondaires (Détail, Historique, graphique), chargé à la demande par index.html (extraction PLAFOND, Phase 5)"
+    },
+    {
+      "channels": [
+        "vercel",
+        "script"
+      ],
+      "path": "checkup.js",
+      "role": "module « Tout vérifier » (Phase 5, P5-2), chargé à la demande par index.html"
+    },
+    {
+      "channels": [
+        "vercel",
         "script",
         "pages"
       ],
