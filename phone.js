@@ -1838,6 +1838,38 @@ function phonePlanSync() {
     if (t && typeof t.unref === "function") t.unref();
   }
 }
+/* Charge admin.js si l'étape sms du plan en a besoin et qu'il
+   n'est pas encore là (l'Admin se charge à la demande) :
+   sondage court, injection unique si aucun chargement n'est
+   en cours. Résout true si GWAdmin devient disponible. */
+let phoneAdminLoadPromise = null;
+function phoneLoadAdminModule() {
+  if (typeof window !== "undefined" && window.GWAdmin) return Promise.resolve(true);
+  if (phoneAdminLoadPromise) return phoneAdminLoadPromise;
+  phoneAdminLoadPromise = new Promise((resolve) => {
+    let tries = 0;
+    const tick = () => {
+      try {
+        if (typeof window !== "undefined" && window.GWAdmin) { resolve(true); return; }
+        tries++;
+        if (tries === 3) {
+          let has = null;
+          try { has = document.querySelector('script[src="admin.js"]'); } catch (e) {}
+          if (!has) {
+            const sc = document.createElement("script");
+            sc.src = "admin.js"; sc.async = true;
+            document.head.appendChild(sc);
+          }
+        }
+        if (tries >= 15) { resolve(false); return; }
+        const t = setTimeout(tick, 100);
+        if (t && typeof t.unref === "function") t.unref();
+      } catch (e) { resolve(false); }
+    };
+    tick();
+  });
+  return phoneAdminLoadPromise;
+}
 function phonePlanAdvance() {
   if (!phonePlan) return;
   phonePlan.idx++;
@@ -2340,24 +2372,28 @@ async function handlePhoneAction(act, el) {
     return;
   }
   if (act === "plan-sms") {
-    /* Le toucher sur l'étape sms : PRÉPARE seulement — le
-       destinataire est pré-rempli via l'Admin (persistant)
-       et le message posé dans le champ si le formulaire est
-       à l'écran. L'envoi reste le bouton Envoyer de l'Admin. */
+    /* Le toucher sur l'étape sms : PRÉPARE seulement —
+       destinataire ET message pré-remplis via l'Admin
+       (persistants, posés au prochain affichage du
+       formulaire). Si l'Admin n'est pas encore chargé,
+       on le charge à la demande d'abord. L'envoi reste
+       le bouton Envoyer de l'Admin. */
     const s = phonePlan && phonePlan.steps[phonePlan.idx];
     if (!s || s.type !== "sms") return;
+    const ready = await phoneLoadAdminModule();
+    const gw = ready && typeof window !== "undefined" ? window.GWAdmin : null;
     let okDst = false, okMsg = false;
     try {
-      if (typeof window !== "undefined" && window.GWAdmin && typeof window.GWAdmin.prefillSmsDst === "function") {
-        window.GWAdmin.prefillSmsDst(s.number);
-        okDst = true;
+      if (gw && typeof gw.prefillSmsDst === "function") { gw.prefillSmsDst(s.number); okDst = true; }
+      if (gw && typeof gw.prefillSmsMsg === "function") { gw.prefillSmsMsg(s.message); okMsg = true; }
+      if (!okMsg) {
+        const ta = typeof document !== "undefined" ? document.getElementById("voipms-sms-msg") : null;
+        if (ta) { ta.value = s.message; okMsg = true; }
       }
-      const ta = typeof document !== "undefined" ? document.getElementById("voipms-sms-msg") : null;
-      if (ta) { ta.value = s.message; okMsg = true; }
     } catch (e) {}
     phonePlanSmsNote = okDst
-      ? "SMS préparé : destinataire pré-rempli dans l'onglet Admin" + (okMsg ? ", message aussi." : " (ouvre l'Admin pour y mettre le message, il est dans l'étape ci-dessus).") + " L'envoi reste à ton toucher là-bas."
-      : "Admin pas chargé dans cette page : rien n'a été pré-rempli. Ouvre l'onglet Admin et compose le SMS à la main — numéro et message sont dans l'étape.";
+      ? "SMS préparé : destinataire" + (okMsg ? " et message pré-remplis" : " pré-rempli") + " dans l'onglet Admin — ouvre-le, l'envoi reste à ton toucher là-bas."
+      : "Admin introuvable dans cette page : rien n'a été pré-rempli. Ouvre l'onglet Admin et compose le SMS à la main — numéro et message sont dans l'étape.";
     phonePlanAdvance();
     phoneRerender(); return;
   }
